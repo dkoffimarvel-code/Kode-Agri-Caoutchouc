@@ -268,7 +268,11 @@ class Ecrans(TestCase):
                     f'/compta/grand-livre/{Compte.objects.get(numero="4081").pk}/'):
             with self.subTest(url=url):
                 self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertEqual(s.a_facturer(fournisseur), ([], []))        # la première livraison est déjà facturée
+        from achats.models import Reception
+        acs.valider_reception(Reception.objects.get(commande__fournisseur=fournisseur, type='ENTREPOT', statut='A_RECEVOIR'))
         lignes, _ = s.a_facturer(fournisseur)
+        self.assertEqual(len(lignes), 1)                              # le reliquat reçu devient facturable
         r = self.client.post('/compta/a-facturer/', {'fournisseur': fournisseur.pk, 'reference': 'FA-778', 'date': '2026-11-20',
                                                      'ligne': [l['lr'].pk for l in lignes]})
         f = FactureFournisseur.objects.get(reference='FA-778')
