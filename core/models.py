@@ -1,4 +1,5 @@
 """Socle commun : numérotation, centres de gestion, tiers, articles, stock, comptabilité."""
+from collections import namedtuple
 from datetime import date as date_type
 from decimal import Decimal
 
@@ -52,7 +53,6 @@ PARAMS_DEFAUT = {
     'TARIF_VOYAGE_BITRAIN': ('Tarif voyage bi-train (FCFA)', '250000'),
     'MODE_INVENTAIRE': ('Mode d\'inventaire des achats stockés (PERMANENT ou INTERMITTENT)', 'PERMANENT'),
     'PIECES_IMPORT_OBLIGATOIRES': ('Pièces jointes exigées pour valider un dossier d\'import', '1'),
-    'TAUX_TVA': ('Taux de TVA local (%)', '18'),
     'TOLERANCE_FACTURE': ('Tolérance d\'écart facture / réception (%)', '2'),
     'TOLERANCE_RAPPROCHEMENT': ('Tolérance de montant au rapprochement bancaire (FCFA)', '0'),
     'JOURS_RAPPROCHEMENT': ('Écart de date toléré au rapprochement bancaire (jours)', '5'),
@@ -415,7 +415,14 @@ class Tiers(Specifications):
                                                     ('REMISE_DOC', 'Paiement contre remise documentaire')])
     adresse_livraison = models.CharField('Adresse de livraison', max_length=250, blank=True)
     documents_requis = models.TextField('Documents requis à l\'expédition (un par ligne)', blank=True)
-    etranger = models.BooleanField('Fournisseur étranger (achats à l\'import)', default=False)
+    etranger = models.BooleanField('Étranger (import / export)', default=False)
+    position_fiscale = models.ForeignKey('PositionFiscale', null=True, blank=True, on_delete=models.PROTECT,
+                                         verbose_name='Position fiscale',
+                                         help_text='Détermine la TVA applicable. Vide : position par défaut.')
+    compte_tiers = models.ForeignKey('Compte', null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                     verbose_name='Compte de tiers',
+                                     help_text='Compte fournisseur ou client propre à cette fiche. '
+                                               'Vide : compte de la règle de comptabilisation.')
 
     class Meta:
         verbose_name_plural = 'Tiers'
@@ -435,7 +442,25 @@ class Tiers(Specifications):
     def save(self, *args, **kwargs):
         if not self.code:
             self.code = prochain_numero(self.SOUCHES[self.type])
+        if self.position_fiscale_id:
+            self.etranger = self.position_fiscale.etranger      # la position fiscale porte le caractère étranger
         super().save(*args, **kwargs)
+
+    def _position(self):
+        return self.position_fiscale or PositionFiscale.objects.filter(par_defaut=True, etranger=self.etranger).first()
+
+    def position(self):
+        """Position fiscale applicable (RG-8.3) : celle de la fiche, sinon la position par défaut."""
+        p = self._position()
+        if p is None:
+            raise ErreurMetier(f'Aucune position fiscale par défaut pour les tiers {"étrangers" if self.etranger else "locaux"} : '
+                               'créez-la dans Paramétrage → Positions fiscales, ou relancez la commande « initialiser ».')
+        return p
+
+    def nom_position(self):
+        p = self._position()
+        return p.libelle if p else None
+    nom_position.short_description = 'Position fiscale'
 
     @property
     def est_apporteur(self):
@@ -534,30 +559,114 @@ class Journal(models.Model):
         return f'{self.code} — {self.libelle}'
 
 
+class PositionFiscale(models.Model):
+    """Profil fiscal d'un tiers (RG-8.3) : il détermine les taux et les comptes de TVA de ses opérations."""
+    code = models.CharField('Code', max_length=20, unique=True)
+    libelle = models.CharField('Libellé', max_length=100)
+    etranger = models.BooleanField('Étranger', default=False, help_text='Tiers étranger : import ou export.')
+    par_defaut = models.BooleanField('Par défaut', default=False,
+                                     help_text='Appliquée aux tiers dont la fiche ne précise pas de position : '
+                                               'une par défaut pour les tiers locaux, une pour les tiers étrangers.')
+    taux_tva_achats = models.DecimalField('TVA achats (%)', max_digits=5, decimal_places=2, default=ZERO)
+    compte_tva_deductible = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                              verbose_name='Compte de TVA déductible')
+    taux_tva_ventes = models.DecimalField('TVA ventes (%)', max_digits=5, decimal_places=2, default=ZERO)
+    compte_tva_collectee = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                             verbose_name='Compte de TVA collectée')
+
+    class Meta:
+        verbose_name = 'Position fiscale'
+        verbose_name_plural = 'Positions fiscales'
+        ordering = ['code']
+
+    def __str__(self):
+        return f'{self.code} — {self.libelle}'
+
+    def clean(self):
+        if self.taux_tva_achats and not self.compte_tva_deductible_id:
+            raise ValidationError('Un taux de TVA sur les achats exige un compte de TVA déductible.')
+        if self.taux_tva_ventes and not self.compte_tva_collectee_id:
+            raise ValidationError('Un taux de TVA sur les ventes exige un compte de TVA collectée.')
+        if self.par_defaut and PositionFiscale.objects.filter(par_defaut=True, etranger=self.etranger).exclude(pk=self.pk).exists():
+            raise ValidationError(f'Une autre position est déjà la position par défaut des tiers '
+                                  f'{"étrangers" if self.etranger else "locaux"}.')
+
+
+Schema = namedtuple('Schema', 'domaine code libelle origine_debit origine_credit tiers')
+_TRESORERIE, _CATEGORIE = 'compte de trésorerie utilisé', 'la catégorie d\'articles'
+
+
+def _schemas(domaine, *lignes):
+    """(code, libellé, origine du débit, origine du crédit, tiers porté : 'D', 'C', 'DC' ou '')."""
+    return [Schema(domaine, *l) for l in lignes]
+
+
+# Toutes les écritures automatiques. Une origine vide : le compte se paramètre dans la règle ;
+# sinon il est déterminé ailleurs (catégorie d'articles, compte de trésorerie, pièce) et la règle ne le porte pas.
+SCHEMAS = {s.code: s for s in (
+    _schemas('Planteurs et coopératives',
+             ('AVANCE', 'Octroi d\'avance (numéraire)', '', 'compte de trésorerie du mode de règlement', 'D'),
+             ('AVANCE_NATURE', 'Octroi d\'avance en nature', '', '', 'D'),
+             ('RECEPTION_FDT', 'Réception du fond de tasse (biens reçus non facturés)', '', '', 'C'),
+             ('FACTURE_FDT', 'Facture d\'achat du fond de tasse (décompte)', '', '', 'DC'),
+             ('PRIME_FDT', 'Primes acquises ventilées sur le coût du fond de tasse', '', '', 'C'),
+             ('RECUP_AVANCE', 'Récupération d\'avance', '', '', 'DC'),
+             ('RETENUE', 'Retenue coopérative', '', '', 'D'),
+             ('REGLEMENT_VIREMENT', 'Règlement par virement', '', _TRESORERIE, 'D'),
+             ('REGLEMENT_CHEQUE', 'Règlement par chèque', '', _TRESORERIE, 'D'),
+             ('REGLEMENT_CAISSE', 'Règlement par caisse', '', _TRESORERIE, 'D'),
+             ('REGLEMENT_MOBILE', 'Règlement par mobile money', '', _TRESORERIE, 'D')) +
+    _schemas('Achats et stock',
+             ('RECEPTION_ACHAT', 'Réception d\'achat de frais généraux (biens reçus non facturés)',
+              f'compte de stock ou de charge de {_CATEGORIE}', '', 'C'),
+             ('SORTIE_MAGASIN', 'Sortie de stock magasin (consommation)',
+              f'compte de variation de stock de {_CATEGORIE}', f'compte de stock de {_CATEGORIE}', ''),
+             ('ECART_INVENTAIRE', 'Écart d\'inventaire',
+              f'compte de stock de {_CATEGORIE}', f'compte de variation de stock de {_CATEGORIE}', '')) +
+    _schemas('Production',
+             ('CONSO_FDT', 'Consommation de fond de tasse en production', '', '', ''),
+             ('ENTREE_PF', 'Entrée en stock du produit fini', '', '', '')) +
+    _schemas('Ventes',
+             ('SORTIE_PF', 'Sortie de stock du produit fini vendu', '', '', ''),
+             ('FACTURE_VENTE', 'Facture de vente export', '', '', 'D'),
+             ('FACTURE_CLIENT', 'Facture client — vente locale', '', '', 'D'),
+             ('CHARGE_LOGISTIQUE', 'Réception de frais logistiques (charges à payer)', '', '', 'C')) +
+    _schemas('Fournisseurs',
+             ('FACTURE_FOURNISSEUR', 'Facture fournisseur sur réception', 'compte d\'attente crédité à la réception', '', 'DC'),
+             ('ECART_ACHATS', 'Écart sur facture fournisseur (débit : défavorable ; crédit : favorable)', '', '', '')) +
+    _schemas('Règlements',
+             ('REGLEMENT_FOURNISSEUR', 'Règlement d\'une facture fournisseur',
+              'compte du fournisseur porté par la facture', _TRESORERIE, 'D'),
+             ('ENCAISSEMENT_CLIENT', 'Encaissement d\'une facture client', _TRESORERIE,
+              'compte du client porté par la facture', 'C'),
+             ('ECART_CHANGE', 'Écart de change au règlement (débit : perte ; crédit : gain)', '', '', '')) +
+    _schemas('Arrêtés et provisions',
+             ('REGUL_CCA', 'Charge constatée d\'avance', '', 'compte de charge régularisé', ''),
+             ('REGUL_PCA', 'Produit constaté d\'avance', 'compte de produit régularisé', '', ''),
+             ('REGUL_CAP', 'Charge à payer', 'compte de charge régularisé', '', 'C'),
+             ('REGUL_PAR', 'Produit à recevoir', '', 'compte de produit régularisé', 'D'),
+             ('ABONNEMENT', 'Abonnement mensuel d\'une charge', 'compte de charge de l\'abonnement', '', ''),
+             ('ETALEMENT', 'Étalement d\'une charge à répartir', 'compte de dotation du plan', '', ''),
+             ('PROVISION_RISQUES', 'Dotation — provision pour risques et charges', '', '', 'C'),
+             ('PROVISION_STOCKS', 'Dotation — dépréciation des stocks', '', '', 'C'),
+             ('PROVISION_CREANCES', 'Dotation — dépréciation des créances clients', '', '', 'C'),
+             ('REPRISE_RISQUES', 'Reprise — provision pour risques et charges', 'compte de la provision reprise', '', 'D'),
+             ('REPRISE_STOCKS', 'Reprise — dépréciation des stocks', 'compte de la provision reprise', '', 'D'),
+             ('REPRISE_CREANCES', 'Reprise — dépréciation des créances clients', 'compte de la provision reprise', '', 'D'))
+)}
+# Les écarts s'ajoutent à l'écriture de la facture ou du règlement : ces règles n'ont pas de journal propre.
+SANS_JOURNAL = {'ECART_ACHATS', 'ECART_CHANGE'}
+
+
 class RegleComptable(models.Model):
-    EVENEMENTS = [
-        ('AVANCE', 'Octroi d\'avance (numéraire)'), ('AVANCE_NATURE', 'Octroi d\'avance en nature'),
-        ('FACTURE_FDT', 'Facture d\'achat du fond de tasse (décompte)'),
-        ('RECUP_AVANCE', 'Récupération d\'avance'), ('RETENUE', 'Retenue coopérative'),
-        ('REGLEMENT_VIREMENT', 'Règlement par virement'), ('REGLEMENT_CHEQUE', 'Règlement par chèque'),
-        ('REGLEMENT_CAISSE', 'Règlement par caisse'), ('REGLEMENT_MOBILE', 'Règlement par mobile money'),
-        ('CONSO_FDT', 'Consommation de fond de tasse en production'),
-        ('ENTREE_PF', 'Entrée en stock du produit fini'),
-        ('SORTIE_PF', 'Sortie de stock du produit fini expédié'),
-        ('FACTURE_VENTE', 'Facture de vente export'),
-        ('CHARGE_LOGISTIQUE', 'Réception de frais logistiques (charges à payer)'),
-        ('RECEPTION_ACHAT', 'Réception d\'achat de frais généraux (biens reçus non facturés)'),
-        ('SORTIE_MAGASIN', 'Sortie de stock magasin (consommation)'),
-        ('ECART_INVENTAIRE', 'Écart d\'inventaire'),
-        ('RECEPTION_FDT', 'Réception du fond de tasse (biens reçus non facturés)'),
-        ('PRIME_FDT', 'Primes acquises ventilées sur le coût du fond de tasse'),
-    ]
-    evenement = models.CharField('Événement de gestion', max_length=20, choices=EVENEMENTS, unique=True)
-    journal = models.ForeignKey(Journal, on_delete=models.PROTECT, verbose_name='Journal')
-    compte_debit = models.ForeignKey(Compte, on_delete=models.PROTECT, related_name='+', verbose_name='Compte débité')
-    compte_credit = models.ForeignKey(Compte, on_delete=models.PROTECT, related_name='+', verbose_name='Compte crédité')
-    tiers_au_debit = models.BooleanField('Tiers porté au débit', default=False)
-    tiers_au_credit = models.BooleanField('Tiers porté au crédit', default=False)
+    """Journal et comptes d'une écriture automatique (RG-1.1) : le paramétrage comptable se fait ici."""
+    EVENEMENTS = [(s.code, s.libelle) for s in SCHEMAS.values()]
+    evenement = models.CharField('Événement de gestion', max_length=30, choices=EVENEMENTS, unique=True)
+    journal = models.ForeignKey(Journal, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Journal')
+    compte_debit = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                     verbose_name='Compte débité')
+    compte_credit = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                      verbose_name='Compte crédité')
 
     class Meta:
         verbose_name = 'Règle de comptabilisation'
@@ -566,6 +675,47 @@ class RegleComptable(models.Model):
 
     def __str__(self):
         return self.get_evenement_display()
+
+    def origine(self, cote):
+        """D'où vient le compte de ce côté quand il ne se paramètre pas dans la règle ('' sinon)."""
+        schema = SCHEMAS.get(self.evenement)
+        return getattr(schema, f'origine_{cote}') if schema else ''
+
+    def _normaliser(self):
+        # Un côté déterminé ailleurs ne garde aucun compte ici : rien d'affiché qui serait ignoré.
+        for cote in ('debit', 'credit'):
+            if self.origine(cote):
+                setattr(self, f'compte_{cote}', None)
+        if self.evenement in SANS_JOURNAL:
+            self.journal = None
+
+    def clean(self):
+        self._normaliser()
+        erreurs = {}
+        for cote in ('debit', 'credit'):
+            if not self.origine(cote) and getattr(self, f'compte_{cote}_id') is None:
+                erreurs[f'compte_{cote}'] = 'Ce compte est obligatoire pour cet événement.'
+        if self.evenement not in SANS_JOURNAL and self.journal_id is None:
+            erreurs['journal'] = 'Le journal est obligatoire pour cet événement.'
+        if erreurs:
+            raise ValidationError(erreurs)
+
+    def save(self, *args, **kwargs):
+        self._normaliser()
+        super().save(*args, **kwargs)
+
+    def domaine(self):
+        schema = SCHEMAS.get(self.evenement)
+        return schema.domaine if schema else ''
+    domaine.short_description = 'Domaine'
+
+    def debit(self):
+        return self.compte_debit or (f'↳ {self.origine("debit")}' if self.origine('debit') else None)
+    debit.short_description = 'Compte débité'
+
+    def credit(self):
+        return self.compte_credit or (f'↳ {self.origine("credit")}' if self.origine('credit') else None)
+    credit.short_description = 'Compte crédité'
 
 
 class Ecriture(Document):
@@ -646,23 +796,50 @@ def ecrire(journal, d, libelle, lignes, piece=''):
     return e
 
 
+def regle(evenement):
+    try:
+        return RegleComptable.objects.select_related('journal', 'compte_debit', 'compte_credit').get(evenement=evenement)
+    except RegleComptable.DoesNotExist:
+        raise ErreurMetier(f'Aucune règle de comptabilisation pour « {SCHEMAS[evenement].libelle} » : créez-la dans '
+                           'Paramétrage → Règles de comptabilisation, ou relancez la commande « initialiser ».')
+
+
+def compte_regle(evenement, cote):
+    """Compte paramétré d'un côté ('debit' ou 'credit') d'une règle ; jamais de compte par défaut."""
+    c = getattr(regle(evenement), f'compte_{cote}')
+    if c is None:
+        raise ErreurMetier(f'Le compte {"débité" if cote == "debit" else "crédité"} de la règle '
+                           f'« {SCHEMAS[evenement].libelle} » n\'est pas paramétré.')
+    return c
+
+
+def journal_regle(evenement):
+    j = regle(evenement).journal
+    if j is None:
+        raise ErreurMetier(f'Le journal de la règle « {SCHEMAS[evenement].libelle} » n\'est pas paramétré.')
+    return j
+
+
 def comptabiliser(evenement, d, libelle, montant, tiers=None, piece='', compte_debit=None, compte_credit=None):
     """Génère l'écriture d'un événement de gestion d'après sa règle paramétrée (RG-1.1).
 
-    Les comptes de la règle peuvent être remplacés (catégorie d'articles, compte de trésorerie) ; un montant
-    négatif inverse le sens de l'écriture.
+    Les comptes déterminés ailleurs (catégorie d'articles, compte de trésorerie, fiche du tiers) sont passés par
+    l'appelant ; un montant négatif inverse le sens de l'écriture.
     """
     montant = Decimal(montant).quantize(Decimal('0.01'))
     if montant == 0:
         return None
-    try:
-        r = RegleComptable.objects.select_related('journal').get(evenement=evenement)
-    except RegleComptable.DoesNotExist:
-        raise ErreurMetier(f'Aucune règle de comptabilisation pour « {dict(RegleComptable.EVENEMENTS)[evenement]} ».')
+    r, schema = regle(evenement), SCHEMAS[evenement]
+    debit, credit = compte_debit or r.compte_debit, compte_credit or r.compte_credit
+    for cote, c in (('debit', debit), ('credit', credit)):
+        if c is None:
+            origine = getattr(schema, f'origine_{cote}') or 'à paramétrer dans la règle de comptabilisation'
+            raise ErreurMetier(f'« {schema.libelle} » : le compte {"débité" if cote == "debit" else "crédité"} '
+                               f'n\'est pas défini ({origine}).')
     d_, c_ = (ZERO, -montant) if montant < 0 else (montant, ZERO)
-    return ecrire(r.journal, d, libelle, [
-        (compte_debit or r.compte_debit, tiers if r.tiers_au_debit else None, d_, c_),
-        (compte_credit or r.compte_credit, tiers if r.tiers_au_credit else None, c_, d_)], piece)
+    return ecrire(journal_regle(evenement), d, libelle, [
+        (debit, tiers if 'D' in schema.tiers else None, d_, c_),
+        (credit, tiers if 'C' in schema.tiers else None, c_, d_)], piece)
 
 
 def lettrer(tiers, piece):
@@ -726,6 +903,61 @@ class PieceJointe(models.Model):
 
 # ---------------------------------------------------------------- Trésorerie
 
+class FormatReleve(models.Model):
+    """Format du fichier de relevé d'une banque : où trouver la date, le libellé, la référence et le montant."""
+    SEPARATEURS = [(';', 'Point-virgule'), (',', 'Virgule'), ('TAB', 'Tabulation'), ('|', 'Barre verticale')]
+    ENCODAGES = [('auto', 'Détection automatique'), ('utf-8', 'UTF-8'), ('latin-1', 'Latin-1 (Windows)')]
+    DATES = [('%d/%m/%Y', 'JJ/MM/AAAA'), ('%d/%m/%y', 'JJ/MM/AA'), ('%d-%m-%Y', 'JJ-MM-AAAA'), ('%d.%m.%Y', 'JJ.MM.AAAA'),
+             ('%Y-%m-%d', 'AAAA-MM-JJ'), ('%Y%m%d', 'AAAAMMJJ'), ('%m/%d/%Y', 'MM/JJ/AAAA')]
+    MODES = [('UNIQUE', 'Une colonne de montant signé'), ('DEBIT_CREDIT', 'Deux colonnes : débit et crédit')]
+    DECIMALES = [(',', 'Virgule (1 234,56)'), ('.', 'Point (1,234.56)')]
+    nom = models.CharField('Banque / format', max_length=80, unique=True)
+    separateur = models.CharField('Séparateur de colonnes (fichier CSV)', max_length=3, choices=SEPARATEURS, default=';')
+    encodage = models.CharField('Encodage (fichier CSV)', max_length=8, choices=ENCODAGES, default='auto')
+    lignes_entete = models.PositiveSmallIntegerField('Lignes à ignorer en tête de fichier', default=1)
+    lignes_pied = models.PositiveSmallIntegerField('Lignes à ignorer en fin de fichier', default=0)
+    colonne_date = models.PositiveSmallIntegerField('Colonne de la date', default=1, help_text='1 = première colonne (A).')
+    format_date = models.CharField('Format de la date', max_length=10, choices=DATES, default='%d/%m/%Y')
+    colonne_libelle = models.PositiveSmallIntegerField('Colonne du libellé', default=2)
+    colonne_reference = models.PositiveSmallIntegerField('Colonne de la référence', null=True, blank=True,
+                                                         help_text='Vide : le relevé ne donne pas de référence.')
+    mode_montant = models.CharField('Présentation du montant', max_length=12, choices=MODES, default='UNIQUE')
+    colonne_montant = models.PositiveSmallIntegerField('Colonne du montant', null=True, blank=True)
+    debit_positif = models.BooleanField('Dans la colonne unique, un débit (sortie) est positif', default=False)
+    colonne_debit = models.PositiveSmallIntegerField('Colonne du débit', null=True, blank=True)
+    colonne_credit = models.PositiveSmallIntegerField('Colonne du crédit', null=True, blank=True)
+    separateur_decimal = models.CharField('Séparateur décimal', max_length=1, choices=DECIMALES, default=',')
+
+    class Meta:
+        verbose_name = 'Format de relevé bancaire'
+        verbose_name_plural = 'Formats de relevé bancaire'
+        ordering = ['nom']
+
+    def __str__(self):
+        return self.nom
+
+    def clean(self):
+        if self.mode_montant == 'UNIQUE' and not self.colonne_montant:
+            raise ValidationError('Indiquez la colonne du montant.')
+        if self.mode_montant == 'DEBIT_CREDIT' and not (self.colonne_debit and self.colonne_credit):
+            raise ValidationError('Indiquez la colonne du débit et celle du crédit.')
+        if 0 in (self.colonne_date, self.colonne_libelle, self.colonne_reference, self.colonne_montant,
+                 self.colonne_debit, self.colonne_credit):
+            raise ValidationError('Les colonnes se numérotent à partir de 1.')
+
+    def delimiteur(self):
+        return '\t' if self.separateur == 'TAB' else self.separateur
+
+    def resume(self):
+        montant = f'montant col. {self.colonne_montant}' if self.mode_montant == 'UNIQUE' else \
+            f'débit col. {self.colonne_debit}, crédit col. {self.colonne_credit}'
+        reference = f', référence col. {self.colonne_reference}' if self.colonne_reference else ''
+        return (f'{self.lignes_entete} ligne(s) d\'en-tête ignorée(s) ; date col. {self.colonne_date} '
+                f'({self.get_format_date_display()}), libellé col. {self.colonne_libelle}{reference}, {montant} ; '
+                f'CSV séparé par « {self.get_separateur_display().lower()} » ou Excel (.xlsx)')
+    resume.short_description = 'Lecture du fichier'
+
+
 class CompteTresorerie(models.Model):
     TYPES = [('CAISSE', 'Caisse'), ('BANQUE', 'Compte bancaire'), ('MOBILE', 'Mobile money')]
     code = models.CharField('Code', max_length=20, unique=True)
@@ -736,6 +968,9 @@ class CompteTresorerie(models.Model):
     solde_initial = models.DecimalField('Solde initial', max_digits=18, decimal_places=2, default=ZERO)
     mode_defaut = models.CharField('Compte par défaut pour le mode de règlement', max_length=10, choices=Tiers.MODES,
                                    blank=True)
+    format_releve = models.ForeignKey(FormatReleve, null=True, blank=True, on_delete=models.PROTECT,
+                                      verbose_name='Format de relevé de la banque',
+                                      help_text='Nécessaire pour importer les relevés de ce compte.')
     actif = models.BooleanField('Actif', default=True)
 
     class Meta:

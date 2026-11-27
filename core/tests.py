@@ -113,6 +113,32 @@ class Module1(Base):
         self.assertEqual(f.statut, 'PAYEE')
         self.assertEqual(p.solde_avances(), 150000)
 
+    def test_chaque_ecriture_automatique_a_sa_regle_complete(self):
+        """Une opération sans règle, ou une règle sans son compte, bloquerait la comptabilisation en exploitation."""
+        from core.models import SCHEMAS, RegleComptable
+        regles = {r.evenement: r for r in RegleComptable.objects.all()}
+        self.assertEqual(set(regles), set(SCHEMAS))
+        for r in regles.values():
+            r.full_clean()
+
+    def test_l_ancien_taux_de_tva_general_est_repris_par_la_position_locale(self):
+        """Mise à jour d'une base antérieure aux positions fiscales : le taux personnalisé n'est pas perdu."""
+        from core.models import Parametre, PositionFiscale
+        PositionFiscale.objects.all().delete()
+        Parametre.objects.create(cle='TAUX_TVA', libelle='Taux de TVA local (%)', valeur='9,5')
+        call_command('initialiser', verbosity=0)
+        locale = PositionFiscale.objects.get(code='LOCAL')
+        self.assertEqual((locale.taux_tva_achats, locale.taux_tva_ventes), (D('9.5'), D('9.5')))
+        self.assertFalse(Parametre.objects.filter(cle='TAUX_TVA').exists())
+
+    def test_une_position_fiscale_incoherente_est_refusee(self):
+        from core.models import PositionFiscale
+        with self.assertRaises(ValidationError):          # un taux sans compte de TVA ne pourrait pas être comptabilisé
+            PositionFiscale(code='TAUX-REDUIT', libelle='Taux réduit', taux_tva_achats=9).full_clean()
+        with self.assertRaises(ValidationError):          # une seule position par défaut pour les tiers locaux
+            PositionFiscale(code='AUTRE', libelle='Autre position locale', par_defaut=True).full_clean()
+        PositionFiscale(code='SANS-TVA', libelle='Hors champ').full_clean()
+
     def test_souches(self):
         self.assertEqual(prochain_numero('CAF', date(2026, 3, 1)), 'CAF-2026-00001')
         self.assertEqual(prochain_numero('CAF', date(2026, 3, 2)), 'CAF-2026-00002')
@@ -301,7 +327,7 @@ class Module5(TestCase):
         self.assertEqual(sc.charges.get(type='PARAFISCALITE').montant, 20160 * 22)
         vs.expedier_sous_contrat(sc, data={'date': str(j)})
         self.assertEqual(stock(entrepot__type='PORT')[0], 0)
-        self.assertEqual(Colis.objects.filter(expedie=True).count(), 16)
+        self.assertEqual(Colis.objects.filter(equivalent__sous_contrat=sc, expedie=True).count(), 16)
         vs.facturer_sous_contrat(sc, data={'date': str(j)})
         f = sc.facture
         self.assertEqual(f.montant_devise, D('20.16') * 1720)
@@ -312,8 +338,17 @@ class Module5(TestCase):
         sc.refresh_from_db()
         self.assertEqual(sc.statut, 'CLOTURE')
         # Traçabilité série → lot → apporteurs conservée après l'embarquement.
-        colis = Colis.objects.filter(expedie=True).first()
+        colis = Colis.objects.filter(equivalent__sous_contrat=sc, expedie=True).first()
         self.assertTrue(Tiers.objects.filter(tickets__lot__in=colis.lots_origine()).exists())
+
+    def test_un_colis_reserve_par_une_vente_locale_n_est_plus_propose_a_l_empotage(self):
+        from compta import services as cs
+        from compta.models import FactureClient
+        eq = EquivalentConteneur.objects.get()
+        libre = vs.colis_eligibles(eq)[0]
+        acheteur = Tiers.objects.create(type='CLIENT', nom='Acheteur local')
+        cs.ajouter_colis(FactureClient.objects.create(client=acheteur, date=timezone.localdate()), [libre.pk], D('600'))
+        self.assertNotIn(libre, vs.colis_eligibles(eq))
 
     def test_tous_les_ecrans_s_affichent(self):
         self.client.force_login(User.objects.get(username='admin'))

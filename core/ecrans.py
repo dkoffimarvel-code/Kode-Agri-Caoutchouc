@@ -1,7 +1,10 @@
 """Écrans du socle : paramétrage, stock, comptabilité."""
 from .crud import Lignes, Ressource, enregistrer
-from .models import (Article, CategorieArticle, CentreCout, CentreGestion, Compte, Ecriture, Entrepot, Historique, Journal, MouvementStock,
-                     Parametre, RegleComptable, Souche, Tiers, Usine, centres_visibles, filtrer_par_centre)
+from django.db.models import Case, IntegerField, Value, When
+
+from .models import (SANS_JOURNAL, SCHEMAS, Article, CategorieArticle, CentreCout, CentreGestion, Compte, Ecriture, Entrepot,
+                     FormatReleve, Historique, Journal, MouvementStock, Parametre, PositionFiscale, RegleComptable, Souche,
+                     Tiers, Usine, centres_visibles, filtrer_par_centre)
 
 COLLECTE, PROD, LABO, LOG, MAG, COMPTA, DG, ADMIN, ACHATS, MAGASIN = (
     'Collecte', 'Production', 'Laboratoire', 'Logistique export', 'Magasin produit fini', 'Comptabilité',
@@ -40,10 +43,10 @@ class Fournisseurs(RessourceTiers):
     groupe = 'Logistique et vente'
     titre = 'Transitaires, transporteurs et fournisseurs'
     types = ('TRANSITAIRE', 'FRAIS_GENERAUX')
-    colonnes = ('code', 'nom', 'type', 'telephone', 'localite', 'etranger', 'devise', 'actif')
+    colonnes = ('code', 'nom', 'type', 'telephone', 'localite', 'nom_position', 'devise', 'actif')
     filtres = ('type', 'etranger')
-    champs = ['code', 'type', 'nom', 'telephone', 'localite', 'etranger', 'devise', 'mode_reglement', 'banque', 'rib',
-              'centre_gestion', 'actif']
+    champs = ['code', 'type', 'nom', 'telephone', 'localite', 'position_fiscale', 'compte_tiers', 'devise',
+              'mode_reglement', 'banque', 'rib', 'centre_gestion', 'actif']
     roles = [LOG, COMPTA, ACHATS, ADMIN]
 
 
@@ -148,11 +151,62 @@ class Parametres(Ressource):
 
 @enregistrer
 class Regles(Ressource):
+    """Journal et comptes de chaque écriture automatique : le plan comptable de l'entreprise se cale ici."""
     modele = RegleComptable
     slug = 'regles-comptables'
     groupe = P
-    colonnes = ('evenement', 'journal', 'compte_debit', 'compte_credit')
-    champs = ['evenement', 'journal', 'compte_debit', 'compte_credit', 'tiers_au_debit', 'tiers_au_credit']
+    colonnes = ('evenement', 'domaine', 'journal', 'debit', 'credit')
+    champs = ['evenement', 'journal', 'compte_debit', 'compte_credit']
+    sections = [('', ['evenement', 'domaine', 'journal', 'debit', 'credit'])]
+    roles = [COMPTA, ADMIN]
+
+    def queryset(self, request):
+        # Dans l'ordre des domaines de gestion plutôt que par code d'événement.
+        rang = Case(*[When(evenement=code, then=Value(i)) for i, code in enumerate(SCHEMAS)], default=Value(999),
+                    output_field=IntegerField())
+        return RegleComptable.objects.select_related('journal', 'compte_debit', 'compte_credit').annotate(rang=rang).order_by('rang')
+
+    def formulaire(self, form, request, obj):
+        form.fields['compte_debit'].help_text = form.fields['compte_credit'].help_text = \
+            'Laisser vide si le compte est déterminé ailleurs (catégorie d\'articles, compte de trésorerie, pièce).'
+        if not obj:
+            return
+        form.fields['evenement'].disabled = True
+        for cote in ('debit', 'credit'):
+            champ = form.fields[f'compte_{cote}']
+            champ.disabled = bool(obj.origine(cote))
+            champ.help_text = f'Non paramétrable ici : {obj.origine(cote)}.' if obj.origine(cote) else ''
+        if obj.evenement in SANS_JOURNAL:
+            form.fields['journal'].disabled = True
+            form.fields['journal'].help_text = 'Ces écarts s\'ajoutent à l\'écriture de la facture ou du règlement.'
+
+
+@enregistrer
+class Positions(Ressource):
+    modele = PositionFiscale
+    slug = 'positions-fiscales'
+    groupe = P
+    colonnes = ('code', 'libelle', 'etranger', 'par_defaut', 'taux_tva_achats', 'compte_tva_deductible', 'taux_tva_ventes',
+                'compte_tva_collectee')
+    champs = ['code', 'libelle', 'etranger', 'par_defaut', 'taux_tva_achats', 'compte_tva_deductible', 'taux_tva_ventes',
+              'compte_tva_collectee']
+    roles = [COMPTA, ADMIN]
+
+
+@enregistrer
+class Formats(Ressource):
+    modele = FormatReleve
+    slug = 'formats-releve'
+    groupe = 'Comptabilité et trésorerie'
+    colonnes = ('nom', 'resume')
+    champs = ['nom', 'separateur', 'encodage', 'lignes_entete', 'lignes_pied', 'colonne_date', 'format_date',
+              'colonne_libelle', 'colonne_reference', 'mode_montant', 'colonne_montant', 'debit_positif', 'colonne_debit',
+              'colonne_credit', 'separateur_decimal']
+    sections = [('Fichier', ['nom', 'separateur', 'encodage', 'lignes_entete', 'lignes_pied']),
+                ('Colonnes', ['colonne_date', 'format_date', 'colonne_libelle', 'colonne_reference']),
+                ('Montant', ['mode_montant', 'colonne_montant', 'debit_positif', 'colonne_debit', 'colonne_credit',
+                             'separateur_decimal'])]
+    lignes = [Lignes('Comptes de trésorerie qui utilisent ce format', 'comptetresorerie_set', ('code', 'libelle', 'devise'))]
     roles = [COMPTA, ADMIN]
 
 

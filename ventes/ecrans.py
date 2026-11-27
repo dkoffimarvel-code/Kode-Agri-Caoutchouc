@@ -18,13 +18,16 @@ class Clients(RessourceTiers):
     groupe = G
     titre = 'Clients'
     types = ('CLIENT',)
-    colonnes = ('code', 'nom', 'localite', 'devise', 'incoterm', 'conditions_paiement', 'resume_specs', 'actif')
-    champs = ['code', 'type', 'nom', 'telephone', 'localite', 'adresse_livraison', 'devise', 'incoterm',
-              'conditions_paiement', 'documents_requis'] + SPECS + ['centre_gestion', 'actif']
+    colonnes = ('code', 'nom', 'localite', 'nom_position', 'devise', 'incoterm', 'conditions_paiement', 'resume_specs',
+                'actif')
+    champs = ['code', 'type', 'nom', 'telephone', 'localite', 'adresse_livraison', 'position_fiscale', 'compte_tiers',
+              'devise', 'incoterm', 'conditions_paiement', 'documents_requis'] + SPECS + ['centre_gestion', 'actif']
     sections = [('Identité', ['code', 'nom', 'telephone', 'localite', 'adresse_livraison', 'centre_gestion', 'actif']),
-                ('Conditions commerciales', ['devise', 'incoterm', 'conditions_paiement', 'documents_requis']),
+                ('Conditions commerciales', ['nom_position', 'compte_tiers', 'devise', 'incoterm', 'conditions_paiement',
+                                             'documents_requis']),
                 ('Spécifications contractuelles (7 tests)', SPECS)]
-    lignes = [Lignes('Contrats', 'contrats', ('numero', 'date', 'type', 'grade', 'poids', 'statut'))]
+    lignes = [Lignes('Contrats', 'contrats', ('numero', 'date', 'type', 'grade', 'poids', 'statut')),
+              Lignes('Factures de vente locale', 'factures_client', ('numero', 'date', 'total_ttc', 'reste', 'statut'))]
     roles = EXPORT
     lecteurs = [COMPTA, MAG, LABO]
 

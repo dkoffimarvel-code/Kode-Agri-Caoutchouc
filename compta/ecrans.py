@@ -2,12 +2,12 @@
 from django.urls import reverse
 
 from core.crud import Action, Choix, Lignes, Ressource, enregistrer, page
-from core.ecrans import ADMIN, COMPTA, DG
+from core.ecrans import ADMIN, COMPTA, DG, LABO, LOG, MAG
 from core.models import CompteTresorerie, MouvementTresorerie, Tiers
 from ventes.models import FactureVente
 from . import services as s
-from .models import (EcheanceTresorerie, FactureFournisseur, PlanPeriodique, Provision, Regularisation, Reglement,
-                     ReleveBancaire)
+from .models import (EcheanceTresorerie, FactureClient, FactureFournisseur, PlanPeriodique, Provision, Regularisation,
+                     Reglement, ReleveBancaire)
 
 G = 'Comptabilité et trésorerie'
 EQUIPE = [COMPTA, ADMIN]
@@ -61,6 +61,58 @@ class Factures(_Compta):
 
 
 @enregistrer
+class FacturesClients(Ressource):
+    modele = FactureClient
+    slug = 'factures-clients'
+    groupe = 'Logistique et vente'
+    pieces = True
+    colonnes = ('numero', 'date', 'client', 'objet', 'poids', 'total_ht', 'tva', 'total_ttc', 'echeance', 'reste', 'statut')
+    recherche = ('numero', 'client__nom', 'objet')
+    filtres = ('statut',)
+    champs = ['client', 'date', 'echeance', 'objet', 'taux_tva']
+    sections = [('Facture', ['numero', 'client', 'client__nom_position', 'date', 'echeance', 'objet', 'statut']),
+                ('Montants', ['poids', 'total_ht', 'taux_tva', 'tva', 'total_ttc', 'encaisse', 'reste'])]
+    lignes = [
+        Lignes('Lignes de la facture', 'lignes', ('libelle', 'compte', 'quantite', 'prix_unitaire', 'montant'),
+               champs=['libelle', 'compte', 'quantite', 'prix_unitaire'], editable=lambda f: f.statut == 'BROUILLON'),
+        Lignes('Encaissements', 'reglements', ('numero', 'date', 'compte_tresorerie', 'mode', 'montant', 'statut')),
+    ]
+    gabarit = 'compta/_vente_locale.html'
+    actions = [Action('valider', 'Valider la facture', s.valider_facture_client, lambda f: f.statut == 'BROUILLON',
+                      style='primaire', roles=EQUIPE,
+                      confirmer='Valider ? Les colis sortiront du stock et la facture sera comptabilisée avec sa TVA.')]
+    roles = EQUIPE + [LOG]
+    lecteurs = [MAG, LABO]
+
+    def modifiable(self, obj):
+        return obj.statut == 'BROUILLON'
+
+    def formulaire(self, form, request, obj):
+        # Les colis proposés dépendent des exigences du client : il ne change plus une fois la facture ouverte.
+        if obj:
+            form.fields['client'].disabled = True
+
+    def contexte(self, obj, request):
+        from core.crud import a_role
+        from core.models import Article
+        if obj.statut != 'BROUILLON' or not a_role(request.user, self.roles):
+            return {}
+        article = Article.objects.filter(pk=request.GET.get('article') or 0).first()
+        return {'vendables': s.colis_vendables(obj, article), 'article_choisi': article,
+                'grades': Article.objects.filter(categorie__in=('PF', 'DECLASSE'))}
+
+    def liens(self, obj):
+        if obj.statut == 'BROUILLON':
+            return []
+        liens = [('Imprimer la facture', reverse('facture_client_imprimer', args=[obj.pk]))]
+        if obj.poids():
+            liens.append(('Bon de livraison', reverse('bon_livraison', args=[obj.pk])))
+        if obj.statut == 'VALIDEE':
+            liens.append(('Encaisser', reverse('creer', args=['reglements']) + f'?facture_client={obj.pk}&montant={obj.reste()}'))
+        return liens
+
+
+@enregistrer
 class Reglements(_Compta):
     modele = Reglement
     slug = 'reglements'
@@ -68,9 +120,10 @@ class Reglements(_Compta):
                 'ecart_change', 'statut')
     recherche = ('numero', 'reference')
     filtres = ('statut', 'compte_tresorerie')
-    champs = ['facture_fournisseur', 'facture_vente', 'date', 'compte_tresorerie', 'mode', 'montant', 'taux_change', 'reference']
-    sections = [('', ['numero', 'sens', 'tiers', 'facture_fournisseur', 'facture_vente', 'date', 'compte_tresorerie', 'mode',
-                      'montant', 'devise', 'taux_change', 'reference', 'ecart_change', 'statut'])]
+    champs = ['facture_fournisseur', 'facture_vente', 'facture_client', 'date', 'compte_tresorerie', 'mode', 'montant',
+              'taux_change', 'reference']
+    sections = [('', ['numero', 'sens', 'tiers', 'facture_fournisseur', 'facture_vente', 'facture_client', 'date',
+                      'compte_tresorerie', 'mode', 'montant', 'devise', 'taux_change', 'reference', 'ecart_change', 'statut'])]
     actions = [Action('valider', 'Valider et comptabiliser', s.valider_reglement, lambda r: r.statut == 'BROUILLON',
                       style='primaire')]
 
@@ -87,9 +140,11 @@ class Reglements(_Compta):
 class Comptes(_Compta):
     modele = CompteTresorerie
     slug = 'tresorerie'
-    colonnes = ('code', 'libelle', 'type', 'compte', 'devise', 'solde', 'non_rapproche', 'mode_defaut', 'actif')
-    champs = ['code', 'libelle', 'type', 'compte', 'devise', 'solde_initial', 'mode_defaut', 'actif']
-    sections = [('', ['code', 'libelle', 'type', 'compte', 'devise', 'solde_initial', 'solde', 'non_rapproche', 'mode_defaut', 'actif'])]
+    colonnes = ('code', 'libelle', 'type', 'compte', 'devise', 'solde', 'non_rapproche', 'mode_defaut', 'format_releve',
+                'actif')
+    champs = ['code', 'libelle', 'type', 'compte', 'devise', 'solde_initial', 'mode_defaut', 'format_releve', 'actif']
+    sections = [('', ['code', 'libelle', 'type', 'compte', 'devise', 'solde_initial', 'solde', 'non_rapproche', 'mode_defaut',
+                      'format_releve', 'actif'])]
     lignes = [Lignes('Mouvements', 'mouvements', ('date', 'reference', 'libelle', 'montant', 'contre_valeur', 'rapproche'))]
     lecteurs = [DG]
 

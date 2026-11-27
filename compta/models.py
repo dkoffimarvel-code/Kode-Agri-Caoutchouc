@@ -39,8 +39,8 @@ class FactureFournisseur(Document):
 
     def save(self, *args, **kwargs):
         if self.taux_tva is None:
-            # RG-8.3 : position fiscale. Étranger : TVA et droits via le dossier d'import ; local : taux local.
-            self.taux_tva = ZERO if self.fournisseur.etranger else param('TAUX_TVA')
+            # RG-8.3 : la position fiscale du fournisseur fixe le taux (étranger : TVA et droits via le dossier d'import).
+            self.taux_tva = self.fournisseur.position().taux_tva_achats
         if not self.echeance and self.date:
             self.echeance = self.date + timedelta(days=int(param('DELAI_PAIEMENT')))
         super().save(*args, **kwargs)
@@ -125,6 +125,90 @@ class LigneFacture(models.Model):
     hors_tolerance.boolean = True
 
 
+# ---------------------------------------------------------------- Facture client (ventes locales)
+
+class FactureClient(Document):
+    """Facture de vente locale en FCFA : colis vendus depuis le stock et lignes libres, avec TVA collectée."""
+    SOUCHE = 'FC'
+    STATUTS = [('BROUILLON', 'Brouillon'), ('VALIDEE', 'Validée — à encaisser'), ('SOLDEE', 'Encaissée')]
+    devise, taux_change = 'XOF', Decimal(1)          # même interface que les factures en devise, pour les règlements
+    client = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='factures_client',
+                               limit_choices_to={'type': 'CLIENT'}, verbose_name='Client')
+    date = models.DateField('Date de facture')
+    echeance = models.DateField('Échéance', null=True, blank=True, help_text='Vide : délai de paiement par défaut.')
+    objet = models.CharField('Objet', max_length=150, blank=True)
+    taux_tva = models.DecimalField('Taux de TVA (%)', max_digits=5, decimal_places=2, null=True, blank=True,
+                                   help_text='Vide : déterminé par la position fiscale du client.')
+    statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
+
+    class Meta:
+        verbose_name = 'Facture client'
+        verbose_name_plural = 'Factures clients (ventes locales)'
+        ordering = ['-date', '-id']
+
+    def save(self, *args, **kwargs):
+        if self.taux_tva is None:
+            self.taux_tva = self.client.position().taux_tva_ventes      # RG-8.3 : position fiscale du client
+        if not self.echeance and self.date:
+            self.echeance = self.date + timedelta(days=int(param('DELAI_PAIEMENT')))
+        super().save(*args, **kwargs)
+
+    def total_ht(self):
+        return sum((l.montant() for l in self.lignes.all()), ZERO)
+    total_ht.short_description = 'Total HT'
+
+    def tva(self):
+        return (self.total_ht() * self.taux_tva / 100).quantize(CENT)
+    tva.short_description = 'TVA collectée'
+
+    def total_ttc(self):
+        return self.total_ht() + self.tva()
+    total_ttc.short_description = 'Total TTC'
+
+    def poids(self):
+        return self.lignes.filter(colis__isnull=False).aggregate(t=Sum('quantite'))['t'] or ZERO
+    poids.short_description = 'Poids de caoutchouc (kg)'
+
+    def encaisse(self):
+        return self.reglements.filter(statut='VALIDE').aggregate(t=Sum('montant'))['t'] or ZERO
+    encaisse.short_description = 'Encaissé'
+
+    def reste(self):
+        return self.total_ttc() - self.encaisse()
+    reste.short_description = 'Reste à encaisser'
+
+
+class LigneFactureClient(models.Model):
+    """Un colis vendu au poids, ou une ligne libre sur un compte de produit."""
+    facture = models.ForeignKey(FactureClient, on_delete=models.CASCADE, related_name='lignes')
+    colis = models.ForeignKey('production.Colis', null=True, blank=True, on_delete=models.PROTECT,
+                              related_name='ventes_locales', editable=False, verbose_name='Colis')
+    libelle = models.CharField('Désignation', max_length=200)
+    compte = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Compte de produit',
+                               help_text='Obligatoire pour une ligne libre. Vide pour un colis : compte de la règle '
+                                         '« Facture client — vente locale ».')
+    quantite = models.DecimalField('Quantité', max_digits=12, decimal_places=2, default=1,
+                                   help_text='En kilogrammes pour un colis (son poids net, non modifiable).')
+    prix_unitaire = models.DecimalField('Prix unitaire HT', max_digits=16, decimal_places=2)
+
+    class Meta:
+        ordering = ['id']
+        constraints = [models.UniqueConstraint(fields=['colis'], condition=models.Q(colis__isnull=False),
+                                               name='colis_vendu_une_seule_fois')]
+
+    def clean(self):
+        if self.colis_id:
+            self.quantite = self.colis.poids                  # un colis se vend entier
+        elif not self.compte_id:
+            raise ValidationError('Une ligne libre doit désigner son compte de produit.')
+        if self.quantite is not None and self.quantite <= 0:
+            raise ValidationError('La quantité doit être positive.')
+
+    def montant(self):
+        return (self.quantite * self.prix_unitaire).quantize(CENT)
+    montant.short_description = 'Montant HT'
+
+
 # ---------------------------------------------------------------- Règlements et encaissements
 
 class Reglement(Document):
@@ -134,7 +218,10 @@ class Reglement(Document):
                                             related_name='reglements', limit_choices_to={'statut': 'VALIDEE'},
                                             verbose_name='Facture fournisseur réglée')
     facture_vente = models.ForeignKey('ventes.FactureVente', null=True, blank=True, on_delete=models.PROTECT,
-                                      related_name='reglements', verbose_name='Facture client encaissée')
+                                      related_name='reglements', verbose_name='Facture export encaissée')
+    facture_client = models.ForeignKey(FactureClient, null=True, blank=True, on_delete=models.PROTECT,
+                                       related_name='reglements', limit_choices_to={'statut': 'VALIDEE'},
+                                       verbose_name='Facture client locale encaissée')
     date = models.DateField('Date')
     compte_tresorerie = models.ForeignKey(CompteTresorerie, on_delete=models.PROTECT, verbose_name='Compte de trésorerie')
     mode = models.CharField('Moyen de paiement', max_length=10, choices=Tiers.MODES, default='VIREMENT')
@@ -150,21 +237,21 @@ class Reglement(Document):
         ordering = ['-date', '-id']
 
     def clean(self):
-        if bool(self.facture_fournisseur_id) == bool(self.facture_vente_id):
-            raise ValidationError('Rattachez le règlement à une facture fournisseur ou à une facture client (une seule).')
+        if sum(map(bool, (self.facture_fournisseur_id, self.facture_vente_id, self.facture_client_id))) != 1:
+            raise ValidationError('Rattachez le règlement à une seule facture : fournisseur, export ou client locale.')
         if self.montant is not None and self.montant <= 0:
             raise ValidationError('Le montant doit être positif.')
 
     @property
     def facture(self):
-        return self.facture_fournisseur or self.facture_vente
+        return self.facture_fournisseur or self.facture_vente or self.facture_client
 
     def sens(self):
         return 'Décaissement' if self.facture_fournisseur_id else 'Encaissement'
     sens.short_description = 'Sens'
 
     def tiers(self):
-        return self.facture_fournisseur.fournisseur if self.facture_fournisseur_id else self.facture_vente.client
+        return self.facture_fournisseur.fournisseur if self.facture_fournisseur_id else self.facture.client
     tiers.short_description = 'Tiers'
 
     def devise(self):
@@ -328,7 +415,6 @@ class Provision(Document):
     SOUCHE = 'PRV'
     TYPES = [('RISQUES', 'Provision pour risques et charges'), ('STOCKS', 'Dépréciation des stocks'),
              ('CREANCES', 'Dépréciation des créances clients')]
-    COMPTES = {'RISQUES': '191', 'STOCKS': '391', 'CREANCES': '491'}
     STATUTS = [('BROUILLON', 'À valider'), ('DOTEE', 'Dotée'), ('REPRISE', 'Reprise en totalité')]
     type = models.CharField('Type', max_length=8, choices=TYPES)
     date = models.DateField('Date de clôture')

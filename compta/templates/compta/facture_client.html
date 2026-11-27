@@ -1,0 +1,12 @@
+{% extends 'impression.html' %}{% load kode %}{% block titre %}Facture {{ f.numero }}{% endblock %}
+{% block reference %}<b>Facture</b><br>{{ f.numero }}<br>{{ f.date|date:'d/m/Y' }}{% endblock %}
+{% block contenu %}
+<p><b>{{ f.client.nom }}</b> ({{ f.client.code }})<br>{{ f.client.localite }}</p>
+{% if f.objet %}<p>Objet : {{ f.objet }}</p>{% endif %}
+<table><thead><tr><th>Désignation</th><th class="num">Quantité</th><th class="num">Prix unitaire HT</th><th class="num">Montant HT</th></tr></thead>
+{% for l in lignes %}<tr><td>{{ l.libelle }}</td><td class="num">{{ l.quantite|num }}{% if l.colis %} kg{% endif %}</td><td class="num">{{ l.prix_unitaire|num }}</td><td class="num">{{ l.montant|num }}</td></tr>{% endfor %}
+<tfoot><tr><td colspan="3">Total hors taxes</td><td class="num">{{ f.total_ht|num }}</td></tr>
+<tr><td colspan="3">TVA {{ f.taux_tva|num }} %{% if not f.taux_tva %} — {{ f.client.nom_position }}{% endif %}</td><td class="num">{{ f.tva|num }}</td></tr>
+<tr><td colspan="3">Total toutes taxes comprises</td><td class="num">{{ f.total_ttc|num }} FCFA</td></tr></tfoot></table>
+<p class="note">Échéance : {{ f.echeance|date:'d/m/Y' }}.</p>
+{% endblock %}

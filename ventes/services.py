@@ -177,8 +177,10 @@ def colis_eligibles(eq):
     """RG-5.11 / RG-5.15 : seules les palettes conformes aux spécifications du contrat sont proposées."""
     sc = eq.sous_contrat
     specs = sc.specs()
+    # Un colis réservé par une facture de vente locale n'est plus disponible pour l'export.
     qs = Colis.objects.filter(article=sc.grade, specifie=True, equivalent__isnull=True, expedie=False,
-                              of__usine=sc.usine, of__type='PRODUCTION').select_related('of', 'article').order_by('date', 'id')
+                              ventes_locales__isnull=True, of__usine=sc.usine, of__type='PRODUCTION') \
+        .select_related('of', 'article').order_by('date', 'id')
     exige_eudr = sc.eudr()
     return [c for c in qs if c.respecte(specs) and (not exige_eudr or c.eudr())]
 
@@ -413,7 +415,8 @@ def facturer_sous_contrat(sc, user=None, data=None):
                                     montant_devise=montant, taux_change=sc.taux_change,
                                     montant_fcfa=(montant * sc.taux_change).quantize(Decimal('1')),
                                     echeance=d + timedelta(days=int(param('DELAI_PAIEMENT'))))
-    comptabiliser('FACTURE_VENTE', d, f'Facture export {f.numero} — {f.client.nom}', f.montant_fcfa, f.client, f.numero)
+    comptabiliser('FACTURE_VENTE', d, f'Facture export {f.numero} — {f.client.nom}', f.montant_fcfa, f.client, f.numero,
+                  compte_debit=f.client.compte_tiers)
     sc.statut = 'FACTURE'
     sc.save()
     return f'Facture {f.numero} établie : {montant} {f.devise}.'

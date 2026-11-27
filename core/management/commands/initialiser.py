@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from core.ecrans import ADMIN, COLLECTE, COMPTA, DG, LABO, LOG, MAG, PROD, ROLES
 from core.models import (PARAMS_DEFAUT, Article, CentreGestion, Compte, Entrepot, Journal, Parametre, Parcelle,
-                         RegleComptable, Souche, Tiers, Usine)
+                         PositionFiscale, RegleComptable, Souche, Tiers, Usine)
 
 SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('PLT', 'Fiche planteur', 'PLT-', '', 5, 'JAMAIS'), ('COO', 'Fiche coopérative', 'COO-', '', 5, 'JAMAIS'),
@@ -36,7 +36,7 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('EQC', 'Équivalent conteneur / expédition', 'EXP-', 'AAAA', 4, 'ANNUELLE'),
     ('RCL', 'Réception de frais logistiques', 'RCL-', 'AAAA', 4, 'ANNUELLE'),
     ('FEX', 'Facture export', 'FEX-', 'AAAA', 4, 'ANNUELLE'),
-    ('FF', 'Facture fournisseur', 'FF-', 'AAAA', 4, 'ANNUELLE'), ('RGL', 'Règlement / encaissement', 'RGL-', 'AAAA', 5, 'ANNUELLE'),
+    ('FF', 'Facture fournisseur', 'FF-', 'AAAA', 4, 'ANNUELLE'), ('FC', 'Facture client', 'FC-', 'AAAA', 4, 'ANNUELLE'), ('RGL', 'Règlement / encaissement', 'RGL-', 'AAAA', 5, 'ANNUELLE'),
     ('REG', 'Régularisation d\'arrêté', 'REG-', 'AAAA', 4, 'ANNUELLE'), ('PRV', 'Provision', 'PRV-', 'AAAA', 4, 'ANNUELLE'),
     ('DA', 'Demande d\'achat', 'DA-', 'AAAA', 4, 'ANNUELLE'), ('CDA', 'Commande d\'achat frais généraux', 'CDA-', 'AAAA', 4, 'ANNUELLE'),
     ('RCP', 'Réception frais généraux', 'RCP-', 'AAAA', 4, 'ANNUELLE'), ('IMP', 'Dossier d\'import', 'IMP-', 'AAAA', 4, 'ANNUELLE'),
@@ -48,9 +48,10 @@ ARTICLES = [('FDT', 'Fond de tasse', 'MP', 'LOT'), ('TSR', 'TSR — en attente d
             ('OFFSPECS', 'Caoutchouc déclassé', 'DECLASSE', 'SERIE')]
 COMPTES = [('321', 'Stock de fond de tasse'), ('322', 'Stock d\'intrants'), ('361', 'Stock de produits finis'),
            ('4011', 'Fournisseurs — planteurs et coopératives'), ('4081', 'Fournisseurs — factures non parvenues'),
-           ('4091', 'Avances aux planteurs et coopératives'), ('4111', 'Clients export'), ('521', 'Banque'),
+           ('4091', 'Avances aux planteurs et coopératives'), ('4111', 'Clients'), ('521', 'Banque'),
            ('5215', 'Mobile money'), ('571', 'Caisse'), ('6032', 'Variation des stocks de matières premières'),
-           ('6181', 'Transports et frais sur ventes'), ('7012', 'Ventes de caoutchouc à l\'export'),
+           ('6181', 'Transports et frais sur ventes'), ('7021', 'Ventes de produits finis — marché local'),
+           ('7022', 'Ventes de produits finis — export'), ('4431', 'TVA facturée sur ventes'),
            ('331', 'Stock de matières consommables et pièces'), ('335', 'Stock d\'emballages'),
            ('6033', 'Variation des stocks d\'autres approvisionnements'), ('6041', 'Achats de matières consommables'),
            ('6042', 'Achats de pièces de rechange'), ('6043', 'Achats d\'emballages'), ('605', 'Autres achats non stockés'),
@@ -60,21 +61,33 @@ COMPTES = [('321', 'Stock de fond de tasse'), ('322', 'Stock d\'intrants'), ('36
            ('477', 'Produits constatés d\'avance'), ('5212', 'Banque — compte en devises (USD)'),
            ('191', 'Provisions pour risques et charges'), ('2021', 'Charges à répartir sur plusieurs exercices'),
            ('391', 'Dépréciation des stocks'), ('491', 'Dépréciation des comptes clients'),
-           ('6058', 'Écarts sur achats'), ('625', 'Primes d\'assurance'), ('676', 'Pertes de change'),
+           ('6588', 'Autres charges diverses — écarts défavorables sur achats'),
+           ('7588', 'Autres produits divers — écarts favorables sur achats'), ('625', 'Primes d\'assurance'), ('676', 'Pertes de change'),
            ('6811', 'Dotations aux charges à répartir'), ('6911', 'Dotations aux provisions'),
            ('776', 'Gains de change'), ('791', 'Reprises de provisions'),
            ('7078', 'Retenues coopératives'), ('736', 'Variation des stocks de produits finis')]
-REGLES = [  # événement, journal, débit, crédit, tiers au débit, tiers au crédit
-    ('AVANCE', 'TRE', '4091', '521', True, False), ('AVANCE_NATURE', 'OD', '4091', '322', True, False),
-    ('RECEPTION_FDT', 'ACH', '321', '4081', False, True), ('FACTURE_FDT', 'ACH', '4081', '4011', True, True),
-    ('PRIME_FDT', 'ACH', '321', '4011', False, True), ('RECUP_AVANCE', 'ACH', '4011', '4091', True, True),
-    ('RETENUE', 'ACH', '4011', '7078', True, False), ('REGLEMENT_VIREMENT', 'TRE', '4011', '521', True, False),
-    ('REGLEMENT_CHEQUE', 'TRE', '4011', '521', True, False), ('REGLEMENT_CAISSE', 'TRE', '4011', '571', True, False),
-    ('REGLEMENT_MOBILE', 'TRE', '4011', '5215', True, False), ('CONSO_FDT', 'STK', '6032', '321', False, False),
-    ('ENTREE_PF', 'STK', '361', '736', False, False), ('SORTIE_PF', 'STK', '736', '361', False, False),
-    ('RECEPTION_ACHAT', 'ACH', '331', '4081', False, True), ('SORTIE_MAGASIN', 'STK', '6033', '331', False, False),
-    ('ECART_INVENTAIRE', 'STK', '331', '6033', False, False),
-    ('FACTURE_VENTE', 'VTE', '4111', '7012', True, False), ('CHARGE_LOGISTIQUE', 'ACH', '6181', '4081', False, True),
+REGLES = [  # événement, journal, compte débité, compte crédité — None : déterminé ailleurs (voir core.models.SCHEMAS)
+    ('AVANCE', 'TRE', '4091', None), ('AVANCE_NATURE', 'OD', '4091', '322'),
+    ('RECEPTION_FDT', 'ACH', '321', '4081'), ('FACTURE_FDT', 'ACH', '4081', '4011'), ('PRIME_FDT', 'ACH', '321', '4011'),
+    ('RECUP_AVANCE', 'ACH', '4011', '4091'), ('RETENUE', 'ACH', '4011', '7078'),
+    ('REGLEMENT_VIREMENT', 'TRE', '4011', None), ('REGLEMENT_CHEQUE', 'TRE', '4011', None),
+    ('REGLEMENT_CAISSE', 'TRE', '4011', None), ('REGLEMENT_MOBILE', 'TRE', '4011', None),
+    ('RECEPTION_ACHAT', 'ACH', None, '4081'), ('SORTIE_MAGASIN', 'STK', None, None), ('ECART_INVENTAIRE', 'STK', None, None),
+    ('CONSO_FDT', 'STK', '6032', '321'), ('ENTREE_PF', 'STK', '361', '736'), ('SORTIE_PF', 'STK', '736', '361'),
+    ('FACTURE_VENTE', 'VTE', '4111', '7022'), ('FACTURE_CLIENT', 'VTE', '4111', '7021'),
+    ('ENCAISSEMENT_CLIENT', 'TRE', None, None), ('CHARGE_LOGISTIQUE', 'ACH', '6181', '4081'),
+    ('FACTURE_FOURNISSEUR', 'ACH', None, '4012'), ('ECART_ACHATS', None, '6588', '7588'),
+    ('REGLEMENT_FOURNISSEUR', 'TRE', None, None), ('ECART_CHANGE', None, '676', '776'),
+    ('REGUL_CCA', 'OD', '476', None), ('REGUL_PCA', 'OD', None, '477'), ('REGUL_CAP', 'OD', None, '4082'),
+    ('REGUL_PAR', 'OD', '4181', None), ('ABONNEMENT', 'OD', None, '4086'), ('ETALEMENT', 'OD', None, '2021'),
+    ('PROVISION_RISQUES', 'OD', '6911', '191'), ('PROVISION_STOCKS', 'OD', '6911', '391'),
+    ('PROVISION_CREANCES', 'OD', '6911', '491'), ('REPRISE_RISQUES', 'OD', None, '791'),
+    ('REPRISE_STOCKS', 'OD', None, '791'), ('REPRISE_CREANCES', 'OD', None, '791'),
+]
+POSITIONS = [  # code, libellé, étranger, par défaut, taux achats, compte de TVA déductible, taux ventes, compte de TVA collectée
+    ('LOCAL', 'Local — assujetti à la TVA', False, True, 18, '4452', 18, '4431'),
+    ('LOCAL-EXO', 'Local — non assujetti ou exonéré', False, False, 0, None, 0, None),
+    ('ETRANGER', 'Étranger — import et export', True, True, 0, None, 0, None),
 ]
 # Grille standard, lue de façon cumulative : un colis qui ne tient pas le TSR10 est évalué en TSR20, sinon OFFSPECS.
 GRILLE = {'TSR10': (1, {'p0': (30, None), 'pri': (50, None), 'imp': (None, D('0.10')), 'vm': (None, D('0.80')),
@@ -156,17 +169,34 @@ class Command(BaseCommand):
             CategorieArticle.objects.get_or_create(code=code, defaults=dict(
                 libelle=lib, type_achat=type_, compte_stock=c(stock_) if stock_ else None, compte_charge=c(charge),
                 compte_variation=c('6033') if stock_ else None, centre_cout=CentreCout.objects.filter(code=centre).first()))
-        from core.models import CompteTresorerie
+        from core.models import CompteTresorerie, FormatReleve
+        standard, _ = FormatReleve.objects.get_or_create(nom='Standard — montant signé', defaults=dict(
+            colonne_date=1, colonne_libelle=2, colonne_reference=3, mode_montant='UNIQUE', colonne_montant=4))
+        FormatReleve.objects.get_or_create(nom='Standard — débit et crédit séparés', defaults=dict(
+            colonne_date=1, colonne_libelle=2, colonne_reference=3, mode_montant='DEBIT_CREDIT', colonne_debit=4,
+            colonne_credit=5))
         for code, lib, type_, num, devise, mode in (('CAISSE', 'Caisse principale', 'CAISSE', '571', 'XOF', 'CAISSE'),
                                                     ('BQ-XOF', 'Banque — compte d\'exploitation', 'BANQUE', '521', 'XOF', 'VIREMENT'),
                                                     ('BQ-USD', 'Banque — compte en devises', 'BANQUE', '5212', 'USD', ''),
                                                     ('MOMO', 'Mobile money', 'MOBILE', '5215', 'XOF', 'MOBILE')):
-            CompteTresorerie.objects.get_or_create(code=code, defaults=dict(libelle=lib, type=type_, compte=c(num),
-                                                                            devise=devise, mode_defaut=mode))
-        for evt, journal, debit, credit, td, tc in REGLES:
+            CompteTresorerie.objects.get_or_create(code=code, defaults=dict(
+                libelle=lib, type=type_, compte=c(num), devise=devise, mode_defaut=mode,
+                format_releve=None if type_ == 'CAISSE' else standard))
+        for evt, journal, debit, credit in REGLES:
             RegleComptable.objects.get_or_create(evenement=evt, defaults=dict(
-                journal=Journal.objects.get(code=journal), compte_debit=Compte.objects.get(numero=debit),
-                compte_credit=Compte.objects.get(numero=credit), tiers_au_debit=td, tiers_au_credit=tc))
+                journal=Journal.objects.get(code=journal) if journal else None,
+                compte_debit=c(debit) if debit else None, compte_credit=c(credit) if credit else None))
+        # Base antérieure aux positions fiscales : son taux de TVA général devient celui de la position locale.
+        ancien_taux = Parametre.objects.filter(cle='TAUX_TVA').first()
+        for code, lib, etranger, defaut, taux_achats, deductible, taux_ventes, collectee in POSITIONS:
+            if ancien_taux and code == 'LOCAL':
+                taux_achats = taux_ventes = D(ancien_taux.valeur.replace(',', '.'))
+            PositionFiscale.objects.get_or_create(code=code, defaults=dict(
+                libelle=lib, etranger=etranger, par_defaut=defaut, taux_tva_achats=taux_achats, taux_tva_ventes=taux_ventes,
+                compte_tva_deductible=c(deductible) if deductible else None,
+                compte_tva_collectee=c(collectee) if collectee else None))
+        if ancien_taux:
+            ancien_taux.delete()
         for code, (ordre, seuils) in GRILLE.items():
             for test, (mini, maxi) in seuils.items():
                 SeuilGrade.objects.get_or_create(article=Article.objects.get(code=code), test=test,
@@ -235,12 +265,17 @@ class Command(BaseCommand):
         tiers('PLANTEUR', 'Kouamé Adjoua', 'Aboisso', coop=coop_a, parcelles=[True])
         transitaire = tiers('TRANSITAIRE', 'Bolloré Transit Abidjan', 'Abidjan')
         transporteur = tiers('TRANSITAIRE', 'Transports Koné & Fils', 'Abidjan')
+        export = PositionFiscale.objects.get(code='ETRANGER')
         client = tiers('CLIENT', 'Continental Reifen GmbH', 'Hanovre, Allemagne', devise='EUR', incoterm='FOB',
-                       conditions_paiement='REMISE_DOC', adresse_livraison='Port de Hambourg', p0_min=30, pri_min=60,
+                       position_fiscale=export, conditions_paiement='REMISE_DOC', adresse_livraison='Port de Hambourg', p0_min=30, pri_min=60,
                        imp_max=D('0.08'), vm_max=D('0.80'), azote_max=D('0.60'), cendres_max=D('0.75'),
                        documents_requis='Connaissement (BL)\nFacture commerciale\nListe de colisage\nCertificat d\'analyse\nCertificat d\'origine')
         tiers('CLIENT', 'Weber & Schaer Trading', 'Hambourg, Allemagne', devise='USD', incoterm='CFR',
-              conditions_paiement='PREFINANCEMENT', p0_min=30, pri_min=40, accepte_defaut_texture=True)
+              position_fiscale=export, conditions_paiement='PREFINANCEMENT', p0_min=30, pri_min=40,
+              accepte_defaut_texture=True)
+        # Client local : position fiscale locale par défaut (TVA collectée), acheteur de caoutchouc déclassé.
+        tiers('CLIENT', 'Plastiques et Semelles du Sud', 'Abidjan — Yopougon', devise='XOF', incoterm='',
+              adresse_livraison='Zone industrielle de Yopougon', accepte_defaut_texture=True)
 
         avance = Avance.objects.create(tiers=p1, type=prefi, date=debut, montant=150000, motif='Préfinancement de campagne')
         ps.soumettre_avance(avance)
@@ -346,6 +381,7 @@ class Command(BaseCommand):
 
         self.demo_achats(admin, mdp, transitaire, auj)
         self.demo_compta(admin, auj, exemples)
+        self.demo_ventes_locales(admin, auj)
         self.stdout.write(self.style.SUCCESS(
             f'Données de démonstration créées. Comptes (mot de passe « {mdp} ») : admin, collecte, production, labo, '
             f'logistique, magasin, compta, dg, achats, magasinier.\nFichier de pesées à importer : {exemples / "pesees_a_importer.csv"}'))
@@ -378,7 +414,8 @@ class Command(BaseCommand):
             return Tiers.objects.create(type='FRAIS_GENERAUX', nom=nom, localite=localite, **kw)
         cfao = fournisseur('CFAO Équipement', 'Abidjan', devise='XOF')
         techni = fournisseur('Technibat Industrie', 'Abidjan', devise='XOF')
-        siat = fournisseur('Rubber Machinery Sdn Bhd', 'Kuala Lumpur, Malaisie', devise='USD', etranger=True)
+        siat = fournisseur('Rubber Machinery Sdn Bhd', 'Kuala Lumpur, Malaisie', devise='USD',
+                           position_fiscale=PositionFiscale.objects.get(code='ETRANGER'))
 
         # Demande d'achat → deux offres comparées → commande → réception partielle → sortie magasin.
         da = DemandeAchat.objects.create(date=auj - timedelta(days=6), objet='Pièces d\'usure zone humide', entrepot=magasin,
@@ -450,3 +487,22 @@ class Command(BaseCommand):
             lignes.append(f'{m.date + timedelta(days=1):%d/%m/%Y};VIREMENT EMIS {m.reference};{m.reference};{m.montant:.0f}')
         lignes.append(f'{auj:%d/%m/%Y};FRAIS DE TENUE DE COMPTE;;-18500')
         (exemples / 'releve_bancaire.csv').write_text('\ufeff' + '\n'.join(lignes) + '\n', encoding='utf-8')
+        # Le même relevé présenté en colonnes débit et crédit, pour essayer un autre format de banque.
+        lignes = ['Date;Libellé;Référence;Débit;Crédit']
+        for m in MouvementTresorerie.objects.filter(compte_tresorerie__code='BQ-XOF'):
+            debit, credit = (f'{-m.montant:.0f}', '') if m.montant < 0 else ('', f'{m.montant:.0f}')
+            lignes.append(f'{m.date + timedelta(days=1):%d/%m/%Y};VIREMENT {m.reference};{m.reference};{debit};{credit}')
+        lignes.append(f'{auj:%d/%m/%Y};FRAIS DE TENUE DE COMPTE;;18500;')
+        (exemples / 'releve_bancaire_debit_credit.csv').write_text('\ufeff' + '\n'.join(lignes) + '\n', encoding='utf-8')
+
+    def demo_ventes_locales(self, admin, auj):
+        """Une facture locale validée (colis déclassé, TVA collectée) et un brouillon à valider (deux colis TSR20)."""
+        from compta import services as cs
+        from compta.models import FactureClient
+        acheteur = Tiers.objects.get(nom='Plastiques et Semelles du Sud')
+        validee = FactureClient.objects.create(client=acheteur, date=auj - timedelta(days=3),
+                                               objet='Caoutchouc déclassé — enlèvement usine')
+        cs.ajouter_colis(validee, [c.pk for c in cs.colis_vendables(validee, Article.objects.get(code='OFFSPECS'))], D('380'), admin)
+        cs.valider_facture_client(validee, admin)
+        brouillon = FactureClient.objects.create(client=acheteur, date=auj, objet='TSR20 — marché local')
+        cs.ajouter_colis(brouillon, [c.pk for c in cs.colis_vendables(brouillon, Article.objects.get(code='TSR20'))], D('520'), admin)

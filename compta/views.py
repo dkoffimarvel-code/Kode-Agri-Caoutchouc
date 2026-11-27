@@ -9,10 +9,10 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
 from core.crud import REGISTRE, role_requis
-from core.ecrans import ADMIN, COMPTA, DG
+from core.ecrans import ADMIN, COMPTA, DG, LABO, LOG, MAG
 from core.models import Compte, CompteTresorerie, LigneEcriture, Parametre, Tiers, param_texte
 from . import services
-from .models import LigneReleve, fin_de_mois
+from .models import FactureClient, LigneReleve, fin_de_mois
 
 EQUIPE = [COMPTA, ADMIN]
 
@@ -48,11 +48,13 @@ def import_releve(request):
             if not fichier:
                 raise ValidationError('Choisissez le fichier du relevé.')
             releve = services.importer_releve(ct, fichier, fichier.name)
-            messages.success(request, f'{releve.nb_lignes()} ligne(s) importée(s), {releve.en_suspens()} en suspens.')
+            ignorees = f' {releve.lignes_ignorees} ligne(s) sans date ou sans montant ignorée(s).' if releve.lignes_ignorees else ''
+            messages.success(request, f'{releve.nb_lignes()} ligne(s) importée(s), {releve.en_suspens()} en suspens.{ignorees}')
             return redirect(REGISTRE['releves'].url(releve))
         except ValidationError as e:
             messages.error(request, e.messages[0])
-    return render(request, 'compta/import_releve.html', {'comptes': CompteTresorerie.objects.filter(actif=True)})
+    comptes = CompteTresorerie.objects.filter(actif=True).exclude(type='CAISSE').select_related('format_releve')
+    return render(request, 'compta/import_releve.html', {'comptes': comptes})
 
 
 @login_required
@@ -135,3 +137,36 @@ def grand_livre(request, pk):
 def balance_agee(request):
     role_requis(request.user, EQUIPE + [DG])
     return render(request, 'compta/balance_agee.html', {'lignes': services.balance_agee_clients()})
+
+
+@login_required
+def facture_client_colis(request, pk):
+    """Ajout de colis à une facture client locale, vendus à un prix au kilogramme."""
+    role_requis(request.user, EQUIPE + [LOG])
+    f = get_object_or_404(FactureClient, pk=pk)
+    if request.method != 'POST':
+        raise Http404
+    try:
+        services.ajouter_colis(f, request.POST.getlist('colis'), request.POST.get('prix'), request.user)
+    except ValidationError as e:
+        messages.error(request, e.messages[0])
+    return redirect(REGISTRE['factures-clients'].url(f))
+
+
+def _facture_client(request, pk):
+    role_requis(request.user, EQUIPE + [LOG, MAG, LABO, DG])
+    f = get_object_or_404(FactureClient.objects.select_related('client'), pk=pk)
+    if f.statut == 'BROUILLON':
+        raise Http404
+    lignes = list(f.lignes.select_related('colis__article', 'colis__entrepot'))
+    return {'f': f, 'lignes': lignes, 'colis': [l.colis for l in lignes if l.colis]}
+
+
+@login_required
+def facture_client_imprimer(request, pk):
+    return render(request, 'compta/facture_client.html', _facture_client(request, pk))
+
+
+@login_required
+def bon_livraison(request, pk):
+    return render(request, 'compta/bon_livraison.html', _facture_client(request, pk))

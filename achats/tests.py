@@ -100,6 +100,15 @@ class Achats(Base):
         self.assertEqual(sum(x.credit for x in credit), 12000)
         self.assertEqual(sum(x.debit for x in LigneEcriture.objects.filter(compte__numero='331')), 12000)
 
+    def test_rg_8_2_pas_de_comptabilisation_sur_un_compte_par_defaut(self):
+        CategorieArticle.objects.filter(code='PIECES').update(compte_stock=None)     # schéma de la catégorie incomplet
+        c = self.commande(self.local, [(self.a, 10, 1000)])
+        r = c.receptions.get()
+        with self.assertRaises(ErreurMetier):
+            s.valider_reception(r)
+        r.refresh_from_db()
+        self.assertEqual((r.statut, stock(article=self.a), Ecriture.objects.count()), ('A_RECEVOIR', (0, 0), 0))
+
     def test_service_passe_en_charge_sans_stock(self):
         c = self.commande(self.local, [(self.service, 1, 80000)])
         s.valider_reception(c.receptions.get(type='TRAVAUX'))

@@ -242,6 +242,9 @@ def _modifiable(colis):
         raise ErreurMetier('Ce colis est déjà expédié.')
     if colis.equivalent_id and colis.equivalent.statut == 'EMPOTE':
         raise ErreurMetier('Ce colis est déjà empoté.')
+    reservation = colis.ventes_locales.select_related('facture').first()
+    if reservation:
+        raise ErreurMetier(f'Ce colis est réservé par la facture {reservation.facture.numero} : retirez-le d\'abord de la facture.')
 
 
 @transaction.atomic

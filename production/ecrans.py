@@ -112,6 +112,8 @@ class LesColis(Ressource):
         Lignes('Paniers consommés', 'paniers', ('chrono', 'panier__numero_panier', 'sechoir', 'nb_balles')),
         Lignes('Ordres de reconditionnement', 'reconditionnements', ('numero', 'date', 'type', 'article_avant', 'article_apres', 'statut')),
         Lignes('Anciennes spécifications', 'historique_specs', ('date', 'origine', 'article', 'resume_mesures')),
+        Lignes('Vente locale', 'ventes_locales', ('facture', 'facture__client', 'facture__date', 'prix_unitaire', 'montant',
+                                                  'facture__statut')),
     ]
     actions = [
         Action('specifier', 'Valider les spécifications', s.valider_specification, lambda c: not c.specifie,
