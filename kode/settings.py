@@ -42,6 +42,7 @@ INSTALLED_APPS = [
     "planteurs",
     "production",
     "ventes",
+    "achats",
 ]
 
 MIDDLEWARE = [
@@ -142,3 +143,5 @@ if os.environ.get('KODE_DB_NAME'):
         'HOST': os.environ.get('KODE_DB_HOST', 'localhost'),
         'PORT': os.environ.get('KODE_DB_PORT', '5432'),
     }
+
+MEDIA_ROOT = os.environ.get("KODE_MEDIA", BASE_DIR / "media")

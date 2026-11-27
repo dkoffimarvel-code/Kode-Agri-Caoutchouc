@@ -7,11 +7,12 @@ scénario A du cahier — de la pesée du planteur au conteneur embarqué :
 |---|---|
 | Données de référence | Tiers (planteurs, coopératives, clients, transitaires), parcelles géolocalisées, articles, entrepôts, souches de numérotation, centres de gestion, paramètres |
 | Module 1 — Planteurs et coopératives | Import des tickets de pesée (CSV / Excel), commandes, réceptions par lot, prix Apromac mensuel, avances et récupérations, primes, retenues, décomptes, ordres de paiement, lettrage, encours et risque crédit, traçabilité EUDR |
+| Module 2 — Achats et stock | Articles et catégories de frais généraux, centres de coûts, demandes d'achat, appels d'offres avec tableau comparatif, commandes, réceptions partielles et bons de réception de travaux, dossiers d'import avec ventilation des frais d'approche, transferts, bons de sortie magasin, inventaires, pièces jointes, inventaire permanent ou intermittent, journal analytique |
 | Module 4 — Production et qualité | OF de mélange, de production et d'essai, paniers, colis sérialisés de 1 260 kg, consommation au DRC de référence et magasin « Écart DRC », laboratoire et classement TSR10 / TSR20 / OFFSPECS, déclassement, reconditionnement, clôture et coût de revient, contrôles qualité |
 | Module 5 — Logistique et vente | Contrats Spot / Long terme, sous-contrats, ordres de voyage et conteneurs, empotage, contrôle à libération, bon d'expédition, transfert au port, départ navire, DUS et parafiscalité, facture export, clôture documentaire |
 | Comptabilité (partiel) | Écritures générées automatiquement d'après des règles paramétrables, compte courant apporteur |
 
-Restent à développer : modules 2, 3, 6, 7, 9, 10, 11 et le reste du module 8.
+Restent à développer : modules 3, 6, 7, 9, 10, 11 et le reste du module 8 (dont la facturation des réceptions d'achat).
 
 ## Démarrage
 
@@ -23,7 +24,7 @@ python manage.py runserver
 ```
 
 Puis ouvrir http://localhost:8000. Comptes de démonstration (mot de passe `kode2026`) : `admin`, `collecte`,
-`production`, `labo`, `logistique`, `magasin`, `compta`, `dg`. Un fichier de pesées prêt à importer est
+`production`, `labo`, `logistique`, `magasin`, `compta`, `dg`, `achats`, `magasinier`. Un fichier de pesées prêt à importer est
 créé dans `exemples/pesees_a_importer.csv`.
 
 Sans `--demo`, seule la base de paramétrage est créée (souches, articles, comptes, grille des grades…).
@@ -36,7 +37,7 @@ python manage.py test
 ## Organisation du code
 
 - `core/` — socle : numérotation, tiers, stock, comptabilité, et `crud.py`, le cadre générique des écrans.
-- `planteurs/`, `production/`, `ventes/` — un dossier par module : `models.py` (données),
+- `planteurs/`, `achats/`, `production/`, `ventes/` — un dossier par module : `models.py` (données),
   `services.py` (règles de gestion, référencées par leur numéro RG-x.y), `ecrans.py` (écrans), `views.py` (pages spécifiques).
 
 ## Choix d'interprétation du cahier des charges
@@ -50,3 +51,11 @@ python manage.py test
 - **Frais logistiques** (voyage, transfert au port, franchise, transit, DUS, parafiscalité) : générés comme
   « réceptions de frais » à facturer, aux tarifs des Paramètres généraux, en attendant le module Achats.
 - **DUS** : le taux n'est pas donné dans le cahier ; il est paramétrable (1,5 % par défaut, à confirmer).
+- **Demande d'achat** : le besoin est saisi sans fournisseur ; le « fournisseur générique de demande d'achat » du cahier
+  n'est pas repris, les fournisseurs n'apparaissent qu'à l'appel d'offres.
+- **Import** : la réception d'une commande étrangère est bloquée tant que son dossier d'import n'est pas validé,
+  puisque c'est lui qui fixe le coût complet d'entrée en stock.
+- **Journal analytique** : les réceptions, sorties, transferts et écarts d'inventaire y sont écrits dès maintenant ;
+  le module 9 (contrôle de gestion) les exploitera. En inventaire intermittent, ils sont marqués « déversement direct ».
+- **Mode d'inventaire** : paramètre général `MODE_INVENTAIRE` (PERMANENT ou INTERMITTENT) ; il ne concerne que les
+  achats stockés, pas le fond de tasse ni les produits finis.

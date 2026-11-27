@@ -2,8 +2,9 @@ from django.contrib import admin
 from django.contrib.auth import views as auth
 from django.urls import path
 
-import core.ecrans, planteurs.ecrans, production.ecrans, ventes.ecrans  # noqa: F401,E401 — déclare les écrans
+import core.ecrans, planteurs.ecrans, achats.ecrans, production.ecrans, ventes.ecrans  # noqa: F401,E401 — déclare les écrans
 from core import crud, views as core_views
+from achats import views as av
 from planteurs import views as pv
 from production import views as prodv
 from ventes import views as vv
@@ -25,6 +26,8 @@ urlpatterns = [
     path('planteurs/decompte/<int:pk>/', pv.decompte, name='decompte'),
     path('planteurs/bordereau/<int:pk>/', pv.bordereau_paiement, name='bordereau_paiement'),
     path('planteurs/virement/<int:pk>/', pv.fichier_virement, name='fichier_virement'),
+    path('achats/comparatif/<int:pk>/', av.comparatif, name='comparatif'),
+    path('achats/stocks/', av.etat_stocks, name='etat_stocks'),
     path('production/of/<int:pk>/colis/', prodv.declarer_colis, name='declarer_colis'),
     path('ventes/empotage/<int:pk>/<slug:operation>/', vv.empotage_action, name='empotage_action'),
     path('ventes/certificat/<int:pk>/', vv.certificat, name='certificat'),

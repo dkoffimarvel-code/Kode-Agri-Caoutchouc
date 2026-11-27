@@ -36,6 +36,10 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('EQC', 'Équivalent conteneur / expédition', 'EXP-', 'AAAA', 4, 'ANNUELLE'),
     ('RCL', 'Réception de frais logistiques', 'RCL-', 'AAAA', 4, 'ANNUELLE'),
     ('FEX', 'Facture export', 'FEX-', 'AAAA', 4, 'ANNUELLE'),
+    ('DA', 'Demande d\'achat', 'DA-', 'AAAA', 4, 'ANNUELLE'), ('CDA', 'Commande d\'achat frais généraux', 'CDA-', 'AAAA', 4, 'ANNUELLE'),
+    ('RCP', 'Réception frais généraux', 'RCP-', 'AAAA', 4, 'ANNUELLE'), ('IMP', 'Dossier d\'import', 'IMP-', 'AAAA', 4, 'ANNUELLE'),
+    ('TRF', 'Transfert de stock', 'TRF-', 'AAAA', 4, 'ANNUELLE'), ('BSM', 'Bon de sortie magasin', 'BSM-', 'AAAA', 4, 'ANNUELLE'),
+    ('INV', 'Commande d\'inventaire', 'INV-', 'AAAA', 4, 'ANNUELLE'),
 ]
 ARTICLES = [('FDT', 'Fond de tasse', 'MP', 'LOT'), ('TSR', 'TSR — en attente de spécification', 'ENCOURS', 'SERIE'),
             ('TSR10', 'Caoutchouc de première qualité', 'PF', 'SERIE'), ('TSR20', 'Caoutchouc de seconde qualité', 'PF', 'SERIE'),
@@ -45,6 +49,10 @@ COMPTES = [('321', 'Stock de fond de tasse'), ('322', 'Stock d\'intrants'), ('36
            ('4091', 'Avances aux planteurs et coopératives'), ('4111', 'Clients export'), ('521', 'Banque'),
            ('5215', 'Mobile money'), ('571', 'Caisse'), ('6032', 'Variation des stocks de matières premières'),
            ('6181', 'Transports et frais sur ventes'), ('7012', 'Ventes de caoutchouc à l\'export'),
+           ('331', 'Stock de matières consommables et pièces'), ('335', 'Stock d\'emballages'),
+           ('6033', 'Variation des stocks d\'autres approvisionnements'), ('6041', 'Achats de matières consommables'),
+           ('6042', 'Achats de pièces de rechange'), ('6043', 'Achats d\'emballages'), ('605', 'Autres achats non stockés'),
+           ('624', 'Entretien, réparations et travaux'),
            ('7078', 'Retenues coopératives'), ('736', 'Variation des stocks de produits finis')]
 REGLES = [  # événement, journal, débit, crédit, tiers au débit, tiers au crédit
     ('AVANCE', 'TRE', '4091', '521', True, False), ('AVANCE_NATURE', 'OD', '4091', '322', True, False),
@@ -53,6 +61,8 @@ REGLES = [  # événement, journal, débit, crédit, tiers au débit, tiers au c
     ('REGLEMENT_CHEQUE', 'TRE', '4011', '521', True, False), ('REGLEMENT_CAISSE', 'TRE', '4011', '571', True, False),
     ('REGLEMENT_MOBILE', 'TRE', '4011', '5215', True, False), ('CONSO_FDT', 'STK', '6032', '321', False, False),
     ('ENTREE_PF', 'STK', '361', '736', False, False), ('SORTIE_PF', 'STK', '736', '361', False, False),
+    ('RECEPTION_ACHAT', 'ACH', '331', '4081', False, True), ('SORTIE_MAGASIN', 'STK', '6033', '331', False, False),
+    ('ECART_INVENTAIRE', 'STK', '331', '6033', False, False),
     ('FACTURE_VENTE', 'VTE', '4111', '7012', True, False), ('CHARGE_LOGISTIQUE', 'ACH', '6181', '4081', False, True),
 ]
 # Grille standard, lue de façon cumulative : un colis qui ne tient pas le TSR10 est évalué en TSR20, sinon OFFSPECS.
@@ -88,6 +98,7 @@ class Command(BaseCommand):
             self.demo()
 
     def referentiel(self):
+        from core.models import CategorieArticle, CentreCout
         from production.models import CentreCharge, PosteCharge, SeuilGrade, StatutColis, TypeContaminant
         from ventes.models import Armateur
         for nom in ROLES:
@@ -104,7 +115,7 @@ class Command(BaseCommand):
         for n in (1, 2):
             cg, _ = CentreGestion.objects.get_or_create(code=f'US{n}', defaults=dict(libelle=f'Usine {n}', type='USINE', parent=direction))
             usine, cree = Usine.objects.get_or_create(code=f'U0{n}', defaults=dict(libelle=f'Usine {n}', centre_gestion=cg))
-            for type_, lib in (('FDT', 'Carreau fond de tasse'), ('ECART_DRC', 'Écart DRC'), ('PF', 'Magasin produit fini'),
+            for type_, lib in (('MAGASIN', 'Magasin général'), ('FDT', 'Carreau fond de tasse'), ('ECART_DRC', 'Écart DRC'), ('PF', 'Magasin produit fini'),
                                ('QUARANTAINE', 'Quarantaine'), ('EXPEDITION', 'Dépôt d\'expédition')):
                 Entrepot.objects.get_or_create(code=f'{usine.code}-{type_[:4]}', defaults=dict(
                     libelle=f'{lib} — {usine.libelle}', type=type_, usine=usine))
@@ -120,6 +131,20 @@ class Command(BaseCommand):
             Compte.objects.get_or_create(numero=numero, defaults=dict(libelle=lib))
         for code, lib in (('ACH', 'Achats'), ('VTE', 'Ventes'), ('TRE', 'Trésorerie'), ('STK', 'Stocks'), ('OD', 'Opérations diverses')):
             Journal.objects.get_or_create(code=code, defaults=dict(libelle=lib))
+        for code, lib, stockes, cg in (('ACHSTK', 'Achats stockés', True, None), ('MAINT-U01', 'Maintenance usine 1', False, 'US1'),
+                                       ('PROD-U01', 'Production usine 1', False, 'US1'), ('ADMIN', 'Administration et siège', False, None)):
+            CentreCout.objects.get_or_create(code=code, defaults=dict(
+                libelle=lib, achats_stockes=stockes, centre_gestion=CentreGestion.objects.filter(code=cg).first()))
+        c = lambda n: Compte.objects.get(numero=n)          # noqa: E731
+        for code, lib, type_, stock_, charge, centre in (
+                ('PIECES', 'Pièces de rechange', 'STOCKABLE', '331', '6042', None),
+                ('INTRANTS', 'Intrants chimiques', 'STOCKABLE', '331', '6041', None),
+                ('EMBALLAGES', 'Emballages', 'STOCKABLE', '335', '6043', None),
+                ('CONSO', 'Consommables non stockés', 'CONSOMMABLE', None, '605', 'ADMIN'),
+                ('TRAVAUX', 'Maintenance et travaux', 'SERVICE', None, '624', 'MAINT-U01')):
+            CategorieArticle.objects.get_or_create(code=code, defaults=dict(
+                libelle=lib, type_achat=type_, compte_stock=c(stock_) if stock_ else None, compte_charge=c(charge),
+                compte_variation=c('6033') if stock_ else None, centre_cout=CentreCout.objects.filter(code=centre).first()))
         for evt, journal, debit, credit, td, tc in REGLES:
             RegleComptable.objects.get_or_create(evenement=evt, defaults=dict(
                 journal=Journal.objects.get(code=journal), compte_debit=Compte.objects.get(numero=debit),
@@ -301,6 +326,79 @@ class Command(BaseCommand):
         eq = EquivalentConteneur.objects.create(sous_contrat=sc, date=auj)
         vs.ajouter_colis(eq, [c.id for c in vs.colis_eligibles(eq)[:16]], admin)
 
+        self.demo_achats(admin, mdp, transitaire, auj)
         self.stdout.write(self.style.SUCCESS(
             f'Données de démonstration créées. Comptes (mot de passe « {mdp} ») : admin, collecte, production, labo, '
-            f'logistique, magasin, compta, dg.\nFichier de pesées à importer : {exemples / "pesees_a_importer.csv"}'))
+            f'logistique, magasin, compta, dg, achats, magasinier.\nFichier de pesées à importer : {exemples / "pesees_a_importer.csv"}'))
+
+    def demo_achats(self, admin, mdp, transitaire, auj):
+        from achats import services as acs
+        from achats.models import CommandeAchat, DemandeAchat, FraisApproche, LigneCommande, LigneDemande, Offre
+        from core.ecrans import ACHATS, MAGASIN
+        from core.models import CategorieArticle
+        for login, role, prenom in (('achats', ACHATS, 'Aïcha (achats)'), ('magasinier', MAGASIN, 'Moussa (magasin général)')):
+            u = User.objects.create_user(login, password=mdp, first_name=prenom)
+            u.groups.add(Group.objects.get(name=role))
+            CentreGestion.objects.get(code='DIRECTION').utilisateurs.add(u)
+        magasin = Entrepot.objects.get(code='U01-MAGA')
+        cat = lambda code: CategorieArticle.objects.get(code=code)          # noqa: E731
+
+        def article(code, lib, famille, unite, poids=None):
+            return Article.objects.create(code=code, designation=lib, categorie='FG', famille=cat(famille), unite=unite,
+                                          poids_unitaire=poids)
+        roulement = article('ROUL-6308', 'Roulement à billes 6308', 'PIECES', 'u', D('0.63'))
+        courroie = article('COUR-B75', 'Courroie trapézoïdale B75', 'PIECES', 'u', D('0.35'))
+        couteau = article('COUT-SHR', 'Couteau de shredder', 'PIECES', 'u', D('4.2'))
+        tamis = article('TAMIS-GR', 'Tamis de granulateur', 'PIECES', 'u', D('11'))
+        film = article('FILM-PE', 'Film polyéthylène pour balles', 'EMBALLAGES', 'kg', D('1'))
+        article('ACIDE-F', 'Acide formique', 'INTRANTS', 'L', D('1.2'))
+        article('GANTS', 'Gants de manutention', 'CONSO', 'paire')
+        revision = article('REV-SECH', 'Révision des brûleurs du séchoir', 'TRAVAUX', 'u')
+
+        def fournisseur(nom, localite, **kw):
+            return Tiers.objects.create(type='FRAIS_GENERAUX', nom=nom, localite=localite, **kw)
+        cfao = fournisseur('CFAO Équipement', 'Abidjan', devise='XOF')
+        techni = fournisseur('Technibat Industrie', 'Abidjan', devise='XOF')
+        siat = fournisseur('Rubber Machinery Sdn Bhd', 'Kuala Lumpur, Malaisie', devise='USD', etranger=True)
+
+        # Demande d'achat → deux offres comparées → commande → réception partielle → sortie magasin.
+        da = DemandeAchat.objects.create(date=auj - timedelta(days=6), objet='Pièces d\'usure zone humide', entrepot=magasin,
+                                         demandeur=admin, date_besoin=auj + timedelta(days=10))
+        for art, q in ((roulement, 12), (courroie, 20), (revision, 1)):
+            LigneDemande.objects.create(demande=da, article=art, quantite=q)
+        acs.soumettre_demande(da)
+        acs.approuver_demande(da, admin)
+        for f, prix, delai in ((cfao, (18500, 9200, 450000), 5), (techni, (17900, 9800, 520000), 12)):
+            o = Offre.objects.create(demande=da, fournisseur=f, date=auj - timedelta(days=4), delai_jours=delai,
+                                     conditions='30 jours fin de mois')
+            acs.preparer_offre(o)
+            for lo, p in zip(o.lignes.all(), prix):
+                lo.prix_unitaire = p
+                lo.save()
+        acs.retenir_offre(da.offres.get(fournisseur=cfao), admin)
+        cmd = da.commandes.get()
+        acs.soumettre_commande(cmd)
+        acs.valider_commande(cmd, admin)
+        rec = cmd.receptions.get(type='ENTREPOT')
+        partielle = rec.lignes.get(ligne__article=courroie)
+        partielle.quantite_recue = 12
+        partielle.save()
+        acs.valider_reception(rec, admin)
+        # Une seconde demande reste en appel d'offres.
+        da2 = DemandeAchat.objects.create(date=auj - timedelta(days=1), objet='Film d\'emballage — trimestre', entrepot=magasin,
+                                          demandeur=admin)
+        LigneDemande.objects.create(demande=da2, article=film, quantite=800)
+        acs.soumettre_demande(da2)
+        # Import : commande sur fournisseur étranger, dossier ouvert avec ses frais d'approche, à valider.
+        imp = CommandeAchat.objects.create(fournisseur=siat, date=auj - timedelta(days=3), entrepot=magasin, devise='USD',
+                                           taux_change=D('605'), conditions='Lettre de crédit')
+        LigneCommande.objects.create(commande=imp, article=couteau, quantite=40, prix_unitaire=D('85'))
+        LigneCommande.objects.create(commande=imp, article=tamis, quantite=6, prix_unitaire=D('420'))
+        acs.soumettre_commande(imp)
+        acs.valider_commande(imp, admin)
+        dossier = imp.dossier_import
+        dossier.transitaire = transitaire
+        dossier.save()
+        for nature, lib, montant in (('TRANSPORT', 'Fret maritime Port Klang — Abidjan', 620000),
+                                     ('DOUANE', 'Droits et taxes', 410000), ('ASSURANCE', 'Assurance transport', 45000)):
+            FraisApproche.objects.create(dossier=dossier, nature=nature, libelle=lib, montant=montant)

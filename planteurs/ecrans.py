@@ -50,6 +50,7 @@ class Prix(Ressource):
 
 @enregistrer
 class Tickets(Ressource):
+    pieces = True
     modele = TicketPesee
     slug = 'tickets'
     groupe = G
@@ -99,6 +100,7 @@ class Lots(Ressource):
 
 @enregistrer
 class Commandes(Ressource):
+    pieces = True
     modele = CommandeAchatFDT
     slug = 'commandes-fdt'
     groupe = G
@@ -111,6 +113,7 @@ class Commandes(Ressource):
 
 @enregistrer
 class Receptions(Ressource):
+    pieces = True
     modele = ReceptionFDT
     slug = 'receptions-fdt'
     groupe = G
@@ -123,6 +126,7 @@ class Receptions(Ressource):
 
 @enregistrer
 class Factures(Ressource):
+    pieces = True
     modele = FactureAchatFDT
     slug = 'factures-fdt'
     groupe = G

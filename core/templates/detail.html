@@ -24,6 +24,15 @@
 <div class="formulaire">{% for champ in t.form %}<div><label>{{ champ.label }}</label>{{ champ }}</div>{% endfor %}</div>
 <button class="btn primaire" style="margin-top:12px">Ajouter</button></form></details>{% endif %}
 </div>{% endif %}{% endfor %}
+{% if r.pieces %}<h2>Pièces jointes</h2><div class="tableau"><table><tbody>
+{% for p in pieces %}<tr><td><a href="{% url 'piece_telecharger' p.pk %}">{{ p.libelle }}</a></td><td>{{ p.get_type_piece_display }}</td><td>{{ p.auteur|default:'—' }}</td><td>{{ p.date|date:'d/m/Y H:i' }}</td></tr>
+{% empty %}<tr><td class="vide">Aucune pièce jointe.</td></tr>{% endfor %}</tbody></table>
+{% if peut_agir %}<details class="ajout"><summary>Joindre un fichier</summary>
+<form method="post" enctype="multipart/form-data" action="{% url 'piece_ajouter' r.slug objet.pk %}" style="margin-top:12px">{% csrf_token %}
+<div class="formulaire"><div><label>Fichier ({{ formats }})</label><input type="file" name="fichier" required></div>
+<div><label>Libellé</label><input name="libelle" maxlength="120"></div>
+<div><label>Type de pièce</label><select name="type_piece">{% for v, l in types_piece %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div></div>
+<button class="btn primaire" style="margin-top:12px">Joindre</button></form></details>{% endif %}</div>{% endif %}
 {% if historique %}<h2>Historique</h2><div class="tableau"><table><tbody>{% for h in historique %}
 <tr><td style="white-space:nowrap">{{ h.date|date:'d/m/Y H:i' }}</td><td>{{ h.utilisateur|default:'—' }}</td><td>{{ h.action }}</td><td>{{ h.detail }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
 {% endblock %}

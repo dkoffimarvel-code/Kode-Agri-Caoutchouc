@@ -85,3 +85,8 @@ def cle(d, k):
 @register.filter
 def appeler(fn, arg):
     return fn(arg)
+
+
+@register.filter
+def par(a, b):
+    return a / b if b else None

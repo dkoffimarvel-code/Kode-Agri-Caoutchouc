@@ -1,12 +1,12 @@
 """Écrans du socle : paramétrage, stock, comptabilité."""
 from .crud import Lignes, Ressource, enregistrer
-from .models import (Article, CentreGestion, Compte, Ecriture, Entrepot, Historique, Journal, MouvementStock,
+from .models import (Article, CategorieArticle, CentreCout, CentreGestion, Compte, Ecriture, Entrepot, Historique, Journal, MouvementStock,
                      Parametre, RegleComptable, Souche, Tiers, Usine, centres_visibles, filtrer_par_centre)
 
-COLLECTE, PROD, LABO, LOG, MAG, COMPTA, DG, ADMIN = (
+COLLECTE, PROD, LABO, LOG, MAG, COMPTA, DG, ADMIN, ACHATS, MAGASIN = (
     'Collecte', 'Production', 'Laboratoire', 'Logistique export', 'Magasin produit fini', 'Comptabilité',
-    'Direction', 'Administration')
-ROLES = [COLLECTE, PROD, LABO, LOG, MAG, COMPTA, DG, ADMIN]
+    'Direction', 'Administration', 'Achats', 'Magasin général')
+ROLES = [COLLECTE, PROD, LABO, LOG, MAG, COMPTA, DG, ADMIN, ACHATS, MAGASIN]
 SPECS = ['p0_min', 'pri_min', 'ml_min', 'ml_max', 'imp_max', 'vm_max', 'azote_max', 'cendres_max',
          'accepte_defaut_texture']
 
@@ -40,10 +40,11 @@ class Fournisseurs(RessourceTiers):
     groupe = 'Logistique et vente'
     titre = 'Transitaires, transporteurs et fournisseurs'
     types = ('TRANSITAIRE', 'FRAIS_GENERAUX')
-    colonnes = ('code', 'nom', 'type', 'telephone', 'localite', 'actif')
-    filtres = ('type',)
-    champs = ['code', 'type', 'nom', 'telephone', 'localite', 'mode_reglement', 'banque', 'rib', 'centre_gestion', 'actif']
-    roles = [LOG, COMPTA, ADMIN]
+    colonnes = ('code', 'nom', 'type', 'telephone', 'localite', 'etranger', 'devise', 'actif')
+    filtres = ('type', 'etranger')
+    champs = ['code', 'type', 'nom', 'telephone', 'localite', 'etranger', 'devise', 'mode_reglement', 'banque', 'rib',
+              'centre_gestion', 'actif']
+    roles = [LOG, COMPTA, ACHATS, ADMIN]
 
 
 @enregistrer
@@ -93,9 +94,44 @@ class Articles(Ressource):
     modele = Article
     slug = 'articles'
     groupe = P
-    colonnes = ('code', 'designation', 'categorie', 'suivi', 'unite')
-    champs = ['code', 'designation', 'categorie', 'suivi', 'unite']
-    roles = [ADMIN]
+    colonnes = ('code', 'designation', 'categorie', 'famille', 'type_achat', 'unite', 'centre_cout', 'stock_total', 'cmup')
+    recherche = ('code', 'designation')
+    filtres = ('categorie', 'famille')
+    champs = ['code', 'designation', 'categorie', 'suivi', 'unite', 'famille', 'type_achat', 'unite_achat',
+              'poids_unitaire', 'centre_cout']
+    sections = [('Article', ['code', 'designation', 'categorie', 'suivi', 'unite']),
+                ('Achats de frais généraux', ['famille', 'type_achat', 'unite_achat', 'poids_unitaire', 'centre_cout',
+                                              'stock_total', 'cmup'])]
+    roles = [ADMIN, ACHATS]
+
+    def formulaire(self, form, request, obj):
+        # Articles stockables : centre de coûts d'achats stockés imposé, non modifiable.
+        if obj and obj.stockable:
+            form.fields['centre_cout'].disabled = True
+        form.fields['centre_cout'].help_text = 'Imposé (centre des achats stockés) pour les articles stockables.'
+
+
+@enregistrer
+class Categories(Ressource):
+    modele = CategorieArticle
+    slug = 'categories-articles'
+    groupe = P
+    colonnes = ('code', 'libelle', 'type_achat', 'valorisation', 'compte_stock', 'compte_charge', 'centre_cout')
+    champs = ['code', 'libelle', 'type_achat', 'valorisation', 'compte_stock', 'compte_charge', 'compte_variation', 'centre_cout']
+    roles = [ADMIN, ACHATS, COMPTA]
+
+
+@enregistrer
+class CentresCout(Ressource):
+    modele = CentreCout
+    slug = 'centres-cout'
+    groupe = P
+    colonnes = ('code', 'libelle', 'centre_gestion', 'achats_stockes', 'actif')
+    champs = ['code', 'libelle', 'centre_gestion', 'achats_stockes', 'actif']
+    roles = [ADMIN, COMPTA]
+
+    def queryset(self, request):
+        return filtrer_par_centre(CentreCout.objects.all(), request.user)
 
 
 @enregistrer

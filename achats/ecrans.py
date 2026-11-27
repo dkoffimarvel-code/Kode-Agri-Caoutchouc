@@ -1,0 +1,251 @@
+"""Écrans du module 2."""
+from django.urls import reverse
+
+from core.crud import Action, Lignes, Ressource, enregistrer, page
+from core.ecrans import ACHATS, ADMIN, COMPTA, DG, MAGASIN
+from core.models import Entrepot
+from . import services as s
+from .models import (CommandeAchat, DemandeAchat, DossierImport, EcritureAnalytique, Inventaire, Offre, Reception,
+                     SortieStock, TransfertStock)
+
+G = 'Achats et stock'
+ACHETEURS = [ACHATS, ADMIN]
+MAGASINIERS = [MAGASIN, ADMIN]
+MOTIF = [('motif', 'Motif du refus', 'text', False)]
+
+
+@enregistrer
+class Demandes(Ressource):
+    modele = DemandeAchat
+    slug = 'demandes-achat'
+    groupe = G
+    pieces = True
+    colonnes = ('numero', 'date', 'objet', 'demandeur', 'entrepot', 'date_besoin', 'statut')
+    recherche = ('numero', 'objet')
+    filtres = ('statut',)
+    champs = ['date', 'objet', 'date_besoin', 'entrepot']
+    sections = [('', ['numero', 'date', 'objet', 'demandeur', 'date_besoin', 'entrepot', 'statut', 'offre_retenue'])]
+    lignes = [
+        Lignes('Articles demandés', 'lignes', ('article', 'quantite', 'unite', 'centre_cout', 'commentaire'),
+               champs=['article', 'quantite', 'centre_cout', 'commentaire'], editable=lambda d: d.statut in ('BROUILLON', 'REFUSEE')),
+        Lignes('Offres reçues', 'offres', ('fournisseur', 'date', 'reference', 'delai_jours', 'total', 'devise', 'total_fcfa', 'retenue')),
+        Lignes('Commandes', 'commandes', ('numero', 'date', 'fournisseur', 'total_fcfa', 'statut')),
+    ]
+    actions = [
+        Action('soumettre', 'Soumettre', s.soumettre_demande, lambda d: d.statut in ('BROUILLON', 'REFUSEE'), style='primaire'),
+        Action('approuver', 'Approuver', s.approuver_demande, lambda d: d.statut == 'SOUMISE', style='primaire', roles=ACHETEURS + [DG]),
+        Action('refuser', 'Refuser', s.refuser_demande, lambda d: d.statut == 'SOUMISE', style='danger', roles=ACHETEURS + [DG], champs=MOTIF),
+    ]
+    roles = None                      # tout collaborateur peut exprimer un besoin
+    lecteurs = None
+
+    def modifiable(self, obj):
+        return obj.statut in ('BROUILLON', 'REFUSEE')
+
+    def formulaire(self, form, request, obj):
+        form.fields['entrepot'].queryset = Entrepot.objects.filter(type='MAGASIN')
+
+    def apres_enregistrement(self, obj, request):
+        if not obj.demandeur_id:
+            obj.demandeur = request.user
+            obj.save()
+
+    def liens(self, obj):
+        if obj.statut in ('APPROUVEE', 'COMMANDEE'):
+            liens = [('Tableau comparatif des offres', reverse('comparatif', args=[obj.pk]))]
+            if obj.statut == 'APPROUVEE':
+                liens.append(('Saisir une offre', reverse('creer', args=['offres']) + f'?demande={obj.pk}'))
+            return liens
+        return []
+
+
+@enregistrer
+class Offres(Ressource):
+    modele = Offre
+    slug = 'offres'
+    groupe = G
+    titre = 'Appels d\'offres — offres reçues'
+    pieces = True
+    colonnes = ('demande', 'fournisseur', 'date', 'reference', 'delai_jours', 'total', 'devise', 'total_fcfa', 'retenue')
+    recherche = ('demande__numero', 'fournisseur__nom')
+    champs = ['demande', 'fournisseur', 'date', 'reference', 'devise', 'taux_change', 'delai_jours', 'conditions']
+    sections = [('', ['demande', 'fournisseur', 'date', 'reference', 'devise', 'taux_change', 'delai_jours', 'conditions',
+                      'total', 'total_fcfa', 'retenue'])]
+    lignes = [Lignes('Prix proposés', 'lignes', ('article', 'quantite', 'prix_unitaire', 'montant'), champs=['prix_unitaire'],
+                     editable=lambda o: o.demande.statut == 'APPROUVEE', supprimable=False, ajout=False)]
+    actions = [Action('retenir', 'Retenir cette offre et créer la commande', s.retenir_offre,
+                      lambda o: o.demande.statut == 'APPROUVEE', style='primaire', roles=ACHETEURS + [DG],
+                      confirmer='Retenir cette offre ? La commande d\'achat correspondante sera créée.')]
+    roles = ACHETEURS
+    lecteurs = [COMPTA]
+
+    def modifiable(self, obj):
+        return obj.demande.statut == 'APPROUVEE'
+
+    def apres_enregistrement(self, obj, request):
+        s.preparer_offre(obj)
+
+    def liens(self, obj):
+        return [('Tableau comparatif', reverse('comparatif', args=[obj.demande_id]))]
+
+
+@enregistrer
+class Commandes(Ressource):
+    modele = CommandeAchat
+    slug = 'commandes-achat'
+    groupe = G
+    pieces = True
+    colonnes = ('numero', 'date', 'fournisseur', 'demande', 'entrepot', 'total', 'devise', 'total_fcfa', 'statut')
+    recherche = ('numero', 'fournisseur__nom')
+    filtres = ('statut',)
+    champs = ['fournisseur', 'date', 'entrepot', 'devise', 'taux_change', 'conditions']
+    sections = [('', ['numero', 'date', 'fournisseur', 'demande', 'entrepot', 'devise', 'taux_change', 'conditions',
+                      'total', 'total_fcfa', 'statut', 'dossier_import'])]
+    lignes = [
+        Lignes('Lignes de commande', 'lignes', ('article', 'quantite', 'prix_unitaire', 'montant', 'centre_cout',
+                                                 'cout_complet', 'quantite_recue', 'reste'),
+               champs=['article', 'quantite', 'prix_unitaire', 'centre_cout'],
+               editable=lambda c: c.statut in ('BROUILLON', 'REFUSEE')),
+        Lignes('Réceptions', 'receptions', ('numero', 'type', 'date', 'partielle', 'valeur', 'statut')),
+    ]
+    actions = [
+        Action('soumettre', 'Envoyer en validation', s.soumettre_commande, lambda c: c.statut in ('BROUILLON', 'REFUSEE'), style='primaire'),
+        Action('valider', 'Valider la commande', s.valider_commande, lambda c: c.statut == 'SOUMISE', style='primaire', roles=[DG, ADMIN]),
+        Action('refuser', 'Refuser', s.refuser_commande, lambda c: c.statut == 'SOUMISE', style='danger', roles=[DG, ADMIN], champs=MOTIF),
+    ]
+    roles = ACHETEURS
+    lecteurs = [COMPTA, MAGASIN]
+
+    def modifiable(self, obj):
+        return obj.statut in ('BROUILLON', 'REFUSEE')
+
+    def formulaire(self, form, request, obj):
+        form.fields['entrepot'].queryset = Entrepot.objects.filter(type='MAGASIN')
+
+
+@enregistrer
+class Receptions(Ressource):
+    modele = Reception
+    slug = 'receptions'
+    groupe = G
+    titre = 'Réceptions magasin et travaux'
+    pieces = True
+    creation = False
+    colonnes = ('numero', 'date', 'type', 'commande', 'fournisseur', 'entrepot', 'partielle', 'valeur', 'statut')
+    recherche = ('numero', 'commande__numero', 'commande__fournisseur__nom')
+    filtres = ('statut', 'type')
+    champs = ['date', 'entrepot', 'bon_livraison']
+    sections = [('', ['numero', 'type', 'commande', 'fournisseur', 'date', 'entrepot', 'bon_livraison', 'partielle',
+                      'valeur', 'statut'])]
+    lignes = [Lignes('Quantités reçues — corrigez-les en cas de livraison partielle', 'lignes',
+                     ('article', 'quantite_attendue', 'quantite_recue', 'valeur'), champs=['quantite_recue'],
+                     editable=lambda r: r.statut == 'A_RECEVOIR', supprimable=False, ajout=False)]
+    actions = [
+        Action('valider', 'Valider la réception', s.valider_reception, lambda r: r.statut == 'A_RECEVOIR', style='primaire',
+               confirmer='Valider la réception avec les quantités saisies ?'),
+        Action('solder', 'Abandonner ce reliquat', s.solder_reception,
+               lambda r: r.statut == 'A_RECEVOIR' and r.commande.receptions.filter(statut='VALIDEE').exists(),
+               style='danger', roles=ACHETEURS, confirmer='Le fournisseur ne livrera pas le solde ?'),
+    ]
+    roles = MAGASINIERS + [ACHATS]
+    lecteurs = [COMPTA]
+
+    def modifiable(self, obj):
+        return obj.statut == 'A_RECEVOIR'
+
+
+@enregistrer
+class Dossiers(Ressource):
+    modele = DossierImport
+    slug = 'dossiers-import'
+    groupe = G
+    pieces = True
+    creation = False
+    colonnes = ('numero', 'date', 'fournisseur', 'transitaire', 'valeur_fob', 'total_frais', 'cout_complet', 'statut')
+    recherche = ('numero', 'commande__fournisseur__nom', 'transitaire__nom')
+    filtres = ('statut',)
+    champs = ['date', 'transitaire', 'facture_transitaire', 'cle']
+    sections = [('', ['numero', 'date', 'commande', 'fournisseur', 'devise', 'transitaire', 'facture_transitaire', 'cle',
+                      'commande__entrepot', 'statut']),
+                ('Coût complet d\'entrée', ['valeur_fob', 'total_frais', 'cout_complet'])]
+    lignes = [Lignes('Frais d\'approche', 'frais', ('nature', 'libelle', 'montant'), champs=['nature', 'libelle', 'montant'],
+                     editable=lambda d: d.statut == 'EN_COURS')]
+    gabarit = 'achats/_ventilation.html'
+    actions = [Action('valider', 'Valider le dossier', s.valider_dossier, lambda d: d.statut == 'EN_COURS', style='primaire')]
+    roles = ACHETEURS
+    lecteurs = [COMPTA, MAGASIN]
+
+    def modifiable(self, obj):
+        return obj.statut == 'EN_COURS'
+
+    def contexte(self, obj, request):
+        return {'ventilation': obj.ventilation()}
+
+
+class _Mouvement(Ressource):
+    groupe = G
+    roles = MAGASINIERS
+    lecteurs = [COMPTA, ACHATS]
+
+    def modifiable(self, obj):
+        return obj.statut != 'VALIDE'
+
+
+@enregistrer
+class Transferts(_Mouvement):
+    modele = TransfertStock
+    slug = 'transferts'
+    colonnes = ('numero', 'date', 'origine', 'destination', 'motif', 'statut')
+    filtres = ('statut',)
+    champs = ['date', 'origine', 'destination', 'motif']
+    sections = [('', ['numero', 'date', 'origine', 'destination', 'motif', 'statut'])]
+    lignes = [Lignes('Articles transférés', 'lignes', ('article', 'quantite', 'disponible'), champs=['article', 'quantite'],
+                     editable=lambda t: t.statut == 'BROUILLON')]
+    actions = [Action('valider', 'Valider le transfert', s.valider_transfert, lambda t: t.statut == 'BROUILLON', style='primaire')]
+
+
+@enregistrer
+class Sorties(_Mouvement):
+    modele = SortieStock
+    slug = 'sorties-magasin'
+    colonnes = ('numero', 'date', 'entrepot', 'centre_cout', 'motif', 'statut')
+    filtres = ('statut',)
+    champs = ['date', 'entrepot', 'centre_cout', 'motif']
+    sections = [('', ['numero', 'date', 'entrepot', 'centre_cout', 'motif', 'statut'])]
+    lignes = [Lignes('Articles sortis', 'lignes', ('article', 'quantite', 'disponible', 'valeur'), champs=['article', 'quantite'],
+                     editable=lambda t: t.statut == 'BROUILLON')]
+    actions = [Action('valider', 'Valider la sortie', s.valider_sortie, lambda t: t.statut == 'BROUILLON', style='primaire')]
+
+
+@enregistrer
+class Inventaires(_Mouvement):
+    modele = Inventaire
+    slug = 'inventaires'
+    colonnes = ('numero', 'date', 'entrepot', 'valeur_ecarts', 'statut')
+    filtres = ('statut',)
+    champs = ['date', 'entrepot']
+    sections = [('', ['numero', 'date', 'entrepot', 'valeur_ecarts', 'statut'])]
+    lignes = [Lignes('Feuille de comptage', 'lignes', ('article', 'quantite_theorique', 'quantite_comptee', 'ecart',
+                                                        'cout_unitaire', 'valeur_ecart'),
+                     champs=['article', 'quantite_comptee'], editable=lambda i: i.statut == 'EN_COURS')]
+    actions = [
+        Action('charger', 'Charger les articles en stock', s.charger_inventaire, lambda i: i.statut == 'EN_COURS'),
+        Action('valider', 'Valider l\'inventaire', s.valider_inventaire, lambda i: i.statut == 'EN_COURS', style='primaire',
+               confirmer='Valider ? Les écarts seront passés en stock et valorisés.'),
+    ]
+
+
+@enregistrer
+class Analytique(Ressource):
+    modele = EcritureAnalytique
+    slug = 'journal-analytique'
+    groupe = 'Stock et comptabilité'
+    colonnes = ('date', 'piece', 'origine', 'libelle', 'centre_cout', 'article', 'quantite', 'montant', 'deversement_direct')
+    recherche = ('piece', 'libelle')
+    filtres = ('origine', 'centre_cout')
+    sections = [('', ['date', 'piece', 'origine', 'libelle', 'centre_cout', 'article', 'quantite', 'montant', 'deversement_direct'])]
+    roles = [COMPTA, ADMIN]
+    lecteurs = []
+
+
+page(G, 'État des stocks', 'etat_stocks', MAGASINIERS + [ACHATS, COMPTA, DG])

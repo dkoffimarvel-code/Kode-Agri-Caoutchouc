@@ -13,12 +13,12 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
 
-from .models import Historique, journaliser
+from .models import Historique, PieceJointe, journaliser, param_texte
 
 REGISTRE = {}        # slug -> Ressource
 PAR_MODELE = {}      # modèle -> Ressource
 PAGES = []           # pages hors ressources : (groupe, titre, nom d'URL, rôles)
-GROUPES = ['Planteurs et coopératives', 'Production', 'Qualité', 'Logistique et vente', 'Stock et comptabilité',
+GROUPES = ['Planteurs et coopératives', 'Achats et stock', 'Production', 'Qualité', 'Logistique et vente', 'Stock et comptabilité',
            'Paramétrage']
 
 
@@ -54,6 +54,7 @@ class Ressource:
     suppression = False
     gabarit = None           # gabarit inclus en bas de fiche
     au_menu = True
+    pieces = False           # pièces jointes sur la fiche (RG-2.2)
 
     def queryset(self, request):
         return self.modele.objects.all()
@@ -225,6 +226,16 @@ def fabrique(modele, champs):
     return forms.modelform_factory(modele, fields=champs, formfield_callback=_champ_formulaire)
 
 
+def cloisonner(form, user):
+    """Filtrage à la saisie : seuls les tiers et centres de coûts visibles par l'utilisateur sont proposés."""
+    from .models import CentreCout, Tiers, filtrer_par_centre
+    for champ in form.fields.values():
+        qs = getattr(champ, 'queryset', None)
+        if qs is not None and qs.model in (CentreCout, Tiers):
+            champ.queryset = filtrer_par_centre(qs, user)
+    return form
+
+
 def _trouver(slug, request, agir=False):
     r = REGISTRE.get(slug)
     if not r:
@@ -278,9 +289,11 @@ def liste(request, slug):
 def _formulaire(request, r, obj=None):
     Form = fabrique(r.modele, r.champs_pour(obj))
     form = Form(request.POST or None, instance=obj, initial=None if obj else r.initial(request))
+    cloisonner(form, request.user)
     r.formulaire(form, request, obj)
     if request.method == 'POST' and form.is_valid():
-        avant = {c: formater(brut(obj, c)) for c in form.changed_data} if obj else {}
+        ancien = r.modele.objects.get(pk=obj.pk) if obj else None      # form.is_valid() a déjà modifié obj
+        avant = {c: formater(brut(ancien, c)) for c in form.changed_data} if obj else {}
         try:
             objet = form.save()
         except ValidationError as e:
@@ -332,14 +345,19 @@ def detail(request, slug, pk):
             'objets': [(o, [a for a in l.actions if a_role(request.user, a.roles if a.roles is not None else r.roles)
                             and (a.visible is None or a.visible(o))]) for o in getattr(obj, l.attr).all()],
             'editable': editable,
-            'form': fabrique(getattr(obj, l.attr).model, l.champs)(prefix=l.attr) if editable and l.ajout else None})
+            'form': cloisonner(fabrique(getattr(obj, l.attr).model, l.champs)(prefix=l.attr), request.user)
+            if editable and l.ajout else None})
     actions = [a for a in r.actions if a_role(request.user, a.roles if a.roles is not None else r.roles)
                and (a.visible is None or a.visible(obj))]
     ctx = {'r': r, 'objet': obj, 'tableaux': tableaux, 'actions': actions, 'liens': r.liens(obj),
            'sections': [(t, [(libelle_colonne(r.modele, c), c) for c in cs]) for t, cs in sections],
+           'peut_agir': peut,
            'peut_modifier': peut and r.champs_pour(obj) and r.modifiable(obj),
            'peut_supprimer': peut and r.suppression and r.modifiable(obj),
            'historique': Historique.objects.filter(objet_type=obj._meta.verbose_name.capitalize(), objet_id=str(obj.pk))[:15]}
+    if r.pieces:
+        ctx.update(pieces=PieceJointe.de(obj).select_related('auteur'), types_piece=PieceJointe.TYPES,
+                   formats=param_texte('EXTENSIONS_PIECES'))
     ctx.update(r.contexte(obj, request))
     return render(request, 'detail.html', ctx)
 
@@ -450,7 +468,42 @@ def ligne_action(request, slug, pk, attr, ligne_pk, code):
     return redirect(r.url(obj))
 
 
+@login_required
+def piece_ajouter(request, slug, pk):
+    r = _trouver(slug, request, agir=True)
+    obj = get_object_or_404(r.queryset(request), pk=pk)
+    fichier = request.FILES.get('fichier')
+    if request.method != 'POST' or not r.pieces:
+        raise Http404
+    formats = [f.strip().lower() for f in param_texte('EXTENSIONS_PIECES').split(',')]
+    if not fichier:
+        messages.error(request, 'Choisissez un fichier.')
+    elif fichier.name.rsplit('.', 1)[-1].lower() not in formats:
+        messages.error(request, 'Format non accepté. Formats autorisés : ' + ', '.join(formats) + '.')
+    elif fichier.size > 15 * 1024 * 1024:
+        messages.error(request, 'Fichier trop volumineux (15 Mo au plus).')
+    else:
+        PieceJointe.objects.create(objet_type=obj._meta.label, objet_id=obj.pk, fichier=fichier, auteur=request.user,
+                                   libelle=request.POST.get('libelle') or fichier.name,
+                                   type_piece=request.POST.get('type_piece') or 'AUTRE')
+        journaliser(request.user, obj, 'Pièce jointe ajoutée', fichier.name)
+        messages.success(request, 'Pièce jointe ajoutée.')
+    return redirect(r.url(obj))
+
+
+@login_required
+def piece_telecharger(request, pk):
+    from django.http import FileResponse
+    piece = get_object_or_404(PieceJointe, pk=pk)
+    r = next((r for r in REGISTRE.values() if r.pieces and r.modele._meta.label == piece.objet_type), None)
+    if not r or not r.peut_voir(request.user) or not r.queryset(request).filter(pk=piece.objet_id).exists():
+        raise PermissionDenied('Vous n\'avez pas accès au document de cette pièce.')
+    return FileResponse(piece.fichier.open('rb'), as_attachment=True, filename=piece.fichier.name.rsplit('/', 1)[-1])
+
+
 urls = [
+    path('e/<slug:slug>/<int:pk>/pieces/ajouter/', piece_ajouter, name='piece_ajouter'),
+    path('pieces/<int:pk>/', piece_telecharger, name='piece_telecharger'),
     path('e/<slug:slug>/', liste, name='liste'),
     path('e/<slug:slug>/nouveau/', creer, name='creer'),
     path('e/<slug:slug>/<int:pk>/', detail, name='detail'),

@@ -1,0 +1,454 @@
+"""Module 2 — Achats de frais généraux et gestion de stock."""
+from decimal import Decimal
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import models
+from django.db.models import Sum
+
+from core.models import ZERO, Article, CentreCout, Document, Entrepot, Tiers, stock
+
+FG = {'famille__isnull': False}
+FOURNISSEURS = {'type__in': ('FRAIS_GENERAUX', 'TRANSITAIRE')}
+CENT = Decimal('0.01')
+
+
+# ---------------------------------------------------------------- Demande d'achat et appel d'offres
+
+class DemandeAchat(Document):
+    SOUCHE = 'DA'
+    STATUTS = [('BROUILLON', 'Brouillon'), ('SOUMISE', 'En attente d\'approbation'), ('APPROUVEE', 'Approuvée — appel d\'offres'),
+               ('REFUSEE', 'Refusée'), ('COMMANDEE', 'Commandée')]
+    date = models.DateField('Date')
+    demandeur = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, editable=False,
+                                  verbose_name='Demandeur')
+    objet = models.CharField('Objet du besoin', max_length=200)
+    date_besoin = models.DateField('Date de besoin', null=True, blank=True)
+    entrepot = models.ForeignKey(Entrepot, on_delete=models.PROTECT, verbose_name='Entrepôt destinataire')
+    statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
+
+    class Meta:
+        verbose_name = 'Demande d\'achat'
+        verbose_name_plural = 'Demandes d\'achat'
+        ordering = ['-date', '-id']
+
+    def offre_retenue(self):
+        return self.offres.filter(retenue=True).first()
+    offre_retenue.short_description = 'Offre retenue'
+
+
+class LigneDemande(models.Model):
+    demande = models.ForeignKey(DemandeAchat, on_delete=models.CASCADE, related_name='lignes')
+    article = models.ForeignKey(Article, on_delete=models.PROTECT, limit_choices_to=FG, verbose_name='Article')
+    quantite = models.DecimalField('Quantité', max_digits=12, decimal_places=2)
+    centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT,
+                                    verbose_name='Centre de coûts', help_text='Imposé pour les articles stockables.')
+    commentaire = models.CharField('Précisions', max_length=200, blank=True)
+
+    class Meta:
+        ordering = ['id']
+
+    def __str__(self):
+        return f'{self.article.code} × {self.quantite.normalize():f}'
+
+    def save(self, *args, **kwargs):
+        if self.article.stockable or not self.centre_cout_id:
+            self.centre_cout = self.article.centre_cout
+        super().save(*args, **kwargs)
+
+    def unite(self):
+        return self.article.unite_achat
+    unite.short_description = 'Unité'
+
+
+class Offre(models.Model):
+    """Offre d'un fournisseur en réponse à l'appel d'offres d'une demande d'achat."""
+    demande = models.ForeignKey(DemandeAchat, on_delete=models.CASCADE, related_name='offres', verbose_name='Demande d\'achat',
+                                limit_choices_to={'statut': 'APPROUVEE'})
+    fournisseur = models.ForeignKey(Tiers, on_delete=models.PROTECT, limit_choices_to={'type': 'FRAIS_GENERAUX'},
+                                    verbose_name='Fournisseur')
+    date = models.DateField('Date de l\'offre')
+    reference = models.CharField('Référence de l\'offre', max_length=60, blank=True)
+    devise = models.CharField('Devise', max_length=3, default='XOF')
+    taux_change = models.DecimalField('Taux de change (FCFA pour 1 unité)', max_digits=12, decimal_places=4, default=1)
+    delai_jours = models.PositiveSmallIntegerField('Délai de livraison (jours)', default=0)
+    conditions = models.CharField('Conditions de paiement', max_length=120, blank=True)
+    retenue = models.BooleanField('Retenue', default=False, editable=False)
+
+    class Meta:
+        verbose_name = 'Offre fournisseur'
+        verbose_name_plural = 'Offres fournisseurs'
+        unique_together = [('demande', 'fournisseur')]
+        ordering = ['demande', 'id']
+
+    def __str__(self):
+        return f'Offre {self.fournisseur.nom} — {self.demande.numero}'
+
+    def total(self):
+        return sum((l.montant() for l in self.lignes.select_related('ligne')), ZERO)
+    total.short_description = 'Total (devise)'
+
+    def total_fcfa(self):
+        return (self.total() * self.taux_change).quantize(Decimal('1'))
+    total_fcfa.short_description = 'Total (FCFA)'
+
+    def complete(self):
+        return not self.lignes.filter(prix_unitaire=0).exists()
+
+
+class LigneOffre(models.Model):
+    offre = models.ForeignKey(Offre, on_delete=models.CASCADE, related_name='lignes')
+    ligne = models.ForeignKey(LigneDemande, on_delete=models.CASCADE, related_name='offres', verbose_name='Ligne demandée')
+    prix_unitaire = models.DecimalField('Prix unitaire (devise)', max_digits=14, decimal_places=2, default=ZERO)
+
+    class Meta:
+        unique_together = [('offre', 'ligne')]
+        ordering = ['ligne_id']
+
+    def article(self):
+        return self.ligne.article
+    article.short_description = 'Article'
+
+    def quantite(self):
+        return self.ligne.quantite
+    quantite.short_description = 'Quantité'
+
+    def montant(self):
+        return (self.ligne.quantite * self.prix_unitaire).quantize(CENT)
+    montant.short_description = 'Montant (devise)'
+
+
+# ---------------------------------------------------------------- Commande et réception
+
+class CommandeAchat(Document):
+    SOUCHE = 'CDA'
+    STATUTS = [('BROUILLON', 'Brouillon'), ('SOUMISE', 'En attente de validation'), ('VALIDEE', 'Validée — en réception'),
+               ('SOLDEE', 'Soldée'), ('REFUSEE', 'Refusée')]
+    fournisseur = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='commandes_achat',
+                                    limit_choices_to={'type': 'FRAIS_GENERAUX'}, verbose_name='Fournisseur')
+    date = models.DateField('Date')
+    demande = models.ForeignKey(DemandeAchat, null=True, blank=True, on_delete=models.PROTECT, related_name='commandes',
+                                editable=False, verbose_name='Demande d\'achat')
+    entrepot = models.ForeignKey(Entrepot, on_delete=models.PROTECT, verbose_name='Entrepôt destinataire')
+    devise = models.CharField('Devise', max_length=3, default='XOF')
+    taux_change = models.DecimalField('Taux de change (FCFA pour 1 unité)', max_digits=12, decimal_places=4, default=1)
+    conditions = models.CharField('Conditions de paiement', max_length=120, blank=True)
+    statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
+
+    class Meta:
+        verbose_name = 'Commande d\'achat'
+        verbose_name_plural = 'Commandes d\'achat'
+        ordering = ['-date', '-id']
+
+    def total(self):
+        return sum((l.montant() for l in self.lignes.all()), ZERO)
+    total.short_description = 'Total (devise)'
+
+    def total_fcfa(self):
+        return (self.total() * self.taux_change).quantize(Decimal('1'))
+    total_fcfa.short_description = 'Total (FCFA)'
+
+    def import_(self):
+        return self.fournisseur.etranger
+
+
+class LigneCommande(models.Model):
+    commande = models.ForeignKey(CommandeAchat, on_delete=models.CASCADE, related_name='lignes')
+    article = models.ForeignKey(Article, on_delete=models.PROTECT, limit_choices_to=FG, verbose_name='Article')
+    quantite = models.DecimalField('Quantité', max_digits=12, decimal_places=2)
+    prix_unitaire = models.DecimalField('Prix unitaire (devise)', max_digits=14, decimal_places=2)
+    centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT,
+                                    verbose_name='Centre de coûts', help_text='Imposé pour les articles stockables.')
+    frais_ventiles = models.DecimalField('Frais d\'approche ventilés (FCFA)', max_digits=16, decimal_places=2,
+                                         default=ZERO, editable=False)
+
+    class Meta:
+        ordering = ['id']
+
+    def __str__(self):
+        return f'{self.commande.numero} / {self.article.code}'
+
+    def clean(self):
+        if self.quantite is not None and self.quantite <= 0:
+            raise ValidationError('La quantité doit être positive.')
+
+    def save(self, *args, **kwargs):
+        if self.article.stockable or not self.centre_cout_id:
+            self.centre_cout = self.article.centre_cout
+        super().save(*args, **kwargs)
+
+    def montant(self):
+        return (self.quantite * self.prix_unitaire).quantize(CENT)
+    montant.short_description = 'Montant (devise)'
+
+    def valeur_fcfa(self):
+        """Valeur d'achat (FOB pour un import) convertie en FCFA."""
+        return (self.montant() * self.commande.taux_change).quantize(CENT)
+    valeur_fcfa.short_description = 'Valeur (FCFA)'
+
+    def cout_complet(self):
+        return self.valeur_fcfa() + self.frais_ventiles
+    cout_complet.short_description = 'Coût complet (FCFA)'
+
+    def cout_unitaire(self):
+        return self.cout_complet() / self.quantite
+
+    def quantite_recue(self):
+        return self.receptions.filter(reception__statut='VALIDEE').aggregate(t=Sum('quantite_recue'))['t'] or ZERO
+    quantite_recue.short_description = 'Reçu'
+
+    def reste(self):
+        return self.quantite - self.quantite_recue()
+    reste.short_description = 'Reste à recevoir'
+
+
+class Reception(Document):
+    """Réception entrepôt (articles stockables et consommables) ou bon de réception de travaux (services)."""
+    SOUCHE = 'RCP'
+    TYPES = [('ENTREPOT', 'Réception entrepôt'), ('TRAVAUX', 'Bon de réception de travaux')]
+    STATUTS = [('A_RECEVOIR', 'À réceptionner'), ('VALIDEE', 'Validée')]
+    commande = models.ForeignKey(CommandeAchat, on_delete=models.PROTECT, related_name='receptions', verbose_name='Commande')
+    type = models.CharField('Type', max_length=8, choices=TYPES)
+    date = models.DateField('Date de réception')
+    entrepot = models.ForeignKey(Entrepot, on_delete=models.PROTECT, verbose_name='Entrepôt')
+    bon_livraison = models.CharField('N° de bon de livraison fournisseur', max_length=60, blank=True)
+    statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='A_RECEVOIR', editable=False)
+
+    class Meta:
+        verbose_name = 'Réception'
+        verbose_name_plural = 'Réceptions'
+        ordering = ['-id']
+
+    def fournisseur(self):
+        return self.commande.fournisseur
+    fournisseur.short_description = 'Fournisseur'
+
+    def partielle(self):
+        return any(l.quantite_recue < l.quantite_attendue for l in self.lignes.all())
+    partielle.short_description = 'Partielle'
+    partielle.boolean = True
+
+    def valeur(self):
+        return sum((l.valeur() for l in self.lignes.select_related('ligne__commande')), ZERO)
+    valeur.short_description = 'Valeur reçue (FCFA)'
+
+
+class LigneReception(models.Model):
+    reception = models.ForeignKey(Reception, on_delete=models.CASCADE, related_name='lignes')
+    ligne = models.ForeignKey(LigneCommande, on_delete=models.PROTECT, related_name='receptions', verbose_name='Ligne de commande')
+    quantite_attendue = models.DecimalField('Attendu', max_digits=12, decimal_places=2)
+    quantite_recue = models.DecimalField('Quantité reçue', max_digits=12, decimal_places=2)
+
+    class Meta:
+        ordering = ['id']
+
+    def clean(self):
+        if self.quantite_recue < 0 or self.quantite_recue > self.quantite_attendue:
+            raise ValidationError('La quantité reçue doit être comprise entre 0 et la quantité attendue.')
+
+    def article(self):
+        return self.ligne.article
+    article.short_description = 'Article'
+
+    def valeur(self):
+        return (self.quantite_recue * self.ligne.cout_unitaire()).quantize(CENT)
+    valeur.short_description = 'Valeur (FCFA)'
+
+
+# ---------------------------------------------------------------- Dossier d'import
+
+class DossierImport(Document):
+    SOUCHE = 'IMP'
+    STATUTS = [('EN_COURS', 'En cours (saisie / ventilation)'), ('VALIDE', 'Validé'), ('CLOTURE', 'Clôturé')]
+    CLES = [('VALEUR', 'Valeur FOB'), ('POIDS', 'Poids'), ('QUANTITE', 'Quantité')]
+    commande = models.OneToOneField(CommandeAchat, on_delete=models.PROTECT, related_name='dossier_import',
+                                    verbose_name='Commande')
+    date = models.DateField('Date')
+    transitaire = models.ForeignKey(Tiers, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                    limit_choices_to={'type': 'TRANSITAIRE'}, verbose_name='Transitaire')
+    facture_transitaire = models.CharField('N° de facture du transitaire', max_length=60, blank=True)
+    cle = models.CharField('Clé de ventilation', max_length=8, choices=CLES, default='VALEUR')
+    statut = models.CharField('Statut', max_length=8, choices=STATUTS, default='EN_COURS', editable=False)
+
+    class Meta:
+        verbose_name = 'Dossier d\'import'
+        verbose_name_plural = 'Dossiers d\'import'
+        ordering = ['-id']
+
+    def fournisseur(self):
+        return self.commande.fournisseur
+    fournisseur.short_description = 'Fournisseur étranger'
+
+    def devise(self):
+        return f'{self.commande.devise} — taux {self.commande.taux_change.normalize():f}'
+    devise.short_description = 'Devise et taux de change'
+
+    def valeur_fob(self):
+        return sum((l.valeur_fcfa() for l in self.commande.lignes.all()), ZERO)
+    valeur_fob.short_description = 'Valeur FOB (FCFA)'
+
+    def total_frais(self):
+        return self.frais.aggregate(t=Sum('montant'))['t'] or ZERO
+    total_frais.short_description = 'Frais d\'approche (FCFA)'
+
+    def cout_complet(self):
+        return self.valeur_fob() + self.total_frais()
+    cout_complet.short_description = 'Coût complet (FCFA)'
+
+    def ventilation(self):
+        """Répartition des frais d'approche : [(ligne, coefficient, frais ventilés, coût complet)], total = 100 %."""
+        lignes = list(self.commande.lignes.select_related('article', 'commande'))
+        base = {'VALEUR': lambda l: l.valeur_fcfa(), 'QUANTITE': lambda l: l.quantite,
+                'POIDS': lambda l: l.quantite * (l.article.poids_unitaire or ZERO)}[self.cle]
+        bases = [base(l) for l in lignes]
+        total, frais = sum(bases, ZERO), self.total_frais()
+        if not total:
+            return [(l, None, ZERO, l.valeur_fcfa()) for l in lignes]
+        resultat, reste = [], frais
+        for i, (l, b) in enumerate(zip(lignes, bases)):
+            part = reste if i == len(lignes) - 1 else (frais * b / total).quantize(CENT)
+            reste -= part
+            resultat.append((l, (b / total * 100).quantize(CENT), part, l.valeur_fcfa() + part))
+        return resultat
+
+
+class FraisApproche(models.Model):
+    NATURES = [('TRANSPORT', 'Transport'), ('DOUANE', 'Douane'), ('ASSURANCE', 'Assurance'), ('AUTRE', 'Autres')]
+    dossier = models.ForeignKey(DossierImport, on_delete=models.CASCADE, related_name='frais')
+    nature = models.CharField('Nature', max_length=10, choices=NATURES)
+    libelle = models.CharField('Libellé', max_length=120, blank=True)
+    montant = models.DecimalField('Montant (FCFA)', max_digits=16, decimal_places=2)
+
+
+# ---------------------------------------------------------------- Mouvements internes
+
+class LigneArticle(models.Model):
+    article = models.ForeignKey(Article, on_delete=models.PROTECT, verbose_name='Article',
+                                limit_choices_to={'type_achat': 'STOCKABLE'})
+    quantite = models.DecimalField('Quantité', max_digits=12, decimal_places=2)
+
+    class Meta:
+        abstract = True
+
+    def clean(self):
+        if self.quantite is not None and self.quantite <= 0:
+            raise ValidationError('La quantité doit être positive.')
+
+
+class TransfertStock(Document):
+    SOUCHE = 'TRF'
+    STATUTS = [('BROUILLON', 'À valider'), ('VALIDE', 'Validé')]
+    date = models.DateField('Date')
+    origine = models.ForeignKey(Entrepot, on_delete=models.PROTECT, related_name='+', verbose_name='Entrepôt d\'origine')
+    destination = models.ForeignKey(Entrepot, on_delete=models.PROTECT, related_name='+', verbose_name='Entrepôt de destination')
+    motif = models.CharField('Motif', max_length=150, blank=True)
+    statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
+
+    class Meta:
+        verbose_name = 'Transfert entre entrepôts'
+        verbose_name_plural = 'Transferts entre entrepôts'
+        ordering = ['-id']
+
+    def clean(self):
+        if self.origine_id and self.origine_id == self.destination_id:
+            raise ValidationError('L\'origine et la destination doivent être différentes.')
+
+
+class LigneTransfert(LigneArticle):
+    transfert = models.ForeignKey(TransfertStock, on_delete=models.CASCADE, related_name='lignes')
+
+    def disponible(self):
+        return stock(article=self.article, entrepot=self.transfert.origine)[0]
+    disponible.short_description = 'Disponible à l\'origine'
+
+
+class SortieStock(Document):
+    """Expédition de stock au magasin : bon de sortie vers un centre de coûts consommateur."""
+    SOUCHE = 'BSM'
+    STATUTS = [('BROUILLON', 'À valider'), ('VALIDE', 'Validé')]
+    date = models.DateField('Date')
+    entrepot = models.ForeignKey(Entrepot, on_delete=models.PROTECT, verbose_name='Magasin')
+    centre_cout = models.ForeignKey(CentreCout, on_delete=models.PROTECT, verbose_name='Centre de coûts destinataire',
+                                    limit_choices_to={'achats_stockes': False})
+    motif = models.CharField('Motif / destinataire', max_length=150, blank=True)
+    statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
+
+    class Meta:
+        verbose_name = 'Bon de sortie magasin'
+        verbose_name_plural = 'Bons de sortie magasin'
+        ordering = ['-id']
+
+
+class LigneSortie(LigneArticle):
+    sortie = models.ForeignKey(SortieStock, on_delete=models.CASCADE, related_name='lignes')
+    valeur = models.DecimalField('Valeur (FCFA)', max_digits=16, decimal_places=2, default=ZERO, editable=False)
+
+    def disponible(self):
+        return stock(article=self.article, entrepot=self.sortie.entrepot)[0]
+    disponible.short_description = 'Disponible'
+
+
+class Inventaire(Document):
+    SOUCHE = 'INV'
+    STATUTS = [('EN_COURS', 'Comptage en cours'), ('VALIDE', 'Validé')]
+    date = models.DateField('Date d\'inventaire')
+    entrepot = models.ForeignKey(Entrepot, on_delete=models.PROTECT, verbose_name='Entrepôt')
+    statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='EN_COURS', editable=False)
+
+    class Meta:
+        verbose_name = 'Commande d\'inventaire'
+        verbose_name_plural = 'Commandes d\'inventaire'
+        ordering = ['-id']
+
+    def valeur_ecarts(self):
+        return sum((l.valeur_ecart() for l in self.lignes.select_related('article')), ZERO)
+    valeur_ecarts.short_description = 'Valeur des écarts (FCFA)'
+
+
+class LigneInventaire(models.Model):
+    inventaire = models.ForeignKey(Inventaire, on_delete=models.CASCADE, related_name='lignes')
+    article = models.ForeignKey(Article, on_delete=models.PROTECT, verbose_name='Article',
+                                limit_choices_to={'type_achat': 'STOCKABLE'})
+    quantite_theorique = models.DecimalField('Stock théorique', max_digits=12, decimal_places=2, default=ZERO, editable=False)
+    quantite_comptee = models.DecimalField('Quantité comptée', max_digits=12, decimal_places=2, null=True, blank=True)
+    cout_unitaire = models.DecimalField('Coût unitaire', max_digits=16, decimal_places=2, default=ZERO, editable=False)
+
+    class Meta:
+        unique_together = [('inventaire', 'article')]
+        ordering = ['article__code']
+
+    def save(self, *args, **kwargs):
+        if self._state.adding:
+            self.quantite_theorique = stock(article=self.article, entrepot=self.inventaire.entrepot)[0]
+            self.cout_unitaire = self.article.cmup()
+        super().save(*args, **kwargs)
+
+    def ecart(self):
+        return None if self.quantite_comptee is None else self.quantite_comptee - self.quantite_theorique
+    ecart.short_description = 'Écart'
+
+    def valeur_ecart(self):
+        return ((self.ecart() or ZERO) * self.cout_unitaire).quantize(CENT)
+    valeur_ecart.short_description = 'Valeur de l\'écart'
+
+
+# ---------------------------------------------------------------- Journal analytique
+
+class EcritureAnalytique(models.Model):
+    """Imputation analytique des mouvements d'achat et de stock, à destination du contrôle de gestion (module 9)."""
+    ORIGINES = [('RECEPTION', 'Réception d\'achat'), ('IMPORT', 'Frais d\'approche'), ('SORTIE', 'Sortie magasin'),
+                ('TRANSFERT', 'Transfert de stock'), ('INVENTAIRE', 'Écart d\'inventaire')]
+    date = models.DateField('Date')
+    centre_cout = models.ForeignKey(CentreCout, null=True, on_delete=models.PROTECT, verbose_name='Centre de coûts')
+    article = models.ForeignKey(Article, null=True, on_delete=models.PROTECT, verbose_name='Article')
+    origine = models.CharField('Origine', max_length=10, choices=ORIGINES)
+    piece = models.CharField('Pièce', max_length=40)
+    libelle = models.CharField('Libellé', max_length=150)
+    quantite = models.DecimalField('Quantité', max_digits=12, decimal_places=2, default=ZERO)
+    montant = models.DecimalField('Montant (FCFA)', max_digits=16, decimal_places=2)
+    deversement_direct = models.BooleanField('Déversement direct (inventaire intermittent)', default=False)
+
+    class Meta:
+        verbose_name = 'Écriture analytique'
+        verbose_name_plural = 'Journal analytique (achats et stock)'
+        ordering = ['-date', '-id']

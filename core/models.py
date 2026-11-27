@@ -50,17 +50,24 @@ PARAMS_DEFAUT = {
     'FRAIS_TRANSIT_CONTENEUR': ('Frais de transit par conteneur (FCFA)', '120000'),
     'TARIF_VOYAGE_SIMPLE': ('Tarif voyage simple plateau (FCFA)', '150000'),
     'TARIF_VOYAGE_BITRAIN': ('Tarif voyage bi-train (FCFA)', '250000'),
+    'MODE_INVENTAIRE': ('Mode d\'inventaire des achats stockés (PERMANENT ou INTERMITTENT)', 'PERMANENT'),
+    'PIECES_IMPORT_OBLIGATOIRES': ('Pièces jointes exigées pour valider un dossier d\'import', '1'),
+    'EXTENSIONS_PIECES': ('Formats de pièces jointes acceptés', 'pdf,jpg,jpeg,png,doc,docx,xls,xlsx,csv'),
 }
+
+
+def param_texte(cle):
+    try:
+        return Parametre.objects.get(cle=cle).valeur.strip()
+    except Parametre.DoesNotExist:
+        libelle, valeur = PARAMS_DEFAUT[cle]
+        Parametre.objects.create(cle=cle, libelle=libelle, valeur=valeur)
+        return valeur
 
 
 def param(cle):
     """Valeur numérique d'un paramètre (créé avec sa valeur par défaut s'il manque)."""
-    try:
-        return Decimal(Parametre.objects.get(cle=cle).valeur.replace(',', '.'))
-    except Parametre.DoesNotExist:
-        libelle, valeur = PARAMS_DEFAUT[cle]
-        Parametre.objects.create(cle=cle, libelle=libelle, valeur=valeur)
-        return Decimal(valeur)
+    return Decimal(param_texte(cle).replace(',', '.'))
 
 
 # ---------------------------------------------------------------- Souches
@@ -213,7 +220,7 @@ class Usine(models.Model):
 class Entrepot(models.Model):
     TYPES = [('FDT', 'Fond de tasse (carreau usine)'), ('ECART_DRC', 'Écart DRC'), ('PF', 'Produit fini'),
              ('QUARANTAINE', 'Quarantaine'), ('TERRE_PLEIN', 'Parc terre-plein'), ('PORT', 'Port'),
-             ('EXPEDITION', 'Dépôt d\'expédition (conteneurs)')]
+             ('EXPEDITION', 'Dépôt d\'expédition (conteneurs)'), ('MAGASIN', 'Magasin général (pièces, intrants)')]
     code = models.CharField('Code', max_length=20, unique=True)
     libelle = models.CharField('Libellé', max_length=100)
     type = models.CharField('Type', max_length=12, choices=TYPES)
@@ -235,22 +242,105 @@ def entrepot(type_, usine=None):
     return e
 
 
+class CentreCout(models.Model):
+    code = models.CharField('Code', max_length=20, unique=True)
+    libelle = models.CharField('Libellé', max_length=100)
+    centre_gestion = models.ForeignKey(CentreGestion, null=True, blank=True, on_delete=models.SET_NULL,
+                                       verbose_name='Centre de gestion')
+    achats_stockes = models.BooleanField('Centre des achats stockés', default=False,
+                                         help_text='Imputé d\'office, sans modification possible, aux articles stockables.')
+    actif = models.BooleanField('Actif', default=True)
+
+    class Meta:
+        verbose_name = 'Centre de coûts'
+        verbose_name_plural = 'Centres de coûts'
+        ordering = ['code']
+
+    def __str__(self):
+        return f'{self.code} — {self.libelle}'
+
+
+TYPES_ACHAT = [('STOCKABLE', 'Stockable'), ('CONSOMMABLE', 'Consommable'), ('SERVICE', 'Service / travaux')]
+
+
+class CategorieArticle(models.Model):
+    """Catégorie d'articles de frais généraux : règles héritées par les articles rattachés."""
+    code = models.CharField('Code', max_length=20, unique=True)
+    libelle = models.CharField('Libellé', max_length=100)
+    type_achat = models.CharField('Type', max_length=12, choices=TYPES_ACHAT, default='STOCKABLE')
+    valorisation = models.CharField('Méthode de valorisation', max_length=6, default='CMUP',
+                                    choices=[('CMUP', 'Coût moyen unitaire pondéré')])
+    compte_stock = models.ForeignKey('Compte', null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                     verbose_name='Compte de stock')
+    compte_charge = models.ForeignKey('Compte', on_delete=models.PROTECT, related_name='+', verbose_name='Compte de charge')
+    compte_variation = models.ForeignKey('Compte', null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                         verbose_name='Compte de variation de stock')
+    centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT,
+                                    verbose_name='Centre de coûts par défaut')
+
+    class Meta:
+        verbose_name = 'Catégorie d\'articles'
+        verbose_name_plural = 'Catégories d\'articles'
+        ordering = ['code']
+
+    def __str__(self):
+        return f'{self.code} — {self.libelle}'
+
+    def clean(self):
+        if self.type_achat == 'STOCKABLE' and not (self.compte_stock and self.compte_variation):
+            raise ValidationError('Une catégorie stockable exige un compte de stock et un compte de variation de stock.')
+
+
 class Article(models.Model):
     CATEGORIES = [('MP', 'Matière première (apport)'), ('ENCOURS', 'En-cours de production'),
                   ('PF', 'Produit fini'), ('DECLASSE', 'Produit déclassé'), ('CONTENEUR', 'Conteneur'),
-                  ('SERVICE', 'Service')]
+                  ('FG', 'Frais généraux / stock'), ('SERVICE', 'Service')]
     SUIVIS = [('LOT', 'Par lot'), ('SERIE', 'Par numéro de série'), ('AUCUN', 'Aucun')]
     code = models.CharField('Code', max_length=20, unique=True)
     designation = models.CharField('Désignation', max_length=100)
-    categorie = models.CharField('Catégorie', max_length=10, choices=CATEGORIES)
+    categorie = models.CharField('Nature', max_length=10, choices=CATEGORIES)
     suivi = models.CharField('Suivi', max_length=6, choices=SUIVIS, default='AUCUN')
-    unite = models.CharField('Unité', max_length=10, default='kg')
+    unite = models.CharField('Unité de stock', max_length=10, default='kg')
+    # Frais généraux (module 2)
+    famille = models.ForeignKey(CategorieArticle, null=True, blank=True, on_delete=models.PROTECT, related_name='articles',
+                                verbose_name='Catégorie d\'articles')
+    type_achat = models.CharField('Type', max_length=12, choices=TYPES_ACHAT, blank=True,
+                                  help_text='Vide : repris de la catégorie.')
+    unite_achat = models.CharField('Unité d\'achat', max_length=10, blank=True)
+    poids_unitaire = models.DecimalField('Poids unitaire (kg)', max_digits=10, decimal_places=3, null=True, blank=True,
+                                         help_text='Sert à la ventilation des frais d\'approche au poids.')
+    centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT,
+                                    verbose_name='Centre de coûts')
 
     class Meta:
         ordering = ['code']
 
     def __str__(self):
-        return self.code
+        return self.code if not self.famille_id else f'{self.code} — {self.designation}'
+
+    def save(self, *args, **kwargs):
+        if self.famille_id:
+            self.type_achat = self.type_achat or self.famille.type_achat
+            self.unite_achat = self.unite_achat or self.unite
+            if self.type_achat == 'STOCKABLE':
+                # Règle générale : centre de coûts d'achats stockés imposé, non modifiable.
+                self.centre_cout = CentreCout.objects.filter(achats_stockes=True).first() or self.centre_cout
+            elif not self.centre_cout_id:
+                self.centre_cout = self.famille.centre_cout
+        super().save(*args, **kwargs)
+
+    @property
+    def stockable(self):
+        return self.type_achat == 'STOCKABLE'
+
+    def cmup(self):
+        q, v = stock(article=self)
+        return (v / q).quantize(Decimal('0.01')) if q > 0 else ZERO
+    cmup.short_description = 'Coût moyen (CMUP)'
+
+    def stock_total(self):
+        return stock(article=self)[0]
+    stock_total.short_description = 'Stock'
 
 
 class Specifications(models.Model):
@@ -318,6 +408,7 @@ class Tiers(Specifications):
                                                     ('REMISE_DOC', 'Paiement contre remise documentaire')])
     adresse_livraison = models.CharField('Adresse de livraison', max_length=250, blank=True)
     documents_requis = models.TextField('Documents requis à l\'expédition (un par ligne)', blank=True)
+    etranger = models.BooleanField('Fournisseur étranger (achats à l\'import)', default=False)
 
     class Meta:
         verbose_name_plural = 'Tiers'
@@ -448,6 +539,9 @@ class RegleComptable(models.Model):
         ('SORTIE_PF', 'Sortie de stock du produit fini expédié'),
         ('FACTURE_VENTE', 'Facture de vente export'),
         ('CHARGE_LOGISTIQUE', 'Réception de frais logistiques (charges à payer)'),
+        ('RECEPTION_ACHAT', 'Réception d\'achat de frais généraux (biens reçus non facturés)'),
+        ('SORTIE_MAGASIN', 'Sortie de stock magasin (consommation)'),
+        ('ECART_INVENTAIRE', 'Écart d\'inventaire'),
     ]
     evenement = models.CharField('Événement de gestion', max_length=20, choices=EVENEMENTS, unique=True)
     journal = models.ForeignKey(Journal, on_delete=models.PROTECT, verbose_name='Journal')
@@ -508,19 +602,28 @@ class LigneEcriture(models.Model):
     libelle.short_description = 'Libellé'
 
 
-def comptabiliser(evenement, d, libelle, montant, tiers=None, piece=''):
-    """Génère l'écriture d'un événement de gestion d'après sa règle paramétrée (RG-1.1)."""
+def comptabiliser(evenement, d, libelle, montant, tiers=None, piece='', compte_debit=None, compte_credit=None):
+    """Génère l'écriture d'un événement de gestion d'après sa règle paramétrée (RG-1.1).
+
+    Les comptes de la règle peuvent être remplacés par ceux de la catégorie d'articles ; un montant
+    négatif inverse le sens de l'écriture.
+    """
     montant = Decimal(montant).quantize(Decimal('0.01'))
     if montant == 0:
         return None
+    if montant < 0:
+        montant, inverse = -montant, True
+    else:
+        inverse = False
     try:
         r = RegleComptable.objects.select_related('journal').get(evenement=evenement)
     except RegleComptable.DoesNotExist:
         raise ErreurMetier(f'Aucune règle de comptabilisation pour « {dict(RegleComptable.EVENEMENTS)[evenement]} ».')
     e = Ecriture.objects.create(journal=r.journal, date=d, libelle=libelle, piece=piece)
-    LigneEcriture.objects.create(ecriture=e, compte=r.compte_debit, debit=montant,
+    d_, c_ = (ZERO, montant) if inverse else (montant, ZERO)
+    LigneEcriture.objects.create(ecriture=e, compte=compte_debit or r.compte_debit, debit=d_, credit=c_,
                                  tiers=tiers if r.tiers_au_debit else None)
-    LigneEcriture.objects.create(ecriture=e, compte=r.compte_credit, credit=montant,
+    LigneEcriture.objects.create(ecriture=e, compte=compte_credit or r.compte_credit, debit=c_, credit=d_,
                                  tiers=tiers if r.tiers_au_credit else None)
     return e
 
@@ -559,3 +662,26 @@ def journaliser(user, obj, action, detail=''):
     Historique.objects.create(utilisateur=user if getattr(user, 'pk', None) else None,
                               objet_type=obj._meta.verbose_name.capitalize(), objet_id=str(obj.pk),
                               objet_repr=str(obj)[:150], action=action, detail=detail)
+
+
+# ---------------------------------------------------------------- Pièces jointes (RG-2.2)
+
+class PieceJointe(models.Model):
+    TYPES = [('FACTURE', 'Facture fournisseur'), ('BL', 'Bon de livraison'), ('DEVIS', 'Devis / offre'),
+             ('CONTRAT', 'Contrat'), ('CERTIFICAT', 'Certificat'), ('DOUANE', 'Justificatif douanier'),
+             ('PHOTO', 'Photo'), ('AUTRE', 'Autre')]
+    objet_type = models.CharField(max_length=60)
+    objet_id = models.PositiveIntegerField()
+    fichier = models.FileField('Fichier', upload_to='pieces/%Y/%m/')
+    libelle = models.CharField('Libellé', max_length=120)
+    type_piece = models.CharField('Type de pièce', max_length=10, choices=TYPES, default='AUTRE')
+    auteur = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    date = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-date']
+        indexes = [models.Index(fields=['objet_type', 'objet_id'])]
+
+    @staticmethod
+    def de(obj):
+        return PieceJointe.objects.filter(objet_type=obj._meta.label, objet_id=obj.pk)

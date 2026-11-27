@@ -1,0 +1,6 @@
+{% load kode %}
+<h2>Ventilation des frais d'approche — clé : {{ objet.get_cle_display }}</h2>
+<div class="tableau"><table><thead><tr><th>Article importé</th><th class="num">Quantité</th><th class="num">Valeur FOB (FCFA)</th><th class="num">Coefficient</th><th class="num">Frais ventilés</th><th class="num">Coût complet</th><th class="num">Coût unitaire</th></tr></thead>
+{% for l, coef, frais, complet in ventilation %}<tr><td>{{ l.article }}</td><td class="num">{{ l.quantite|num }}</td><td class="num">{{ l.valeur_fcfa|num }}</td>
+<td class="num">{% if coef is None %}<span class="badge ko">poids manquant</span>{% else %}{{ coef|num }} %{% endif %}</td><td class="num">{{ frais|num }}</td><td class="num"><b>{{ complet|num }}</b></td><td class="num">{{ complet|par:l.quantite|num }}</td></tr>{% endfor %}
+<tfoot><tr><td colspan="2">Total — contrôle d'équilibre : 100 % des frais ventilés</td><td class="num">{{ objet.valeur_fob|num }}</td><td class="num">100 %</td><td class="num">{{ objet.total_frais|num }}</td><td class="num">{{ objet.cout_complet|num }}</td><td></td></tr></tfoot></table></div>
