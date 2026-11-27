@@ -1,0 +1,35 @@
+from django.contrib import admin
+from django.contrib.auth import views as auth
+from django.urls import path
+
+import core.ecrans, planteurs.ecrans, production.ecrans, ventes.ecrans  # noqa: F401,E401 — déclare les écrans
+from core import crud, views as core_views
+from planteurs import views as pv
+from production import views as prodv
+from ventes import views as vv
+
+admin.site.site_header = 'ERP KODE — utilisateurs et profils'
+
+urlpatterns = [
+    path('', core_views.accueil, name='accueil'),
+    path('connexion/', auth.LoginView.as_view(template_name='connexion.html'), name='login'),
+    path('deconnexion/', auth.LogoutView.as_view(), name='logout'),
+    path('admin/', admin.site.urls),
+    path('tracabilite/', core_views.tracabilite, name='tracabilite'),
+    path('planteurs/import/', pv.import_tickets, name='import_tickets'),
+    path('planteurs/import/modele/', pv.modele_import, name='modele_import'),
+    path('planteurs/generation/', pv.generation_factures, name='generation_factures'),
+    path('planteurs/paiements/', pv.generation_paiements, name='generation_paiements'),
+    path('planteurs/encours/', pv.encours, name='encours'),
+    path('planteurs/compte/<int:pk>/', pv.compte_courant, name='compte_courant'),
+    path('planteurs/decompte/<int:pk>/', pv.decompte, name='decompte'),
+    path('planteurs/bordereau/<int:pk>/', pv.bordereau_paiement, name='bordereau_paiement'),
+    path('planteurs/virement/<int:pk>/', pv.fichier_virement, name='fichier_virement'),
+    path('production/of/<int:pk>/colis/', prodv.declarer_colis, name='declarer_colis'),
+    path('ventes/empotage/<int:pk>/<slug:operation>/', vv.empotage_action, name='empotage_action'),
+    path('ventes/certificat/<int:pk>/', vv.certificat, name='certificat'),
+    path('ventes/bordereau/<int:pk>/', vv.bordereau, name='bordereau'),
+    path('ventes/transit/<int:pk>/', vv.ordre_transit, name='ordre_transit'),
+    path('ventes/colisage/<int:pk>/', vv.colisage, name='colisage'),
+    path('ventes/facture/<int:pk>/', vv.facture_export, name='facture_export'),
+] + crud.urls

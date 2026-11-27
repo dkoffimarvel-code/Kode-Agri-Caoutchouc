@@ -1,0 +1,8 @@
+{% load static %}<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connexion — ERP KODE</title><link rel="stylesheet" href="{% static 'kode.css' %}"></head><body>
+<form method="post" class="connexion">{% csrf_token %}
+<h1>ERP KODE</h1><p class="sous-titre">Caoutchouc naturel — achat et transformation du fond de tasse</p>
+{% if form.errors %}<p class="erreur">Identifiant ou mot de passe incorrect.</p>{% endif %}
+<label>Identifiant</label>{{ form.username }}<label>Mot de passe</label>{{ form.password }}
+<input type="hidden" name="next" value="{{ next }}"><button class="btn primaire" style="width:100%">Se connecter</button>
+</form></body></html>

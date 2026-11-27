@@ -1,0 +1,13 @@
+{% extends 'impression.html' %}{% load kode %}{% block titre %}Bordereau d'expédition {{ eq.numero }}{% endblock %}
+{% block reference %}<b>Bordereau d'expédition</b><br>{{ eq.numero }}<br>{{ eq.date_expedition|date:'d/m/Y' }}{% endblock %}
+{% block contenu %}
+<p>Client : <b>{{ client.nom }}</b> — Sous-contrat {{ sc.numero }} — Booking {{ sc.booking|default:'—' }}<br>
+Conteneur : <b>{{ eq.conteneur }}</b> — Plomb : {{ eq.conteneur.plomb }} — Tare : {{ eq.conteneur.tare|default:'—' }} kg<br>
+Voyage : {{ eq.conteneur.voyage }} — Transporteur : {{ eq.conteneur.voyage.transporteur.nom }} — Véhicule : {{ eq.conteneur.voyage.vehicule }} — Conducteur : {{ eq.conteneur.voyage.conducteur }}<br>
+Destination : {{ eq.conteneur.voyage.parc_terre_plein|default:'parc terre-plein' }} — Marquage : {{ sc.marquage|default:'—' }}</p>
+<table><thead><tr><th>#</th><th>N° de série</th><th>Grade</th><th class="num">Balles</th><th class="num">Poids net (kg)</th></tr></thead>
+{% for c in colis %}<tr><td>{{ forloop.counter }}</td><td>{{ c.numero_serie }}</td><td>{{ c.article }}</td><td class="num">{{ c.nb_balles }}</td><td class="num">{{ c.poids|num }}</td></tr>{% endfor %}
+<tfoot><tr><td colspan="4">Total</td><td class="num">{{ eq.poids|num }}</td></tr></tfoot></table>
+{% if sc.conditionnement != 'VRAC' %}<p class="note">Emballages bois : certificat de traitement thermique à joindre.</p>{% endif %}
+<div class="signatures"><span>Magasin produit fini</span><span>Le conducteur</span><span>Réception terre-plein</span></div>
+{% endblock %}

@@ -1,0 +1,21 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Traçabilité{% endblock %}
+{% block contenu %}
+<h1>Traçabilité origine (EUDR)</h1><p class="sous-titre">Série → paniers → OF → mélange → lot de fond de tasse → ticket → apporteur → parcelle.</p>
+<form class="filtres" method="get"><input type="search" name="q" value="{{ q }}" placeholder="N° de série du colis ou n° de lot" size="40" autofocus><button class="btn primaire">Rechercher</button></form>
+{% if introuvable %}<p class="vide">Aucun colis ni lot ne porte le numéro « {{ q }} ».</p>{% endif %}
+{% if colis %}<div class="carte"><h2>Colis {% lien colis %} {% badge_eudr colis.eudr %}</h2>
+<dl class="fiche"><div><dt>Article</dt><dd>{{ colis.article }} — {{ colis.statut_colis }}</dd></div><div><dt>OF</dt><dd>{% lien colis.of %}</dd></div>
+<div><dt>Déclaré le</dt><dd>{{ colis.date|date:'d/m/Y' }}</dd></div><div><dt>Spécifications</dt><dd>{{ colis.resume_mesures }}</dd></div></dl>
+<div class="chaine"><h2>Paniers consommés</h2><table>{% for p in paniers %}<tr><td>Panier {{ p.panier.chrono }} (n° {{ p.panier.numero_panier }})</td><td>{{ p.panier.sechoir }}</td><td>{{ p.nb_balles }} balles</td><td>sorti à {{ p.panier.heure_sortie|time:'H:i' }} le {{ p.panier.date_production|date:'d/m/Y' }}</td></tr>{% endfor %}</table>
+<h2>Mélanges</h2>{% for m in melanges %}<p>{% lien m %} {% badge_eudr m.eudr %} — DRC réel {{ m.drc_reel|default:'non arrêté' }}{% if m.drc_reel %} %{% endif %}</p>{% endfor %}</div></div>{% endif %}
+{% if lot %}<div class="carte"><h2>Lot {% lien lot %} {% badge_eudr lot.eudr %}</h2>
+<p>{{ lot.poids_livre|num }} kg livrés · {{ lot.stock_kg|num }} kg en stock</p>
+<h2>Colis issus de ce lot</h2>{% if colis_issus %}<table>{% for c in colis_issus %}<tr><td>{% lien c %}</td><td>{{ c.article }}</td><td>{% lien c.of %}</td><td>{% if c.expedie %}Expédié{% else %}{{ c.entrepot }}{% endif %}</td></tr>{% endfor %}</table>{% else %}<p class="note">Aucun colis produit à partir de ce lot pour l'instant.</p>{% endif %}</div>{% endif %}
+{% for o in origines %}<div class="carte"><h2>Origines du lot {% lien o.lot %} {% badge_eudr o.lot.eudr %}</h2>
+<table><thead><tr><th>Ticket</th><th>Date</th><th>Apporteur</th><th class="num">Poids net (kg)</th><th>EUDR</th><th>Parcelles géolocalisées</th></tr></thead>
+{% for t in o.tickets %}<tr><td>{% lien t %}</td><td>{{ t.date|date:'d/m/Y' }}</td><td>{% lien t.tiers %}
+{% for r in t.repartitions.all %}<br><span class="note">↳ {{ r.planteur.nom }} ({{ r.poids|num }} kg)</span>{% endfor %}</td>
+<td class="num">{{ t.poids_net|num }}</td><td>{% badge_eudr t.eudr %}</td>
+<td>{% for p in t.tiers.parcelles.all %}{{ p.reference }} ({{ p.latitude }}, {{ p.longitude }}){% if not p.conforme_eudr %} — non conforme{% endif %}<br>{% empty %}<span class="note">aucune parcelle déclarée</span>{% endfor %}
+{% for r in t.repartitions.all %}{% for p in r.planteur.parcelles.all %}<span class="note">{{ r.planteur.nom }} : {{ p.reference }} ({{ p.latitude }}, {{ p.longitude }})</span><br>{% endfor %}{% endfor %}</td></tr>{% endfor %}</table></div>{% endfor %}
+{% endblock %}

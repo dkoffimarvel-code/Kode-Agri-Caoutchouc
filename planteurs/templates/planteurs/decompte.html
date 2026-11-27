@@ -1,0 +1,15 @@
+{% extends 'impression.html' %}{% load kode %}{% block titre %}Décompte {{ f.numero }}{% endblock %}
+{% block reference %}<b>Décompte de livraisons</b><br>{{ f.numero }}<br>du {{ f.date|date:'d/m/Y' }}{% endblock %}
+{% block contenu %}
+<p><b>{{ f.tiers.nom }}</b> ({{ f.tiers.code }}) — {{ f.tiers.get_type_display }}<br>{{ f.tiers.localite }}<br>Livraisons du {{ f.periode_debut|date:'d/m/Y' }} au {{ f.periode_fin|date:'d/m/Y' }}</p>
+<table><thead><tr><th>Date</th><th>Ticket</th><th>Lot</th><th class="num">Poids humide (kg)</th><th class="num">Prix Apromac</th><th class="num">Montant</th></tr></thead>
+{% for c in f.commandes.all %}<tr><td>{{ c.date|date:'d/m/Y' }}</td><td>{{ c.ticket.numero }}</td><td>{{ c.ticket.lot }}</td><td class="num">{{ c.poids|num }}</td><td class="num">{{ c.prix_unitaire|num }}</td><td class="num">{{ c.montant|num }}</td></tr>{% endfor %}
+<tfoot><tr><td colspan="3">Montant des livraisons</td><td class="num">{{ f.poids|num }}</td><td></td><td class="num">{{ f.montant_livraisons|num }}</td></tr></tfoot></table>
+<table>
+{% for p in f.primes.all %}<tr><td>Prime acquise — {{ p.type }} ({{ p.base_kg|num }} kg)</td><td class="num">+ {{ p.montant|num }}</td></tr>{% endfor %}
+{% for r in f.recuperations.all %}<tr><td>Avance récupérée — {{ r.avance.numero }} ({{ r.avance.type }})</td><td class="num">− {{ r.montant|num }}</td></tr>{% endfor %}
+{% for r in f.retenues.all %}<tr><td>Retenue — {{ r.nature }}</td><td class="num">− {{ r.montant|num }}</td></tr>{% endfor %}
+<tfoot><tr><td>Net à payer ({{ f.tiers.get_mode_reglement_display }})</td><td class="num">{{ f.net_a_payer|num }} FCFA</td></tr></tfoot></table>
+<p class="note">Solde d'avances restant dû après ce décompte : {{ solde_avances|num }} FCFA.</p>
+<div class="signatures"><span>Le service collecte</span><span>L'apporteur</span></div>
+{% endblock %}

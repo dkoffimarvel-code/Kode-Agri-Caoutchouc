@@ -1,0 +1,279 @@
+"""Écrans du module 5."""
+from django.urls import reverse
+
+from core.crud import Action, Lignes, Ressource, enregistrer
+from core.ecrans import ADMIN, COMPTA, DG, LABO, LOG, MAG, SPECS, RessourceTiers
+from . import services as s
+from .models import (Armateur, ChargeLogistique, ContratVente, Conteneur, EquivalentConteneur, FactureVente,
+                     OrdreVoyage, SousContrat)
+
+G = 'Logistique et vente'
+EXPORT = [LOG, ADMIN]
+DATE = [('date', 'Date', 'date', True)]
+
+
+@enregistrer
+class Clients(RessourceTiers):
+    slug = 'clients'
+    groupe = G
+    titre = 'Clients'
+    types = ('CLIENT',)
+    colonnes = ('code', 'nom', 'localite', 'devise', 'incoterm', 'conditions_paiement', 'resume_specs', 'actif')
+    champs = ['code', 'type', 'nom', 'telephone', 'localite', 'adresse_livraison', 'devise', 'incoterm',
+              'conditions_paiement', 'documents_requis'] + SPECS + ['centre_gestion', 'actif']
+    sections = [('Identité', ['code', 'nom', 'telephone', 'localite', 'adresse_livraison', 'centre_gestion', 'actif']),
+                ('Conditions commerciales', ['devise', 'incoterm', 'conditions_paiement', 'documents_requis']),
+                ('Spécifications contractuelles (7 tests)', SPECS)]
+    lignes = [Lignes('Contrats', 'contrats', ('numero', 'date', 'type', 'grade', 'poids', 'statut'))]
+    roles = EXPORT
+    lecteurs = [COMPTA, MAG, LABO]
+
+
+@enregistrer
+class Armateurs(Ressource):
+    modele = Armateur
+    slug = 'armateurs'
+    groupe = 'Paramétrage'
+    colonnes = ('nom', 'jours_detention', 'bmc_obligatoire')
+    champs = ['nom', 'jours_detention', 'bmc_obligatoire']
+    roles = EXPORT
+
+
+@enregistrer
+class Contrats(Ressource):
+    modele = ContratVente
+    slug = 'contrats'
+    groupe = G
+    colonnes = ('numero', 'reference_client', 'date', 'client', 'type', 'grade', 'poids', 'nb_conteneurs',
+                'mois_embarquement', 'reste_a_livrer', 'eudr', 'statut')
+    recherche = ('numero', 'reference_client', 'client__nom')
+    filtres = ('statut', 'type', 'grade')
+    champs = ['reference_client', 'type', 'client', 'grade', 'date', 'embarquement_debut', 'embarquement_fin',
+              'incoterm', 'port', 'usine', 'conditions_paiement', 'emballage', 'conditions_contrat', 'eudr', 'poids',
+              'prix_tonne', 'devise'] + SPECS
+    sections = [('Contrat', ['numero', 'reference_client', 'type', 'client', 'grade', 'date', 'statut', 'eudr']),
+                ('Conditions', ['embarquement_debut', 'embarquement_fin', 'mois_embarquement', 'incoterm', 'port', 'usine',
+                                'conditions_paiement', 'emballage', 'conditions_contrat']),
+                ('Quantités et prix', ['poids', 'nb_conteneurs', 'nb_balles', 'prix_tonne', 'devise', 'montant',
+                                       'poids_affecte', 'poids_livre', 'reste_a_livrer']),
+                ('Spécifications du contrat (priment sur la fiche client)', SPECS)]
+    lignes = [Lignes('Sous-contrats', 'lignes_sous_contrat', ('sous_contrat', 'quantite', 'montant', 'sous_contrat__statut'))]
+    actions = [
+        Action('soumettre', 'Envoyer en validation', s.soumettre_contrat, lambda c: c.statut in ('BROUILLON', 'REFUSE'), style='primaire'),
+        Action('specs', 'Reprendre les spécifications du client', s.reprendre_specs_client,
+               lambda c: c.statut in ('BROUILLON', 'REFUSE')),
+        Action('approuver', 'Approuver', s.approuver_contrat, lambda c: c.statut == 'SOUMIS', style='primaire', roles=[DG]),
+        Action('refuser', 'Refuser', s.refuser_contrat, lambda c: c.statut == 'SOUMIS', style='danger', roles=[DG],
+               champs=[('motif', 'Motif du refus', 'text', False)]),
+    ]
+    roles = EXPORT
+    lecteurs = [COMPTA, MAG, LABO]
+
+    def modifiable(self, obj):
+        return obj.statut in ('BROUILLON', 'REFUSE')
+
+    def formulaire(self, form, request, obj):
+        # Long terme : spécifications héritées de la fiche client, stables. Spot : modifiables par la logistique.
+        if obj and obj.type == 'LONG_TERME':
+            for c in SPECS:
+                form.fields[c].disabled = True
+
+    def liens(self, obj):
+        if obj.statut == 'APPROUVE':
+            return [('Créer un sous-contrat', reverse('creer', args=['sous-contrats']) +
+                     f'?usine={obj.usine_id}&grade={obj.grade_id}&conditionnement={obj.emballage}')]
+        return []
+
+
+AVANT_EXPEDITION = ('VALIDE',)
+
+
+@enregistrer
+class SousContrats(Ressource):
+    modele = SousContrat
+    slug = 'sous-contrats'
+    groupe = G
+    colonnes = ('numero', 'date', 'client', 'grade', 'quantite', 'nb_conteneurs', 'navire', 'armateur', 'booking',
+                'date_embarquement_prevue', 'eudr', 'statut')
+    recherche = ('numero', 'booking', 'navire')
+    filtres = ('statut', 'armateur')
+    champs = ['date', 'usine', 'grade', 'conditionnement', 'marquage', 'remarques', 'phyto', 'certificat_garantie',
+              'navire', 'armateur', 'numero_voyage', 'booking', 'date_booking', 'bmc', 'pays_destination',
+              'date_embarquement_prevue', 'date_fermeture_navire', 'banque_domiciliation', 'transitaire', 'shipper',
+              'consignee', 'notify', 'taux_change']
+    sections = [
+        ('Sous-contrat', ['numero', 'date', 'statut', 'client', 'usine', 'grade', 'conditionnement', 'eudr', 'quantite',
+                          'nb_conteneurs', 'montant', 'poids_charge', 'scinde_de']),
+        ('Instructions client', ['marquage', 'remarques', 'phyto', 'certificat_garantie', 'pays_destination',
+                                 'banque_domiciliation', 'shipper', 'consignee', 'notify']),
+        ('Navire et booking', ['navire', 'armateur', 'numero_voyage', 'booking', 'date_limite_booking', 'date_booking',
+                               'bmc', 'date_bmc', 'date_embarquement_prevue', 'date_embarquement_maj',
+                               'date_fermeture_navire', 'transitaire']),
+        ('Suivi des dates au départ port', ['date_bon_a_embarquer', 'date_impression_bl', 'date_depart_bateau',
+                                            'date_reception_bl', 'date_expedition_documents', 'date_reception_phyto',
+                                            'numero_daex', 'numero_d6', 'date_d6', 'numero_ae_ec']),
+        ('Déclaration d\'exportation', ['numero_declaration', 'date_declaration', 'taux_change']),
+    ]
+    lignes = [
+        Lignes('Contrats couverts', 'lignes', ('contrat', 'contrat__reference_client', 'quantite', 'montant'),
+               champs=['contrat', 'quantite'], editable=lambda o: o.statut == 'BROUILLON'),
+        Lignes('Équivalents conteneur', 'equivalents', ('numero', 'conteneur', 'nb_colis', 'poids', 'statut')),
+        Lignes('Conteneurs', 'conteneurs', ('numero_serie', 'plomb', 'voyage', 'date_prise', 'date_limite_detention',
+                                            'date_terre_plein', 'date_port', 'statut')),
+        Lignes('Liasse documentaire', 'documents', ('libelle', 'livre'), champs=['libelle', 'livre'],
+               editable=lambda o: o.statut != 'CLOTURE'),
+        Lignes('Frais supplémentaires', 'frais', ('libelle', 'montant'), champs=['libelle', 'montant'],
+               editable=lambda o: o.statut in ('BROUILLON', 'SOUMIS', 'VALIDE')),
+        Lignes('Réceptions de frais générées', 'charges', ('numero', 'type', 'tiers', 'libelle', 'montant', 'statut')),
+    ]
+    actions = [
+        Action('soumettre', 'Envoyer en validation', s.soumettre_sous_contrat, lambda o: o.statut == 'BROUILLON', style='primaire'),
+        Action('valider', 'Valider', s.valider_sous_contrat, lambda o: o.statut == 'SOUMIS', style='primaire', roles=[DG, ADMIN]),
+        Action('dus', 'Générer DUS', s.generer_dus, lambda o: o.statut in ('VALIDE', 'EXPEDIE') and o.numero_declaration),
+        Action('parafiscalite', 'Générer Parafiscalité', s.generer_parafiscalite,
+               lambda o: o.statut in ('VALIDE', 'EXPEDIE') and o.numero_declaration),
+        Action('port', 'Transférer au port les conteneurs du terre-plein', s.transferer_port,
+               lambda o: o.statut == 'VALIDE' and o.conteneurs.filter(statut='TERRE_PLEIN').exists(),
+               champs=[('date', 'Date d\'entrée au port (Gate In)', 'date', True)]),
+        Action('expedier', 'Expédier (départ du navire)', s.expedier_sous_contrat,
+               lambda o: o.statut == 'VALIDE' and o.conteneurs.filter(statut='PORT').exists(), style='primaire',
+               champs=[('date', 'Date d\'embarquement portée sur le BL', 'date', True)]),
+        Action('scinder', 'Scinder (conteneurs laissés à quai)', s.scinder_sous_contrat,
+               lambda o: o.statut == 'VALIDE' and o.conteneurs.filter(statut='PORT').exists()
+               and o.conteneurs.exclude(statut='PORT').exists(),
+               confirmer='Reporter les conteneurs non entrés au port sur un nouveau sous-contrat ?'),
+        Action('facturer', 'Établir la facture export', s.facturer_sous_contrat, lambda o: o.statut == 'EXPEDIE',
+               style='primaire', roles=[COMPTA], champs=DATE),
+        Action('cloturer', 'Clôturer le dossier', s.cloturer_sous_contrat, lambda o: o.statut == 'FACTURE', style='primaire'),
+    ]
+    roles = EXPORT
+    lecteurs = [COMPTA, MAG, LABO]
+
+    def champs_pour(self, obj):
+        if obj is None or obj.statut == 'BROUILLON':
+            return self.champs
+        return [] if obj.statut == 'CLOTURE' else SousContrat.SUIVI
+
+    def liens(self, obj):
+        liens = []
+        if obj.statut != 'BROUILLON' and obj.lignes.exists():
+            liens.append(('Ordre de transit', reverse('ordre_transit', args=[obj.pk])))
+        if obj.statut == 'VALIDE':
+            liens.append(('Nouvel équivalent conteneur', reverse('creer', args=['empotage']) + f'?sous_contrat={obj.pk}'))
+        if obj.statut in ('EXPEDIE', 'FACTURE', 'CLOTURE'):
+            liens.append(('Liste de colisage', reverse('colisage', args=[obj.pk])))
+        return liens
+
+
+@enregistrer
+class Voyages(Ressource):
+    modele = OrdreVoyage
+    slug = 'voyages'
+    groupe = G
+    colonnes = ('numero', 'date', 'usine', 'transporteur', 'vehicule', 'type_transport', 'date_chargement', 'urgent', 'statut')
+    filtres = ('statut', 'usine')
+    champs = ['usine', 'transporteur', 'vehicule', 'trajet', 'type_transport', 'date', 'date_chargement', 'port',
+              'parc_armateur', 'parc_terre_plein', 'conducteur', 'permis', 'date_prise', 'urgent',
+              'frais_immobilisation', 'motif_immobilisation']
+    sections = [('Planification du voyage', ['numero', 'statut', 'usine', 'transporteur', 'vehicule', 'trajet',
+                                             'type_transport', 'date', 'date_chargement', 'port', 'parc_armateur',
+                                             'parc_terre_plein']),
+                ('Affectation des conteneurs', ['conducteur', 'permis', 'date_prise', 'urgent']),
+                ('Immobilisation du camion', ['frais_immobilisation', 'motif_immobilisation'])]
+    lignes = [
+        Lignes('Conteneurs (2 au maximum)', 'conteneurs',
+               ('sous_contrat', 'booking', 'armateur', 'poids_net_prevu', 'numero_serie', 'plomb', 'tare', 'date_prise',
+                'date_limite_detention', 'date_terre_plein', 'statut'),
+               champs=['sous_contrat', 'numero_serie', 'plomb', 'tare'], editable=lambda v: v.statut == 'PLANIFIE',
+               actions=[Action('terre-plein', 'Réceptionner au terre-plein', s.receptionner_terre_plein,
+                               lambda c: c.statut == 'EMPOTE', champs=DATE)]),
+        Lignes('Réceptions de frais générées', 'charges', ('numero', 'type', 'libelle', 'montant', 'statut')),
+    ]
+    actions = [
+        Action('affecter', 'Valider l\'affectation des conteneurs', s.affecter_conteneurs, lambda v: v.statut == 'PLANIFIE', style='primaire'),
+        Action('cloturer', 'Clôturer le voyage', s.cloturer_voyage, lambda v: v.statut == 'A_CLOTURER', style='primaire'),
+    ]
+    roles = EXPORT
+    lecteurs = [COMPTA, MAG]
+
+    def modifiable(self, obj):
+        return obj.statut != 'CLOTURE'
+
+
+@enregistrer
+class Empotage(Ressource):
+    modele = EquivalentConteneur
+    slug = 'empotage'
+    groupe = G
+    colonnes = ('numero', 'date', 'sous_contrat', 'conteneur', 'nb_colis', 'capacite', 'poids', 'eudr', 'statut')
+    filtres = ('statut',)
+    champs = ['sous_contrat', 'date', 'conteneur']
+    sections = [('', ['numero', 'sous_contrat', 'sous_contrat__grade', 'date', 'conteneur', 'nb_colis', 'capacite', 'poids',
+                      'eudr', 'statut', 'date_expedition'])]
+    gabarit = 'ventes/_empotage.html'
+    actions = [
+        Action('controle', 'Envoyer au contrôle à libération', s.envoyer_liberation, lambda e: e.statut == 'PREPARATION', style='primaire'),
+        Action('liberer', 'Libérer tous les colis', s.liberer_tout, lambda e: e.statut == 'CONTROLE', style='primaire',
+               roles=[LABO, ADMIN]),
+        Action('expedier', 'Valider le bon d\'expédition', s.valider_expedition, lambda e: e.statut == 'LIBERE',
+               style='primaire', champs=[('date', 'Date de sortie de l\'usine', 'date', True)]),
+    ]
+    roles = [MAG, LOG, ADMIN]
+    lecteurs = [LABO, COMPTA]
+
+    def modifiable(self, obj):
+        return obj.statut != 'EMPOTE'
+
+    def champs_pour(self, obj):
+        return self.champs if obj is None else ['date', 'conteneur']
+
+    def formulaire(self, form, request, obj):
+        if obj:
+            form.fields['conteneur'].queryset = Conteneur.objects.filter(
+                sous_contrat=obj.sous_contrat, statut__in=('VIDE', 'EMPOTAGE'))
+        else:
+            form.fields['conteneur'].queryset = Conteneur.objects.filter(statut='VIDE', equivalent__isnull=True)
+
+    def apres_enregistrement(self, obj, request):
+        s.apres_enregistrement_equivalent(obj)
+
+    def contexte(self, obj, request):
+        from core.crud import a_role
+        return {'eligibles': s.colis_eligibles(obj) if obj.statut in ('PREPARATION', 'CONTROLE') else [],
+                'colis': obj.colis.select_related('of', 'article'),
+                'peut_empoter': a_role(request.user, self.roles), 'peut_liberer': a_role(request.user, [LABO, ADMIN]),
+                'specs': obj.sous_contrat.specs()}
+
+    def liens(self, obj):
+        if obj.statut in ('LIBERE', 'EMPOTE'):
+            return [('Bon de libération / certificat d\'analyse', reverse('certificat', args=[obj.pk])),
+                    ('Bordereau d\'expédition', reverse('bordereau', args=[obj.pk]))]
+        return []
+
+
+@enregistrer
+class Charges(Ressource):
+    modele = ChargeLogistique
+    slug = 'frais-logistiques'
+    groupe = G
+    colonnes = ('numero', 'date', 'type', 'tiers', 'sous_contrat', 'voyage', 'libelle', 'montant', 'statut')
+    filtres = ('statut', 'type')
+    sections = [('', ['numero', 'date', 'type', 'tiers', 'sous_contrat', 'voyage', 'libelle', 'montant', 'statut'])]
+    actions = [Action('facturer', 'Marquer facturée (facture originale reçue)', s.facturer_charge,
+                      lambda c: c.statut == 'A_FACTURER', style='primaire')]
+    roles = [COMPTA]
+    lecteurs = [LOG]
+
+
+@enregistrer
+class FacturesExport(Ressource):
+    modele = FactureVente
+    slug = 'factures-export'
+    groupe = G
+    colonnes = ('numero', 'date', 'client', 'sous_contrat', 'poids', 'montant_devise', 'devise', 'taux_change', 'montant_fcfa')
+    sections = [('', ['numero', 'date', 'client', 'sous_contrat', 'poids', 'montant_devise', 'devise', 'taux_change', 'montant_fcfa'])]
+    roles = [COMPTA]
+    lecteurs = [LOG]
+
+    def liens(self, obj):
+        return [('Imprimer la facture', reverse('facture_export', args=[obj.pk]))]

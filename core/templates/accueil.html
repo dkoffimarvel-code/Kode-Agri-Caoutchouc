@@ -1,0 +1,22 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Tableau de bord{% endblock %}
+{% block contenu %}
+<h1>Tableau de bord</h1><p class="sous-titre">Situation au {{ aujourdhui|date:'d/m/Y' }} — du ticket de pesée au conteneur embarqué.</p>
+<div class="kpis">
+<div class="kpi"><div class="v">{{ stock_fdt|num }} kg</div><div class="l">Fond de tasse en stock</div></div>
+<div class="kpi"><div class="v">{{ of_en_cours }}</div><div class="l">OF de production en cours</div></div>
+{% for a in par_article %}<div class="kpi"><div class="v">{{ a.n }} colis</div><div class="l">{{ a.article__code }} en stock · {{ a.kg|num }} kg</div></div>{% endfor %}
+<div class="kpi"><div class="v">{{ encours_avances|num }}</div><div class="l">Encours d'avances (FCFA)</div></div>
+<div class="kpi"><div class="v">{{ reste_a_livrer|num }} kg</div><div class="l">Reste à livrer sur contrats</div></div>
+</div>
+{% if notifs %}<div class="carte"><h2>Résultats laboratoire disponibles</h2>
+<table>{% for n in notifs %}<tr><td>{{ n.panier }}</td><td>Séchoir {{ n.panier.sechoir }}</td><td>P0 <b>{{ n.p0 }}</b> · PRI <b>{{ n.pri }}</b></td></tr>{% endfor %}</table>
+<form method="post" style="margin-top:10px">{% csrf_token %}<button class="btn petit">Marquer comme lus</button></form></div>{% endif %}
+<div class="deux">
+<div class="carte"><h2>À traiter</h2>{% if taches %}<table>{% for libelle, n, url in taches %}
+<tr><td><a href="{{ url }}">{{ libelle }}</a></td><td class="num"><span class="badge attente">{{ n }}</span></td></tr>{% endfor %}</table>
+{% else %}<p class="note">Rien en attente.</p>{% endif %}</div>
+<div class="carte"><h2>Détention des conteneurs vides</h2>{% if detention %}<table>{% for d in detention %}
+<tr><td>{% lien d.conteneur.voyage %} · {{ d.conteneur }}</td><td>{{ d.conteneur.armateur }}</td>
+<td class="num"><span class="badge {% if d.jours < 0 %}ko{% else %}attente{% endif %}">{% if d.jours < 0 %}dépassée depuis le{% else %}limite le{% endif %} {{ d.limite|date:'d/m/Y' }}</span></td></tr>{% endfor %}</table>
+{% else %}<p class="note">Aucun conteneur vide proche de sa date limite de détention.</p>{% endif %}</div>
+</div>{% endblock %}

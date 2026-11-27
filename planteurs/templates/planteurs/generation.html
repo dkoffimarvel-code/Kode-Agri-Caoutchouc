@@ -1,0 +1,12 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Génération des réceptions et factures{% endblock %}
+{% block contenu %}
+<h1>Génération des réceptions et factures d'achat</h1><p class="sous-titre">Une réception par ticket ; une facture (décompte) par fournisseur sur la période, primes ajoutées et avances récupérées. La période et la date de comptabilisation doivent rester dans le mois de pesée.</p>
+<form method="post" class="carte">{% csrf_token %}<div class="formulaire">{% for c in form %}<div><label>{{ c.label }}</label>{{ c }}{{ c.errors }}</div>{% endfor %}</div>
+<button class="btn primaire" style="margin-top:14px" onclick="return confirm('Générer les réceptions et les factures de la période ?')">Générer</button></form>
+{% if bilan %}<h2>Factures générées</h2><div class="tableau"><table><thead><tr><th>Facture</th><th>Fournisseur</th><th class="num">Livraisons</th><th class="num">Primes</th><th class="num">Avances</th><th class="num">Retenues</th><th class="num">Net à payer</th></tr></thead>
+{% for f in bilan.factures %}<tr><td>{% lien f %}</td><td>{{ f.tiers }}</td><td class="num">{{ f.montant_livraisons|num }}</td><td class="num">{{ f.montant_primes|num }}</td><td class="num">− {{ f.montant_avances|num }}</td><td class="num">− {{ f.montant_retenues|num }}</td><td class="num"><b>{{ f.net_a_payer|num }}</b></td></tr>{% endfor %}</table></div>{% endif %}
+<h2>Tickets validés en attente de réception ({{ a_traiter|length }})</h2>
+<div class="tableau"><table><thead><tr><th>Ticket</th><th>Date</th><th>Fournisseur</th><th>Lot</th><th>Commande</th><th class="num">Poids (kg)</th><th class="num">Prix</th><th class="num">Montant</th></tr></thead>
+{% for t in a_traiter %}<tr><td>{% lien t %}</td><td>{{ t.date|date:'d/m/Y' }}</td><td>{{ t.tiers }}</td><td>{{ t.lot }}</td><td>{{ t.commande }}</td><td class="num">{{ t.poids_net|num }}</td><td class="num">{{ t.commande.prix_unitaire|num }}</td><td class="num">{{ t.commande.montant|num }}</td></tr>
+{% empty %}<tr><td colspan="8" class="vide">Aucun ticket validé en attente.</td></tr>{% endfor %}</table></div>
+{% endblock %}

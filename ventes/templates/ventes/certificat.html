@@ -1,0 +1,10 @@
+{% extends 'impression.html' %}{% load kode %}{% block titre %}Certificat d'analyse {{ eq.numero }}{% endblock %}
+{% block reference %}<b>Bon de libération conteneur<br>Certificat d'analyse</b><br>{{ eq.numero }}{% endblock %}
+{% block contenu %}
+<p>Client : <b>{{ client.nom }}</b> — Sous-contrat {{ sc.numero }} — Grade {{ sc.grade }} — Conteneur : <b>{{ eq.conteneur|default:'non affecté' }}</b><br>
+Statut de traçabilité : {% badge_eudr eq.eudr %} — Libération : {{ eq.get_statut_display }}</p>
+<table><thead><tr><th>N° de série (palette)</th><th>Grade</th><th class="num">P0</th><th class="num">PRI</th><th class="num">ML</th><th class="num">IMP</th><th class="num">VM</th><th class="num">Azote</th><th class="num">Cendres</th><th class="num">Poids (kg)</th></tr></thead>
+{% for c in colis %}<tr><td>{{ c.numero_serie }}</td><td>{{ c.article }}</td><td class="num">{{ c.p0|default_if_none:'' }}</td><td class="num">{{ c.pri|default_if_none:'' }}</td><td class="num">{{ c.ml|default_if_none:'' }}</td><td class="num">{{ c.imp|default_if_none:'' }}</td><td class="num">{{ c.vm|default_if_none:'' }}</td><td class="num">{{ c.azote|default_if_none:'' }}</td><td class="num">{{ c.cendres|default_if_none:'' }}</td><td class="num">{{ c.poids|num }}</td></tr>{% endfor %}
+<tfoot><tr><td colspan="9">{{ colis|length }} colis</td><td class="num">{{ eq.poids|num }}</td></tr></tfoot></table>
+<div class="signatures"><span>Le laboratoire</span><span>Le responsable qualité</span></div>
+{% endblock %}

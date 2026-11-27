@@ -1,0 +1,16 @@
+{% extends 'impression.html' %}{% load kode %}{% block titre %}Ordre de transit {{ sc.numero }}{% endblock %}
+{% block reference %}<b>Ordre de transit</b><br>{{ sc.numero }}<br>{{ sc.date|date:'d/m/Y' }}{% endblock %}
+{% block contenu %}
+<p>À l'attention de : <b>{{ sc.transitaire.nom|default:'(transitaire à désigner)' }}</b> — Statut de traçabilité : {% badge_eudr sc.eudr %}</p>
+<table>
+<tr><th>Compagnie maritime</th><td>{{ sc.armateur }}</td></tr>
+<tr><th>Navire + date d'arrivée</th><td>{{ sc.navire }} — voyage {{ sc.numero_voyage }} — {{ sc.date_embarquement|date:'d/m/Y' }} (fermeture : {{ sc.date_fermeture_navire|date:'d/m/Y'|default:'—' }})</td></tr>
+<tr><th>N° de booking</th><td>{{ sc.booking|default:'—' }}{% if sc.bmc %} — BMC {{ sc.bmc }} du {{ sc.date_bmc|date:'d/m/Y' }}{% endif %}</td></tr>
+<tr><th>Shipper</th><td>{{ sc.shipper }}</td></tr>
+<tr><th>Notify party 1 / 2 / 3</th><td style="white-space:pre-line">{{ sc.notify }}</td></tr>
+<tr><th>Consignee 1 / 2</th><td style="white-space:pre-line">{{ sc.consignee|default:client.nom }}</td></tr>
+<tr><th>Description de la marchandise</th><td>Caoutchouc naturel {{ sc.grade }} — {{ sc.quantite|num }} kg — {{ conversion.conteneurs }} conteneur(s), {{ conversion.colis }} colis, {{ conversion.balles }} balles — {{ sc.get_conditionnement_display }} — destination {{ sc.pays_destination }}{% if sc.marquage %} — marquage : {{ sc.marquage }}{% endif %}</td></tr>
+<tr><th>Liasse documentaire</th><td>{% for d in documents %}{{ d.libelle }}{% if not forloop.last %} · {% endif %}{% endfor %}</td></tr>
+</table>
+<div class="signatures"><span>La logistique export</span><span>Le transitaire</span></div>
+{% endblock %}

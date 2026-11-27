@@ -1,0 +1,464 @@
+"""Petit cadre générique : chaque écran de gestion est une « ressource » déclarée dans ecrans.py."""
+from datetime import date, datetime, time
+from decimal import Decimal
+
+from django import forms
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import FieldDoesNotExist, ObjectDoesNotExist, PermissionDenied, ValidationError
+from django.core.paginator import Paginator
+from django.db import models
+from django.db.models import ProtectedError, Q
+from django.http import Http404
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import path, reverse
+
+from .models import Historique, journaliser
+
+REGISTRE = {}        # slug -> Ressource
+PAR_MODELE = {}      # modèle -> Ressource
+PAGES = []           # pages hors ressources : (groupe, titre, nom d'URL, rôles)
+GROUPES = ['Planteurs et coopératives', 'Production', 'Qualité', 'Logistique et vente', 'Stock et comptabilité',
+           'Paramétrage']
+
+
+class Action:
+    def __init__(self, code, libelle, fn, visible=None, champs=(), style='', confirmer='', roles=None):
+        self.code, self.libelle, self.fn, self.visible = code, libelle, fn, visible
+        self.champs, self.style, self.confirmer, self.roles = champs, style, confirmer, roles
+
+
+class Lignes:
+    """Tableau de lignes liées affiché sur la fiche, avec ajout / modification / suppression éventuels."""
+    def __init__(self, titre, attr, colonnes, champs=None, editable=None, supprimable=True, actions=(), ajout=True):
+        self.titre, self.attr, self.colonnes, self.champs = titre, attr, colonnes, champs
+        self.editable = editable or (lambda obj: True)
+        self.supprimable, self.actions, self.ajout = supprimable, actions, ajout
+
+
+class Ressource:
+    modele = None
+    slug = ''
+    groupe = ''
+    titre = None
+    colonnes = ()
+    recherche = ()
+    filtres = ()
+    champs = None            # champs du formulaire ; None = ni création ni modification
+    sections = None          # [(titre, [champs])] pour la fiche ; défaut : champs
+    lignes = ()
+    actions = ()
+    roles = None             # rôles autorisés à agir ; None = tous
+    lecteurs = None          # rôles autorisés à consulter en plus ; None = tous
+    creation = True
+    suppression = False
+    gabarit = None           # gabarit inclus en bas de fiche
+    au_menu = True
+
+    def queryset(self, request):
+        return self.modele.objects.all()
+
+    def modifiable(self, obj):
+        return True
+
+    def liens(self, obj):
+        return []
+
+    def initial(self, request):
+        return {c: request.GET[c] for c in (self.champs or []) if c in request.GET}
+
+    def champs_pour(self, obj):
+        return self.champs
+
+    def formulaire(self, form, request, obj):
+        pass
+
+    def concerne(self, obj):
+        return True
+
+    def apres_enregistrement(self, obj, request):
+        pass
+
+    def contexte(self, obj, request):
+        return {}
+
+    # --
+    @property
+    def nom(self):
+        return self.titre or str(self.modele._meta.verbose_name_plural).capitalize()
+
+    def peut_agir(self, user):
+        return a_role(user, self.roles)
+
+    def peut_voir(self, user):
+        return self.peut_agir(user) or self.lecteurs is None or a_role(user, list(self.lecteurs) + ['Direction'])
+
+    def url(self, obj=None):
+        return reverse('detail', args=[self.slug, obj.pk]) if obj is not None else reverse('liste', args=[self.slug])
+
+
+def ressource_de(obj, user):
+    for r in PAR_MODELE.get(type(obj), []):
+        if r.concerne(obj) and r.peut_voir(user):
+            return r
+    return None
+
+
+def enregistrer(cls):
+    r = cls()
+    REGISTRE[r.slug] = r
+    PAR_MODELE.setdefault(r.modele, []).append(r)
+    return cls
+
+
+def page(groupe, titre, nom_url, roles=None):
+    PAGES.append((groupe, titre, nom_url, roles))
+
+
+def a_role(user, roles):
+    if user.is_superuser or roles is None:
+        return True
+    if not hasattr(user, '_roles'):
+        user._roles = set(user.groups.values_list('name', flat=True))
+    return bool(user._roles & set(roles))
+
+
+def role_requis(user, roles):
+    if not a_role(user, roles):
+        raise PermissionDenied('Votre profil ne permet pas cette opération.')
+
+
+def contexte_menu(request):
+    if not request.user.is_authenticated:
+        return {}
+    menu = {g: [] for g in GROUPES}
+    for r in REGISTRE.values():
+        if r.au_menu and r.peut_voir(request.user):
+            menu[r.groupe].append((r.nom, r.url()))
+    for groupe, titre, nom_url, roles in PAGES:
+        if a_role(request.user, roles):
+            menu[groupe].append((titre, reverse(nom_url)))
+    return {'menu': [(g, items) for g, items in menu.items() if items], 'chemin': request.path}
+
+
+# ---------------------------------------------------------------- Lecture des valeurs
+
+def resoudre(obj, chemin):
+    """Valeur d'un chemin « a__b » : champ, propriété ou méthode ; libellé des listes de choix."""
+    for i, nom in enumerate(chemin.split('__')):
+        if obj is None:
+            return None
+        affichage = getattr(obj, f'get_{nom}_display', None)
+        if affichage and i == chemin.count('__'):
+            return affichage()
+        try:
+            obj = getattr(obj, nom)
+        except ObjectDoesNotExist:
+            return None
+        if callable(obj) and not isinstance(obj, models.Model) and not hasattr(obj, 'all'):
+            obj = obj()
+    return obj
+
+
+def libelle_colonne(modele, chemin):
+    nom = chemin.split('__')[0] if '__' in chemin else chemin
+    cible = modele
+    try:
+        parts = chemin.split('__')
+        for p in parts[:-1]:
+            cible = cible._meta.get_field(p).related_model
+        nom = parts[-1]
+        return str(cible._meta.get_field(nom).verbose_name).capitalize()
+    except (FieldDoesNotExist, AttributeError):
+        attr = getattr(cible, nom, None)
+        return getattr(attr, 'short_description', nom.replace('_', ' ').capitalize())
+
+
+def brut(obj, chemin):
+    nom = chemin.split('__')[-1]
+    cible = obj
+    for p in chemin.split('__')[:-1]:
+        cible = getattr(cible, p, None)
+    try:
+        return getattr(cible, nom, None) if cible is not None else None
+    except ObjectDoesNotExist:
+        return None
+
+
+def nombre(v):
+    v = Decimal(v)
+    texte = f'{v:,.2f}'.replace(',', ' ').replace('.', ',')
+    return texte[:-3] if texte.endswith(',00') else texte
+
+
+def formater(v):
+    if v is None or v == '':
+        return '—'
+    if isinstance(v, bool):
+        return 'Oui' if v else 'Non'
+    if isinstance(v, (Decimal, float)):
+        return nombre(v)
+    if isinstance(v, datetime):
+        return v.strftime('%d/%m/%Y %H:%M')
+    if isinstance(v, date):
+        return v.strftime('%d/%m/%Y')
+    if isinstance(v, time):
+        return v.strftime('%H:%M')
+    return str(v)
+
+
+# ---------------------------------------------------------------- Formulaires
+
+def _champ_formulaire(champ, **kwargs):
+    if isinstance(champ, models.DateField):
+        kwargs['widget'] = forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d')
+    elif isinstance(champ, models.TimeField):
+        kwargs['widget'] = forms.TimeInput(attrs={'type': 'time'}, format='%H:%M')
+    elif isinstance(champ, models.TextField):
+        kwargs['widget'] = forms.Textarea(attrs={'rows': 3})
+    elif isinstance(champ, models.BooleanField) and champ.null:
+        kwargs['widget'] = forms.Select(choices=[('', '— choisir —'), ('true', 'Oui'), ('false', 'Non')])
+    return champ.formfield(**kwargs)
+
+
+def fabrique(modele, champs):
+    return forms.modelform_factory(modele, fields=champs, formfield_callback=_champ_formulaire)
+
+
+def _trouver(slug, request, agir=False):
+    r = REGISTRE.get(slug)
+    if not r:
+        raise Http404
+    if not (r.peut_agir(request.user) if agir else r.peut_voir(request.user)):
+        raise PermissionDenied('Votre profil ne donne pas accès à cet écran.')
+    return r
+
+
+def _erreurs(request, e):
+    for m in (e.messages if hasattr(e, 'messages') else [str(e)]):
+        messages.error(request, m)
+
+
+# ---------------------------------------------------------------- Vues
+
+@login_required
+def liste(request, slug):
+    r = _trouver(slug, request)
+    qs = r.queryset(request)
+    q = request.GET.get('q', '').strip()
+    if q and r.recherche:
+        cond = Q()
+        for c in r.recherche:
+            cond |= Q(**{f'{c}__icontains': q})
+        qs = qs.filter(cond)
+    filtres = []
+    for nom in r.filtres:
+        champ = r.modele._meta.get_field(nom)
+        valeur = request.GET.get(nom, '')
+        if champ.choices:
+            options = list(champ.choices)
+        elif isinstance(champ, models.BooleanField):
+            options = [('1', 'Oui'), ('0', 'Non')]
+        else:
+            options = [(str(o.pk), str(o)) for o in champ.related_model.objects.all()[:300]]
+        if valeur:
+            qs = qs.filter(**{nom: valeur})
+        filtres.append({'nom': nom, 'libelle': str(champ.verbose_name).capitalize(), 'options': options, 'valeur': valeur})
+    if not qs.ordered:
+        qs = qs.order_by('pk')
+    pagination = Paginator(qs, 50).get_page(request.GET.get('page'))
+    params = request.GET.copy()
+    params.pop('page', None)
+    return render(request, 'liste.html', {
+        'r': r, 'page_obj': pagination, 'q': q, 'filtres': filtres, 'params': params.urlencode(),
+        'entetes': [libelle_colonne(r.modele, c) for c in r.colonnes],
+        'peut_creer': r.creation and r.champs and r.peut_agir(request.user)})
+
+
+def _formulaire(request, r, obj=None):
+    Form = fabrique(r.modele, r.champs_pour(obj))
+    form = Form(request.POST or None, instance=obj, initial=None if obj else r.initial(request))
+    r.formulaire(form, request, obj)
+    if request.method == 'POST' and form.is_valid():
+        avant = {c: formater(brut(obj, c)) for c in form.changed_data} if obj else {}
+        try:
+            objet = form.save()
+        except ValidationError as e:
+            _erreurs(request, e)
+        else:
+            if obj:
+                detail = ' ; '.join(f'{libelle_colonne(r.modele, c)} : {avant[c]} → {formater(brut(objet, c))}'
+                                    for c in form.changed_data)
+                if detail:
+                    journaliser(request.user, objet, 'Modification', detail)
+            else:
+                journaliser(request.user, objet, 'Création')
+            r.apres_enregistrement(objet, request)
+            messages.success(request, 'Enregistré.')
+            return redirect(r.url(objet))
+    return render(request, 'formulaire.html', {'r': r, 'form': form, 'objet': obj,
+                                               'retour': r.url(obj) if obj else r.url()})
+
+
+@login_required
+def creer(request, slug):
+    r = _trouver(slug, request, agir=True)
+    if not (r.creation and r.champs):
+        raise Http404
+    return _formulaire(request, r)
+
+
+@login_required
+def modifier(request, slug, pk):
+    r = _trouver(slug, request, agir=True)
+    obj = get_object_or_404(r.queryset(request), pk=pk)
+    if not r.champs_pour(obj) or not r.modifiable(obj):
+        messages.error(request, 'Ce document n\'est plus modifiable.')
+        return redirect(r.url(obj))
+    return _formulaire(request, r, obj)
+
+
+@login_required
+def detail(request, slug, pk):
+    r = _trouver(slug, request)
+    obj = get_object_or_404(r.queryset(request), pk=pk)
+    peut = r.peut_agir(request.user)
+    sections = r.sections or [('', r.champs or [])]
+    tableaux = []
+    for l in r.lignes:
+        editable = peut and l.editable(obj) and l.champs
+        tableaux.append({
+            'l': l, 'entetes': [libelle_colonne(getattr(obj, l.attr).model, c) for c in l.colonnes],
+            'objets': [(o, [a for a in l.actions if a_role(request.user, a.roles if a.roles is not None else r.roles)
+                            and (a.visible is None or a.visible(o))]) for o in getattr(obj, l.attr).all()],
+            'editable': editable,
+            'form': fabrique(getattr(obj, l.attr).model, l.champs)(prefix=l.attr) if editable and l.ajout else None})
+    actions = [a for a in r.actions if a_role(request.user, a.roles if a.roles is not None else r.roles)
+               and (a.visible is None or a.visible(obj))]
+    ctx = {'r': r, 'objet': obj, 'tableaux': tableaux, 'actions': actions, 'liens': r.liens(obj),
+           'sections': [(t, [(libelle_colonne(r.modele, c), c) for c in cs]) for t, cs in sections],
+           'peut_modifier': peut and r.champs_pour(obj) and r.modifiable(obj),
+           'peut_supprimer': peut and r.suppression and r.modifiable(obj),
+           'historique': Historique.objects.filter(objet_type=obj._meta.verbose_name.capitalize(), objet_id=str(obj.pk))[:15]}
+    ctx.update(r.contexte(obj, request))
+    return render(request, 'detail.html', ctx)
+
+
+def _executer(request, fn, *args):
+    try:
+        message = fn(*args)
+    except ValidationError as e:
+        _erreurs(request, e)
+    except (ValueError, ArithmeticError):
+        messages.error(request, 'Valeur saisie invalide.')
+    else:
+        messages.success(request, message or 'Opération effectuée.')
+
+
+@login_required
+def action(request, slug, pk, code):
+    r = _trouver(slug, request)
+    obj = get_object_or_404(r.queryset(request), pk=pk)
+    a = next((a for a in r.actions if a.code == code), None)
+    if not a or request.method != 'POST':
+        raise Http404
+    role_requis(request.user, a.roles if a.roles is not None else r.roles)
+    _executer(request, a.fn, obj, request.user, request.POST)
+    if not r.modele.objects.filter(pk=pk).exists():
+        return redirect(r.url())
+    return redirect(r.url(obj))
+
+
+@login_required
+def supprimer(request, slug, pk):
+    r = _trouver(slug, request, agir=True)
+    obj = get_object_or_404(r.queryset(request), pk=pk)
+    if request.method != 'POST' or not r.suppression or not r.modifiable(obj):
+        raise Http404
+    try:
+        journaliser(request.user, obj, 'Suppression')
+        obj.delete()
+    except ProtectedError:
+        messages.error(request, 'Suppression impossible : cet élément est utilisé par d\'autres documents.')
+        return redirect(r.url(obj))
+    messages.success(request, 'Supprimé.')
+    return redirect(r.url())
+
+
+def _ligne(request, slug, pk, attr):
+    r = _trouver(slug, request, agir=True)
+    obj = get_object_or_404(r.queryset(request), pk=pk)
+    l = next((l for l in r.lignes if l.attr == attr), None)
+    if not l or not l.champs or not l.editable(obj):
+        raise PermissionDenied('Ces lignes ne sont plus modifiables.')
+    return r, obj, l, getattr(obj, attr)
+
+
+@login_required
+def ligne_ajouter(request, slug, pk, attr):
+    r, obj, l, gestionnaire = _ligne(request, slug, pk, attr)
+    if request.method == 'POST':
+        instance = gestionnaire.model(**{gestionnaire.field.name: obj})
+        form = fabrique(gestionnaire.model, l.champs)(request.POST, instance=instance, prefix=attr)
+        if form.is_valid():
+            try:
+                form.save()
+                messages.success(request, 'Ligne ajoutée.')
+            except ValidationError as e:
+                _erreurs(request, e)
+        else:
+            for champ, erreurs in form.errors.items():
+                nom = '' if champ == '__all__' else f'{form.fields[champ].label} : '
+                messages.error(request, nom + ' '.join(erreurs))
+    return redirect(r.url(obj))
+
+
+@login_required
+def ligne_modifier(request, slug, pk, attr, ligne_pk):
+    r, obj, l, gestionnaire = _ligne(request, slug, pk, attr)
+    ligne = get_object_or_404(gestionnaire, pk=ligne_pk)
+    form = fabrique(gestionnaire.model, l.champs)(request.POST or None, instance=ligne)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, 'Ligne modifiée.')
+        return redirect(r.url(obj))
+    return render(request, 'formulaire.html', {'r': r, 'form': form, 'objet': obj, 'retour': r.url(obj),
+                                               'titre': f'{l.titre} — modifier une ligne'})
+
+
+@login_required
+def ligne_supprimer(request, slug, pk, attr, ligne_pk):
+    r, obj, l, gestionnaire = _ligne(request, slug, pk, attr)
+    if request.method == 'POST' and l.supprimable:
+        try:
+            get_object_or_404(gestionnaire, pk=ligne_pk).delete()
+        except ProtectedError:
+            messages.error(request, 'Suppression impossible : cette ligne est utilisée ailleurs.')
+    return redirect(r.url(obj))
+
+
+@login_required
+def ligne_action(request, slug, pk, attr, ligne_pk, code):
+    r = _trouver(slug, request)
+    obj = get_object_or_404(r.queryset(request), pk=pk)
+    l = next((l for l in r.lignes if l.attr == attr), None)
+    a = next((a for a in (l.actions if l else ()) if a.code == code), None)
+    if not a or request.method != 'POST':
+        raise Http404
+    role_requis(request.user, a.roles if a.roles is not None else r.roles)
+    _executer(request, a.fn, get_object_or_404(getattr(obj, attr), pk=ligne_pk), request.user, request.POST)
+    return redirect(r.url(obj))
+
+
+urls = [
+    path('e/<slug:slug>/', liste, name='liste'),
+    path('e/<slug:slug>/nouveau/', creer, name='creer'),
+    path('e/<slug:slug>/<int:pk>/', detail, name='detail'),
+    path('e/<slug:slug>/<int:pk>/modifier/', modifier, name='modifier'),
+    path('e/<slug:slug>/<int:pk>/supprimer/', supprimer, name='supprimer'),
+    path('e/<slug:slug>/<int:pk>/action/<slug:code>/', action, name='action'),
+    path('e/<slug:slug>/<int:pk>/lignes/<str:attr>/ajouter/', ligne_ajouter, name='ligne_ajouter'),
+    path('e/<slug:slug>/<int:pk>/lignes/<str:attr>/<int:ligne_pk>/modifier/', ligne_modifier, name='ligne_modifier'),
+    path('e/<slug:slug>/<int:pk>/lignes/<str:attr>/<int:ligne_pk>/supprimer/', ligne_supprimer, name='ligne_supprimer'),
+    path('e/<slug:slug>/<int:pk>/lignes/<str:attr>/<int:ligne_pk>/action/<slug:code>/', ligne_action, name='ligne_action'),
+]

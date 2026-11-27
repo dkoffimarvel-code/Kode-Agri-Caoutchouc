@@ -1,0 +1,306 @@
+"""Crée le référentiel de base ; avec --demo, ajoute un jeu de données de démonstration.
+
+    python manage.py initialiser --demo
+"""
+import csv
+import io
+from datetime import time, timedelta
+from decimal import Decimal as D
+from pathlib import Path
+
+from django.conf import settings
+from django.contrib.auth.models import Group, User
+from django.core.management.base import BaseCommand
+from django.db import transaction
+from django.utils import timezone
+
+from core.ecrans import ADMIN, COLLECTE, COMPTA, DG, LABO, LOG, MAG, PROD, ROLES
+from core.models import (PARAMS_DEFAUT, Article, CentreGestion, Compte, Entrepot, Journal, Parametre, Parcelle,
+                         RegleComptable, Souche, Tiers, Usine)
+
+SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
+    ('PLT', 'Fiche planteur', 'PLT-', '', 5, 'JAMAIS'), ('COO', 'Fiche coopérative', 'COO-', '', 5, 'JAMAIS'),
+    ('CLI', 'Fiche client', 'CLI-', '', 4, 'JAMAIS'), ('FRN', 'Fiche fournisseur', 'FRN-', '', 4, 'JAMAIS'),
+    ('TRS', 'Fiche transitaire / transporteur', 'TRS-', '', 4, 'JAMAIS'),
+    ('CAF', 'Commande d\'achat fond de tasse', 'CAF-', 'AAAA', 5, 'ANNUELLE'),
+    ('RCF', 'Réception fond de tasse', 'RCF-', 'AAAA', 5, 'ANNUELLE'),
+    ('FAF', 'Facture d\'achat fond de tasse', 'FAF-', 'AAAA', 5, 'ANNUELLE'),
+    ('OPY', 'Ordre de paiement', 'OPY-', 'AAAA', 5, 'ANNUELLE'), ('AVA', 'Avance', 'AVA-', 'AAAA', 4, 'ANNUELLE'),
+    ('OFM', 'OF mélange', 'OFM-', '', 4, 'JAMAIS'), ('OFC', 'OF production', 'OFC-', '', 4, 'JAMAIS'),
+    ('ESS', 'OF d\'essai', 'ESS-TSR-', '', 6, 'JAMAIS'),
+    ('COLIS', 'Colis (n° chronologique de série)', '', 'AAAA', 6, 'ANNUELLE'),
+    ('CQ', 'Ordre de contrôle qualité', 'CQ-', 'AAAA', 5, 'ANNUELLE'),
+    ('RCD', 'Ordre de reconditionnement', 'RCD-', 'AAAA', 4, 'ANNUELLE'),
+    ('CTV', 'Contrat de vente', 'CTV-', 'AAAA', 4, 'ANNUELLE'), ('SCT', 'Sous-contrat', 'SCT-', 'AAAA', 4, 'ANNUELLE'),
+    ('VOY', 'Ordre de voyage', 'VOY-', 'AAAA', 4, 'ANNUELLE'),
+    ('EQC', 'Équivalent conteneur / expédition', 'EXP-', 'AAAA', 4, 'ANNUELLE'),
+    ('RCL', 'Réception de frais logistiques', 'RCL-', 'AAAA', 4, 'ANNUELLE'),
+    ('FEX', 'Facture export', 'FEX-', 'AAAA', 4, 'ANNUELLE'),
+]
+ARTICLES = [('FDT', 'Fond de tasse', 'MP', 'LOT'), ('TSR', 'TSR — en attente de spécification', 'ENCOURS', 'SERIE'),
+            ('TSR10', 'Caoutchouc de première qualité', 'PF', 'SERIE'), ('TSR20', 'Caoutchouc de seconde qualité', 'PF', 'SERIE'),
+            ('OFFSPECS', 'Caoutchouc déclassé', 'DECLASSE', 'SERIE')]
+COMPTES = [('321', 'Stock de fond de tasse'), ('322', 'Stock d\'intrants'), ('361', 'Stock de produits finis'),
+           ('4011', 'Fournisseurs — planteurs et coopératives'), ('4081', 'Fournisseurs — factures non parvenues'),
+           ('4091', 'Avances aux planteurs et coopératives'), ('4111', 'Clients export'), ('521', 'Banque'),
+           ('5215', 'Mobile money'), ('571', 'Caisse'), ('6032', 'Variation des stocks de matières premières'),
+           ('6181', 'Transports et frais sur ventes'), ('7012', 'Ventes de caoutchouc à l\'export'),
+           ('7078', 'Retenues coopératives'), ('736', 'Variation des stocks de produits finis')]
+REGLES = [  # événement, journal, débit, crédit, tiers au débit, tiers au crédit
+    ('AVANCE', 'TRE', '4091', '521', True, False), ('AVANCE_NATURE', 'OD', '4091', '322', True, False),
+    ('FACTURE_FDT', 'ACH', '321', '4011', False, True), ('RECUP_AVANCE', 'ACH', '4011', '4091', True, True),
+    ('RETENUE', 'ACH', '4011', '7078', True, False), ('REGLEMENT_VIREMENT', 'TRE', '4011', '521', True, False),
+    ('REGLEMENT_CHEQUE', 'TRE', '4011', '521', True, False), ('REGLEMENT_CAISSE', 'TRE', '4011', '571', True, False),
+    ('REGLEMENT_MOBILE', 'TRE', '4011', '5215', True, False), ('CONSO_FDT', 'STK', '6032', '321', False, False),
+    ('ENTREE_PF', 'STK', '361', '736', False, False), ('SORTIE_PF', 'STK', '736', '361', False, False),
+    ('FACTURE_VENTE', 'VTE', '4111', '7012', True, False), ('CHARGE_LOGISTIQUE', 'ACH', '6181', '4081', False, True),
+]
+# Grille standard, lue de façon cumulative : un colis qui ne tient pas le TSR10 est évalué en TSR20, sinon OFFSPECS.
+GRILLE = {'TSR10': (1, {'p0': (30, None), 'pri': (50, None), 'imp': (None, D('0.10')), 'vm': (None, D('0.80')),
+                        'azote': (None, D('0.60')), 'cendres': (None, D('0.75'))}),
+          'TSR20': (2, {'p0': (30, None), 'pri': (40, None), 'imp': (None, D('0.20')), 'vm': (None, 1),
+                        'azote': (None, D('0.90')), 'cendres': (None, 1)})}
+STATUTS = {'TSR': ['En attente de spécification'], 'TSR10': ['Standard', 'Conti', 'Goodyear', 'BKT'], 'TSR20': ['TSR20'],
+           'OFFSPECS': ['OFFSPECS']}
+POSTES = {'CC01': ('Prélavage', D('0.20'), ['BAC à EAU 1', 'SLAB CUTTER 1', 'BAC à EAU 2', 'SLAB CUTTER 2']),
+          'CC02': ('Zone humide', D('0.55'), ['BAC à EAU 4', 'SLAB CUTTER 3', 'BAC ROND', 'PRE-BREAKER', 'BAC PRE-BREAKER',
+                                              'SHREDDER A GRANULER', 'CREPEUSE 3', 'SHREDDER INTERMEDIAIRE',
+                                              'BAC SHREDDER INTERMEDIAIRE', 'CREPEUSE 8', 'SHREDDER FINAL (4)',
+                                              'BAC SHREDDER FINAL']),
+          'CC03': ('Zone sèche', D('0.80'), ['SECHOIR 1', 'SECHOIR 2', 'PRESSAGE ET HABILLAGE', 'DETECTION', 'CONDITIONNEMENT']),
+          'CC04': ('Mise en moule', D('0.15'), [])}
+
+
+class Command(BaseCommand):
+    help = 'Crée le référentiel de base de l\'ERP KODE (et, avec --demo, des données de démonstration).'
+
+    def add_arguments(self, parser):
+        parser.add_argument('--demo', action='store_true', help='Ajoute utilisateurs, tiers et un scénario de démonstration.')
+
+    @transaction.atomic
+    def handle(self, *args, **options):
+        self.referentiel()
+        self.stdout.write(self.style.SUCCESS('Référentiel de base créé.'))
+        if options['demo']:
+            if Tiers.objects.exists():
+                self.stdout.write('Des tiers existent déjà : données de démonstration non rejouées.')
+                return
+            self.demo()
+
+    def referentiel(self):
+        from production.models import CentreCharge, PosteCharge, SeuilGrade, StatutColis, TypeContaminant
+        from ventes.models import Armateur
+        for nom in ROLES:
+            Group.objects.get_or_create(name=nom)
+        for code, lib, prefixe, annee, longueur, raz in SOUCHES:
+            Souche.objects.get_or_create(code=code, defaults=dict(libelle=lib, prefixe=prefixe, annee=annee,
+                                                                  longueur=longueur, raz=raz))
+        for cle, (lib, valeur) in PARAMS_DEFAUT.items():
+            Parametre.objects.get_or_create(cle=cle, defaults=dict(libelle=lib, valeur=valeur))
+        for code, lib, cat, suivi in ARTICLES:
+            Article.objects.get_or_create(code=code, defaults=dict(designation=lib, categorie=cat, suivi=suivi))
+        direction, _ = CentreGestion.objects.get_or_create(code='DIRECTION', defaults=dict(libelle='Direction générale', type='DIRECTION'))
+        CentreGestion.objects.get_or_create(code='RH', defaults=dict(libelle='Ressources humaines', type='SIEGE'))
+        for n in (1, 2):
+            cg, _ = CentreGestion.objects.get_or_create(code=f'US{n}', defaults=dict(libelle=f'Usine {n}', type='USINE', parent=direction))
+            usine, cree = Usine.objects.get_or_create(code=f'U0{n}', defaults=dict(libelle=f'Usine {n}', centre_gestion=cg))
+            for type_, lib in (('FDT', 'Carreau fond de tasse'), ('ECART_DRC', 'Écart DRC'), ('PF', 'Magasin produit fini'),
+                               ('QUARANTAINE', 'Quarantaine'), ('EXPEDITION', 'Dépôt d\'expédition')):
+                Entrepot.objects.get_or_create(code=f'{usine.code}-{type_[:4]}', defaults=dict(
+                    libelle=f'{lib} — {usine.libelle}', type=type_, usine=usine))
+            if cree:
+                for code, (lib, temps, postes) in POSTES.items():
+                    cc = CentreCharge.objects.create(usine=usine, code=code, libelle=lib, cout_direct=6000, pct_indirect=15,
+                                                     frais_generaux=500, temps_par_tonne=temps)
+                    for i, p in enumerate(postes, start=1):
+                        PosteCharge.objects.create(centre=cc, code=f'P{code}-{i:02d}', libelle=p, est_sechoir='SECHOIR' in p)
+        Entrepot.objects.get_or_create(code='TERRE-PLEIN', defaults=dict(libelle='Parc terre-plein', type='TERRE_PLEIN'))
+        Entrepot.objects.get_or_create(code='PORT', defaults=dict(libelle='Port d\'Abidjan', type='PORT'))
+        for numero, lib in COMPTES:
+            Compte.objects.get_or_create(numero=numero, defaults=dict(libelle=lib))
+        for code, lib in (('ACH', 'Achats'), ('VTE', 'Ventes'), ('TRE', 'Trésorerie'), ('STK', 'Stocks'), ('OD', 'Opérations diverses')):
+            Journal.objects.get_or_create(code=code, defaults=dict(libelle=lib))
+        for evt, journal, debit, credit, td, tc in REGLES:
+            RegleComptable.objects.get_or_create(evenement=evt, defaults=dict(
+                journal=Journal.objects.get(code=journal), compte_debit=Compte.objects.get(numero=debit),
+                compte_credit=Compte.objects.get(numero=credit), tiers_au_debit=td, tiers_au_credit=tc))
+        for code, (ordre, seuils) in GRILLE.items():
+            for test, (mini, maxi) in seuils.items():
+                SeuilGrade.objects.get_or_create(article=Article.objects.get(code=code), test=test,
+                                                 defaults=dict(ordre=ordre, minimum=mini, maximum=maxi))
+        for code, libelles in STATUTS.items():
+            article = Article.objects.get(code=code)
+            for i, lib in enumerate(libelles + ['Points blancs', 'Contaminé', 'Humide', 'Autre']):
+                StatutColis.objects.get_or_create(article=article, libelle=lib, defaults=dict(par_defaut=i == 0))
+        for lib in ('Fibre polypropylène', 'Sable', 'Caillou', 'Bois', 'Feuille'):
+            TypeContaminant.objects.get_or_create(libelle=lib)
+        for nom, jours, bmc in (('MAERSK', 13, True), ('CMA CGM', 30, False), ('MSC', 30, False)):
+            Armateur.objects.get_or_create(nom=nom, defaults=dict(jours_detention=jours, bmc_obligatoire=bmc))
+
+    # ------------------------------------------------------------ Démonstration
+
+    def demo(self):
+        from planteurs import services as ps
+        from planteurs.models import Avance, NatureRetenue, PrixApromac, TicketPesee, TypeAvance, TypePrime
+        from production import services as prs
+        from production.models import Colis, OFMelange, OFProduction, Panier, PosteCharge
+        from ventes import services as vs
+        from ventes.models import Armateur, ContratVente, Conteneur, EquivalentConteneur, LigneSousContrat, OrdreVoyage, SousContrat
+
+        auj = timezone.localdate()
+        debut = auj.replace(day=1)
+        jour = lambda n: min(debut + timedelta(days=n), auj)          # noqa: E731
+        mdp = 'kode2026'
+        admin = User.objects.create_superuser('admin', password=mdp, first_name='Administrateur')
+        admin.groups.add(Group.objects.get(name=ADMIN))
+        for login, role, prenom in (('collecte', COLLECTE, 'Awa (collecte)'), ('production', PROD, 'Koffi (production)'),
+                                    ('labo', LABO, 'Mariam (laboratoire)'), ('logistique', LOG, 'Serge (logistique export)'),
+                                    ('magasin', MAG, 'Yao (magasin PF)'), ('compta', COMPTA, 'Fatou (comptabilité)'),
+                                    ('dg', DG, 'Direction générale')):
+            u = User.objects.create_user(login, password=mdp, first_name=prenom)
+            u.groups.add(Group.objects.get(name=role))
+            CentreGestion.objects.get(code='DIRECTION').utilisateurs.add(u)
+
+        u1 = Usine.objects.get(code='U01')
+        for mois in (debut, (debut - timedelta(days=1)).replace(day=1)):
+            PrixApromac.objects.create(mois=mois, prix_usine=350, prix_bord_champ=335)
+        prefi = TypeAvance.objects.create(code='PREFI', libelle='Préfinancement de campagne', nature='NUMERAIRE', mode_recuperation='TAUX', taux=30)
+        TypeAvance.objects.create(code='INTRANTS', libelle='Intrants (engrais, outillage)', nature='NATURE', mode_recuperation='ECHEANCIER', montant_echeance=50000)
+        TypeAvance.objects.create(code='DEPANNAGE', libelle='Dépannage / urgence sociale', nature='PONCTUELLE', mode_recuperation='TOTAL', prioritaire=True)
+        TypePrime.objects.create(code='KG5', libelle='Prime au kilogramme', forme='KG', montant_kg=5, date_debut=debut - timedelta(days=365))
+        TypePrime.objects.create(code='PALIER20T', libelle='Prime mensuelle — palier 20 t', forme='MENSUELLE', seuil_kg=20000,
+                                 montant_forfait=100000, date_debut=debut - timedelta(days=365))
+        NatureRetenue.objects.create(code='COTIS', libelle='Cotisation coopérative', forfait=5000)
+
+        def tiers(type_, nom, localite, mode='VIREMENT', coop=None, parcelles=(), **kw):
+            t = Tiers.objects.create(type=type_, nom=nom, localite=localite, mode_reglement=mode, cooperative=coop,
+                                     banque='SGCI' if mode == 'VIREMENT' else '', **kw)
+            if mode == 'VIREMENT' and not t.rib:
+                t.rib = f'CI008 01010 {t.pk:012d} 42'
+                t.save()
+            for i, conforme in enumerate(parcelles, start=1):
+                Parcelle.objects.create(tiers=t, reference=f'{t.code}-P{i}', latitude=D('5.4') + D(t.pk) / 100,
+                                        longitude=D('-3.2') - D(i) / 50, superficie=D('4.5'), conforme_eudr=conforme)
+            return t
+
+        coop_a = tiers('COOPERATIVE', 'Coopérative SCOOPS Aboisso', 'Aboisso', parcelles=[True])
+        coop_b = tiers('COOPERATIVE', 'Coopérative Hévéa Bonoua', 'Bonoua', mode='CHEQUE', parcelles=[True])
+        p1 = tiers('PLANTEUR', 'Kouassi Yao Bernard', 'Aboisso', parcelles=[True, True])
+        p2 = tiers('PLANTEUR', 'Traoré Mamadou', 'Adiaké', mode='MOBILE', numero_mobile='07 08 09 10 11', parcelles=[True])
+        p3 = tiers('PLANTEUR', 'N\'Guessan Akissi', 'Bonoua', mode='CAISSE', parcelles=[False])
+        tiers('PLANTEUR', 'Aka Jean-Marc', 'Aboisso', coop=coop_a, parcelles=[True])
+        tiers('PLANTEUR', 'Kouamé Adjoua', 'Aboisso', coop=coop_a, parcelles=[True])
+        transitaire = tiers('TRANSITAIRE', 'Bolloré Transit Abidjan', 'Abidjan')
+        transporteur = tiers('TRANSITAIRE', 'Transports Koné & Fils', 'Abidjan')
+        client = tiers('CLIENT', 'Continental Reifen GmbH', 'Hanovre, Allemagne', devise='EUR', incoterm='FOB',
+                       conditions_paiement='REMISE_DOC', adresse_livraison='Port de Hambourg', p0_min=30, pri_min=60,
+                       imp_max=D('0.08'), vm_max=D('0.80'), azote_max=D('0.60'), cendres_max=D('0.75'),
+                       documents_requis='Connaissement (BL)\nFacture commerciale\nListe de colisage\nCertificat d\'analyse\nCertificat d\'origine')
+        tiers('CLIENT', 'Weber & Schaer Trading', 'Hambourg, Allemagne', devise='USD', incoterm='CFR',
+              conditions_paiement='PREFINANCEMENT', p0_min=30, pri_min=40, accepte_defaut_texture=True)
+
+        avance = Avance.objects.create(tiers=p1, type=prefi, date=debut, montant=150000, motif='Préfinancement de campagne')
+        ps.soumettre_avance(avance)
+        ps.approuver_avance(avance, admin)
+        a2 = Avance.objects.create(tiers=coop_b, type=prefi, date=debut, montant=400000, motif='Avance groupée')
+        ps.soumettre_avance(a2)
+
+        # Pesées : un premier fichier importé, un second laissé à l'utilisateur dans exemples/.
+        an = f'{auj:%Y}'
+        livraisons = [(1, p1, 'L1', 1200, 'Usine'), (2, coop_a, 'L1', 11800, 'Usine'), (3, p2, 'L1', 7400, 'Bord champ'),
+                      (4, coop_a, 'L2', 12600, 'Usine'), (5, p1, 'L2', 8200, 'Usine'), (6, p2, 'L2', 6900, 'Usine'),
+                      (8, coop_b, 'L3', 9800, 'Usine'), (9, p3, 'L3', 5300, 'Bord champ'), (10, coop_a, 'L3', 10400, 'Usine')]
+
+        def fichier(lignes, prefixe):
+            sortie = io.StringIO()
+            w = csv.writer(sortie, delimiter=';')
+            w.writerow(ps.COLONNES_IMPORT)
+            for n, (j, t, lot, net, lieu) in enumerate(lignes, start=1):
+                d = jour(j)
+                w.writerow([f'P{prefixe}{n:03d}', f'{d:%d/%m/%Y}', '10:42', f'TK-{d:%y%m}-{prefixe}{n:03d}', f'{1000 + n} HK 01',
+                            'FDT', 'Fond de tasse', net + 6200, 6200, net, net + 6200, 'Réception', 'Externe', t.code, t.nom,
+                            'Usine 1', t.localite, '10:05', '', 'Peseur 1', 'U01', 'Usine 1', t.get_type_display(),
+                            f'LOT-{an}-{d:%m}{lot[1:]:0>3}', '', '', lieu])
+            w.writerow(['PX', f'{jour(2):%d/%m/%Y}', '11:00', 'TK-HORS-FDT', '9 ZZ 01', 'GASOIL', 'Gasoil', 9000, 4000, 5000, 9000,
+                        'Réception', '', '', '', '', '', '', '', '', 'U01', 'Usine 1', '', '', '', '', ''])
+            return sortie.getvalue()
+
+        bilan = ps.importer_tickets(io.StringIO(fichier(livraisons, 'A')), 'pesees.csv', admin)
+        assert not bilan['erreurs'], bilan['erreurs']
+        exemples = Path(settings.BASE_DIR) / 'exemples'
+        exemples.mkdir(exist_ok=True)
+        (exemples / 'pesees_a_importer.csv').write_text(
+            '﻿' + fichier([(max(auj.day - 2, 0), p1, 'L4', 6400, 'Usine'), (max(auj.day - 2, 0), coop_a, 'L4', 13200, 'Usine'),
+                                (max(auj.day - 1, 0), p2, 'L4', 7100, 'Bord champ')], 'B'), encoding='utf-8')
+        for t in TicketPesee.objects.order_by('date', 'id'):
+            ps.controler_ticket(t)
+            if t.lot.numero.endswith('003') and t.tiers_id == coop_a.id:
+                continue                      # un ticket laissé « contrôlé »
+            ps.valider_ticket(t, admin)
+        ps.generer_receptions_factures(debut, min(jour(7), auj), min(jour(7), auj), admin)   # lots 1 et 2 ; le lot 3 reste à facturer
+
+        # Production : un mélange des lots 1 et 2, un OF, 22 colis.
+        from planteurs.models import LotFDT
+        lot1, lot2 = LotFDT.objects.order_by('numero')[:2]
+        melange = OFMelange.objects.create(usine=u1, date=jour(8))
+        melange.lignes.create(lot=lot1, parts=1)
+        melange.lignes.create(lot=lot2, parts=2)
+        prs.lancer_melange(melange, admin)
+        of = OFProduction.objects.create(usine=u1, date=jour(9), equipe='A', grade_vise=Article.objects.get(code='TSR10'))
+        of.affectations.create(melange=melange, quantite_humide=48100)
+        prs.lancer_of(of, admin)
+        sechoirs = list(PosteCharge.objects.filter(est_sechoir=True, centre__usine=u1))
+        for i in range(11):
+            p = Panier.objects.create(of=of, numero_panier=f'{40 + i}', sechoir=sechoirs[i % 2], date_production=jour(9 + i // 4),
+                                      heure_sortie=time(6 + i, 15), cycle_sechage=D('210'), nb_pains=72, nb_balles=72,
+                                      temp_bruleur1=D('118.5'), temp_bruleur2=D('112'), temp_balles=D('58'))
+            if i == 0:
+                prs.envoyer_panier_controle(p)
+                c = p.controles.get()
+                c.p0, c.pri = D('38'), D('72')
+                c.save()
+                prs.saisir_controle_panier(c)
+            prs.valider_panier(p)
+        mesures = dict(p0=D('36'), pri=D('71'), ml=D('82'), imp=D('0.05'), vm=D('0.45'), azote=D('0.42'), cendres=D('0.40'))
+        for n in range(22):
+            p = next(p for p in of.paniers.all() if p.balles_restantes() >= 36)
+            colis = prs.declarer_colis(of, [(p, 36)], p.date_production, 'POINTS_BLANCS' if n == 20 else '', admin)
+            if n >= 21:
+                continue                      # un colis laissé en attente de spécification
+            for k, v in mesures.items():
+                setattr(colis, k, v)
+            if n in (17, 18):
+                colis.pri, colis.imp = D('46'), D('0.15')      # TSR20
+            if n == 19:
+                colis.p0 = D('24')                              # OFFSPECS : bas P0
+            colis.save()
+            prs.valider_specification(colis, admin)
+
+        # Vente : contrat approuvé, sous-contrat validé, conteneur pris, empotage en cours.
+        contrat = ContratVente.objects.create(
+            reference_client='CONTI-PO-48213', type='SPOT', client=client, grade=Article.objects.get(code='TSR10'),
+            date=jour(5), embarquement_debut=auj + timedelta(days=10), embarquement_fin=auj + timedelta(days=40),
+            usine=u1, emballage='PALETTE', eudr=True, poids=40320, prix_tonne=D('1720'))
+        vs.soumettre_contrat(contrat, admin)
+        vs.approuver_contrat(contrat, admin)
+        sc = SousContrat.objects.create(
+            date=jour(10), usine=u1, grade=contrat.grade, conditionnement='PALETTE', marquage='CONTI / TSR10 / ABJ',
+            navire='MSC ADELAIDE', armateur=Armateur.objects.get(nom='MSC'), numero_voyage='AZ648R', booking='MSCU7741205',
+            date_booking=jour(11), pays_destination='Allemagne', date_embarquement_prevue=auj + timedelta(days=18),
+            banque_domiciliation='SGCI', transitaire=transitaire, shipper='KODE Caoutchouc SA, Abidjan',
+            consignee='Continental Reifen GmbH, Hanovre', notify='Continental Reifen GmbH — logistics', phyto=True)
+        LigneSousContrat.objects.create(sous_contrat=sc, contrat=contrat, quantite=20160)
+        vs.soumettre_sous_contrat(sc, admin)
+        vs.valider_sous_contrat(sc, admin)
+        voyage = OrdreVoyage.objects.create(usine=u1, transporteur=transporteur, vehicule='Camion 4521 JK 01 / plateau', trajet='Abidjan — Usine 1',
+                                            date=auj - timedelta(days=2), date_chargement=auj, parc_armateur='Parc MSC Vridi',
+                                            parc_terre_plein='Terre-plein SEPBA', conducteur='Koné Ibrahim', permis='CI-88421 / E',
+                                            date_prise=auj - timedelta(days=2))
+        Conteneur.objects.create(voyage=voyage, sous_contrat=sc, numero_serie='MSCU4471203', plomb='PL-99812', tare=2200)
+        vs.affecter_conteneurs(voyage, admin)
+        eq = EquivalentConteneur.objects.create(sous_contrat=sc, date=auj)
+        vs.ajouter_colis(eq, [c.id for c in vs.colis_eligibles(eq)[:16]], admin)
+
+        self.stdout.write(self.style.SUCCESS(
+            f'Données de démonstration créées. Comptes (mot de passe « {mdp} ») : admin, collecte, production, labo, '
+            f'logistique, magasin, compta, dg.\nFichier de pesées à importer : {exemples / "pesees_a_importer.csv"}'))

@@ -1,0 +1,5 @@
+{% load static %}<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>{% block titre %}{% endblock %}</title>
+<link rel="stylesheet" href="{% static 'kode.css' %}"></head><body>
+<div class="outils"><button class="btn primaire" onclick="print()">Imprimer</button><a class="btn" href="javascript:history.back()">Retour</a></div>
+<div class="feuille"><div class="tete"><div><b>ERP KODE</b><br><span class="note">Caoutchouc naturel</span></div><div style="text-align:right">{% block reference %}{% endblock %}</div></div>
+{% block contenu %}{% endblock %}</div></body></html>

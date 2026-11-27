@@ -1,0 +1,29 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}{{ objet }}{% endblock %}
+{% block contenu %}
+<div class="entete"><div><p class="note" style="margin:0"><a href="{% url 'liste' r.slug %}">{{ r.nom }}</a></p><h1>{{ objet }}</h1></div>
+<div class="actions">
+{% for libelle, url in liens %}<a class="btn" href="{{ url }}">{{ libelle }}</a>{% endfor %}
+{% if peut_modifier %}<a class="btn" href="{% url 'modifier' r.slug objet.pk %}">Modifier</a>{% endif %}
+{% for a in actions %}{% url 'action' r.slug objet.pk a.code as url_action %}{% include '_action.html' with taille='' %}{% endfor %}
+{% if peut_supprimer %}<form method="post" action="{% url 'supprimer' r.slug objet.pk %}" onsubmit="return confirm('Supprimer définitivement ?')">{% csrf_token %}<button class="btn danger">Supprimer</button></form>{% endif %}
+</div></div>
+{% for titre, champs in sections %}{% if champs %}<div class="carte">{% if titre %}<h2>{{ titre }}</h2>{% endif %}
+<dl class="fiche">{% for libelle, c in champs %}<div><dt>{{ libelle }}</dt><dd>{% valeur objet c %}</dd></div>{% endfor %}</dl></div>{% endif %}{% endfor %}
+{% if r.gabarit %}{% include r.gabarit %}{% endif %}
+{% for t in tableaux %}{% if t.objets or t.form %}
+<h2>{{ t.l.titre }}</h2><div class="tableau"><table><thead><tr>{% for e in t.entetes %}<th>{{ e }}</th>{% endfor %}{% if t.editable or t.l.actions %}<th></th>{% endif %}</tr></thead><tbody>
+{% for o, actions_ligne in t.objets %}<tr>{% for c in t.l.colonnes %}<td class="{% classe_cellule o c %}">{% if forloop.first %}{% valeur o c True %}{% else %}{% valeur o c %}{% endif %}</td>{% endfor %}
+{% if t.editable or t.l.actions %}<td><div class="actions" style="justify-content:flex-end">
+{% for a in actions_ligne %}{% url 'ligne_action' r.slug objet.pk t.l.attr o.pk a.code as url_action %}{% include '_action.html' with taille='petit' %}{% endfor %}
+{% if t.editable %}<a class="btn petit" href="{% url 'ligne_modifier' r.slug objet.pk t.l.attr o.pk %}">Modifier</a>
+{% if t.l.supprimable %}<form method="post" action="{% url 'ligne_supprimer' r.slug objet.pk t.l.attr o.pk %}" onsubmit="return confirm('Supprimer cette ligne ?')">{% csrf_token %}<button class="btn petit danger">Retirer</button></form>{% endif %}{% endif %}
+</div></td>{% endif %}</tr>
+{% empty %}<tr><td colspan="20" class="vide">Aucune ligne.</td></tr>{% endfor %}</tbody></table>
+{% if t.form %}<details class="ajout" {% if not t.objets %}open{% endif %}><summary>Ajouter une ligne</summary>
+<form method="post" action="{% url 'ligne_ajouter' r.slug objet.pk t.l.attr %}" style="margin-top:12px">{% csrf_token %}
+<div class="formulaire">{% for champ in t.form %}<div><label>{{ champ.label }}</label>{{ champ }}</div>{% endfor %}</div>
+<button class="btn primaire" style="margin-top:12px">Ajouter</button></form></details>{% endif %}
+</div>{% endif %}{% endfor %}
+{% if historique %}<h2>Historique</h2><div class="tableau"><table><tbody>{% for h in historique %}
+<tr><td style="white-space:nowrap">{{ h.date|date:'d/m/Y H:i' }}</td><td>{{ h.utilisateur|default:'—' }}</td><td>{{ h.action }}</td><td>{{ h.detail }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% endblock %}

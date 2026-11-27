@@ -1,0 +1,5 @@
+﻿CodePesee;DateP2;heureP2;N°_Ticket;Immatriculation Vehicule;Référence article;Désignation article;Poids1;Poids2;Poids Net;Poids Brut;Mouvement;Type transporteur;Code fournisseur;Nom Fournisseur;Destination;Provenance;heureP1;Observations;Peseur2;Code site;Nom site;Type Fournisseur;N° Lot;Code Client;Nom Client;Lieu de livraison
+PB001;26/11/2026;10:42;TK-2611-B001;1001 HK 01;FDT;Fond de tasse;12600;6200;6400;12600;Réception;Externe;PLT-00001;Kouassi Yao Bernard;Usine 1;Aboisso;10:05;;Peseur 1;U01;Usine 1;Planteur;LOT-2026-11004;;;Usine
+PB002;26/11/2026;10:42;TK-2611-B002;1002 HK 01;FDT;Fond de tasse;19400;6200;13200;19400;Réception;Externe;COO-00001;Coopérative SCOOPS Aboisso;Usine 1;Aboisso;10:05;;Peseur 1;U01;Usine 1;Coopérative;LOT-2026-11004;;;Usine
+PB003;27/11/2026;10:42;TK-2611-B003;1003 HK 01;FDT;Fond de tasse;13300;6200;7100;13300;Réception;Externe;PLT-00002;Traoré Mamadou;Usine 1;Adiaké;10:05;;Peseur 1;U01;Usine 1;Planteur;LOT-2026-11004;;;Bord champ
+PX;03/11/2026;11:00;TK-HORS-FDT;9 ZZ 01;GASOIL;Gasoil;9000;4000;5000;9000;Réception;;;;;;;;;U01;Usine 1;;;;;

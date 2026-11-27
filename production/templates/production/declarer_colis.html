@@ -1,0 +1,16 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Déclarer un colis{% endblock %}
+{% block contenu %}
+<p class="note" style="margin:0"><a href="{{ retour }}">{{ of }}</a></p>
+<h1>Déclaration d'un colis</h1><p class="sous-titre">Un colis = {{ attendu }} balles ({{ poids }} kg), prises sur un ou plusieurs paniers validés. Colis déjà déclarés sur cet OF : {{ of.nb_colis }}.</p>
+<form method="post" class="carte">{% csrf_token %}
+<div class="tableau"><table><thead><tr><th>Panier</th><th>Séchoir</th><th>Sorti le</th><th class="num">Balles restantes</th><th class="num">Balles utilisées sur ce colis</th></tr></thead>
+{% for p in paniers %}<tr><td>N° chronologique {{ p.chrono }} (panier {{ p.numero_panier }})</td><td>{{ p.sechoir }}</td><td>{{ p.date_production|date:'d/m/Y' }} {{ p.heure_sortie|time:'H:i' }}</td><td class="num">{{ p.balles_restantes }}</td>
+<td class="num"><input type="number" name="panier_{{ p.pk }}" min="0" max="{{ p.balles_restantes }}" value="0" style="width:90px" class="balles" oninput="total()"></td></tr>
+{% empty %}<tr><td colspan="5" class="vide">Aucun panier validé avec des balles disponibles : déclarez et validez d'abord les paniers.</td></tr>{% endfor %}
+<tfoot><tr><td colspan="4">Total sélectionné</td><td class="num"><span id="total">0</span> / {{ attendu }}</td></tr></tfoot></table></div>
+<div class="formulaire" style="margin-top:16px"><div><label>Déclassement direct à la production (défaut constaté)</label>
+<select name="motif"><option value="">Aucun défaut</option>{% for v, l in motifs %}<option value="{{ v }}">{{ l }} — mise en quarantaine</option>{% endfor %}</select></div></div>
+<div class="actions" style="margin-top:16px"><button class="btn primaire">Déclarer le colis</button><button class="btn" name="encore" value="1">Déclarer et saisir le suivant</button><a class="btn" href="{{ retour }}">Retour à l'OF</a></div>
+</form>
+<script>function total(){let t=0;document.querySelectorAll('.balles').forEach(i=>t+=+i.value||0);document.getElementById('total').textContent=t}</script>
+{% endblock %}

@@ -1,0 +1,22 @@
+{% load static %}<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block titre %}ERP KODE{% endblock %} — ERP KODE</title><link rel="stylesheet" href="{% static 'kode.css' %}"></head>
+<body><div class="cadre">
+<nav class="menu">
+  <a class="marque" href="{% url 'accueil' %}">ERP KODE<small>Caoutchouc naturel — fond de tasse</small></a>
+  {% for groupe, items in menu %}
+  <details {% for nom, url in items %}{% if chemin == url %}open{% endif %}{% endfor %}>
+    <summary>{{ groupe }}</summary>
+    {% for nom, url in items %}<a class="item {% if chemin == url %}actif{% endif %}" href="{{ url }}">{{ nom }}</a>{% endfor %}
+    <div style="height:8px"></div>
+  </details>
+  {% endfor %}
+</nav>
+<main>
+  <div class="barre"><span><a href="{% url 'accueil' %}">Tableau de bord</a></span>
+    <span>{{ request.user.get_full_name|default:request.user.username }}
+      {% if request.user.is_staff %} · <a href="/admin/">Utilisateurs et profils</a>{% endif %}
+      · <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="btn petit">Déconnexion</button></form></span></div>
+  {% if messages %}<ul class="messages">{% for m in messages %}<li class="{{ m.tags }}">{{ m }}</li>{% endfor %}</ul>{% endif %}
+  {% block contenu %}{% endblock %}
+</main></div></body></html>

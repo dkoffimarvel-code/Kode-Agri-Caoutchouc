@@ -1,0 +1,9 @@
+{% extends 'impression.html' %}{% load kode %}{% block titre %}Liste de colisage {{ sc.numero }}{% endblock %}
+{% block reference %}<b>Liste de colisage</b><br>{{ sc.numero }}{% endblock %}
+{% block contenu %}
+<p>Client : <b>{{ client.nom }}</b> — Navire {{ sc.navire }} — Booking {{ sc.booking }} — Embarqué le {{ sc.date_depart_bateau|date:'d/m/Y' }}</p>
+{% for x in conteneurs %}<h2>Conteneur {{ x.c.numero_serie }} — plomb {{ x.c.plomb }}</h2>
+<table><thead><tr><th>N° de série</th><th>Grade</th><th class="num">Balles</th><th class="num">Poids net (kg)</th></tr></thead>
+{% for c in x.colis %}<tr><td>{{ c.numero_serie }}</td><td>{{ c.article }}</td><td class="num">{{ c.nb_balles }}</td><td class="num">{{ c.poids|num }}</td></tr>{% endfor %}</table>{% endfor %}
+<p><b>Total : {{ total }} colis — {{ sc.poids_charge|num }} kg net.</b></p>
+{% endblock %}
