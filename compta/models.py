@@ -1,0 +1,352 @@
+"""Module 8 — Comptabilité et finance : factures fournisseurs, règlements, trésorerie, arrêtés."""
+import calendar
+from datetime import timedelta
+from decimal import Decimal
+
+from django.core.exceptions import ValidationError
+from django.db import models
+from django.db.models import Sum
+
+from core.models import ZERO, CentreCout, Compte, CompteTresorerie, Document, MouvementTresorerie, Tiers, param
+
+CENT = Decimal('0.01')
+FOURNISSEURS = {'type__in': ('FRAIS_GENERAUX', 'TRANSITAIRE')}
+
+
+# ---------------------------------------------------------------- Facture fournisseur sur réception
+
+class FactureFournisseur(Document):
+    SOUCHE = 'FF'
+    STATUTS = [('BROUILLON', 'Brouillon'), ('EN_CONTROLE', 'En attente de contrôle (écart)'), ('VALIDEE', 'Validée — à payer'),
+               ('PAYEE', 'Payée')]
+    fournisseur = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='factures_fournisseur',
+                                    limit_choices_to=FOURNISSEURS, verbose_name='Fournisseur')
+    reference = models.CharField('N° de facture du fournisseur', max_length=60)
+    date = models.DateField('Date de facture')
+    echeance = models.DateField('Échéance', null=True, blank=True, help_text='Vide : délai de paiement par défaut.')
+    devise = models.CharField('Devise', max_length=3, default='XOF')
+    taux_change = models.DecimalField('Taux de change (FCFA pour 1 unité)', max_digits=12, decimal_places=4, default=1)
+    taux_tva = models.DecimalField('Taux de TVA (%)', max_digits=5, decimal_places=2, null=True, blank=True,
+                                   help_text='Vide : déterminé par la position fiscale du fournisseur (local / étranger).')
+    statut = models.CharField('Statut', max_length=12, choices=STATUTS, default='BROUILLON', editable=False)
+    ecart_accepte = models.BooleanField('Écart accepté après contrôle', default=False, editable=False)
+
+    class Meta:
+        verbose_name = 'Facture fournisseur'
+        verbose_name_plural = 'Factures fournisseurs'
+        unique_together = [('fournisseur', 'reference')]
+        ordering = ['-date', '-id']
+
+    def save(self, *args, **kwargs):
+        if self.taux_tva is None:
+            # RG-8.3 : position fiscale. Étranger : TVA et droits via le dossier d'import ; local : taux local.
+            self.taux_tva = ZERO if self.fournisseur.etranger else param('TAUX_TVA')
+        if not self.echeance and self.date:
+            self.echeance = self.date + timedelta(days=int(param('DELAI_PAIEMENT')))
+        super().save(*args, **kwargs)
+
+    def total_ht(self):
+        return sum((l.montant() for l in self.lignes.all()), ZERO)
+    total_ht.short_description = 'Total HT (devise)'
+
+    def tva(self):
+        return (self.total_ht() * self.taux_tva / 100).quantize(CENT)
+    tva.short_description = 'TVA déductible'
+
+    def total_ttc(self):
+        return self.total_ht() + self.tva()
+    total_ttc.short_description = 'Total TTC (devise)'
+
+    def ecart(self):
+        return sum((l.ecart() for l in self.lignes.all()), ZERO)
+    ecart.short_description = 'Écart sur réceptions (devise)'
+
+    def regle(self):
+        return self.reglements.filter(statut='VALIDE').aggregate(t=Sum('montant'))['t'] or ZERO
+    regle.short_description = 'Déjà réglé (devise)'
+
+    def reste(self):
+        return self.total_ttc() - self.regle()
+    reste.short_description = 'Reste à payer (devise)'
+
+
+class LigneFacture(models.Model):
+    """Ligne rapprochée d'une réception (module 2), d'une réception de frais logistiques (module 5), ou libre."""
+    facture = models.ForeignKey(FactureFournisseur, on_delete=models.CASCADE, related_name='lignes')
+    ligne_reception = models.ForeignKey('achats.LigneReception', null=True, blank=True, on_delete=models.PROTECT,
+                                        related_name='factures', editable=False)
+    charge = models.ForeignKey('ventes.ChargeLogistique', null=True, blank=True, on_delete=models.PROTECT,
+                               related_name='factures', editable=False)
+    libelle = models.CharField('Désignation', max_length=200)
+    compte = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Compte de charge',
+                               help_text='Lignes libres uniquement (hors réception).')
+    centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Centre de coûts')
+    quantite = models.DecimalField('Quantité facturée', max_digits=12, decimal_places=2, default=1)
+    prix_unitaire = models.DecimalField('Prix unitaire facturé', max_digits=16, decimal_places=2)
+    quantite_attendue = models.DecimalField('Reçu à facturer', max_digits=12, decimal_places=2, null=True, editable=False)
+    prix_attendu = models.DecimalField('Prix commandé', max_digits=16, decimal_places=2, null=True, editable=False)
+
+    class Meta:
+        ordering = ['id']
+
+    def clean(self):
+        if not (self.ligne_reception_id or self.charge_id or self.compte_id):
+            raise ValidationError('Une ligne libre exige un compte de charge.')
+
+    def origine(self):
+        if self.ligne_reception_id:
+            r = self.ligne_reception.reception
+            return f'{r.commande.numero} / {r.numero}'
+        return self.charge.numero if self.charge_id else 'Ligne libre'
+    origine.short_description = 'Commande / réception'
+
+    def montant(self):
+        return (self.quantite * self.prix_unitaire).quantize(CENT)
+    montant.short_description = 'Montant HT'
+
+    def attendu(self):
+        """Montant attendu d'après la commande et la réception (quantité plafonnée au reçu)."""
+        if self.quantite_attendue is None:
+            return self.montant()
+        return (min(self.quantite, self.quantite_attendue) * self.prix_attendu).quantize(CENT)
+    attendu.short_description = 'Attendu (commande × reçu)'
+
+    def ecart(self):
+        return self.montant() - self.attendu()
+    ecart.short_description = 'Écart'
+
+    def hors_tolerance(self):
+        if self.quantite_attendue is None:
+            return False
+        if self.quantite > self.quantite_attendue:
+            return True
+        return abs(self.ecart()) > abs(self.attendu()) * param('TOLERANCE_FACTURE') / 100
+    hors_tolerance.short_description = 'Hors tolérance'
+    hors_tolerance.boolean = True
+
+
+# ---------------------------------------------------------------- Règlements et encaissements
+
+class Reglement(Document):
+    SOUCHE = 'RGL'
+    STATUTS = [('BROUILLON', 'À valider'), ('VALIDE', 'Validé')]
+    facture_fournisseur = models.ForeignKey(FactureFournisseur, null=True, blank=True, on_delete=models.PROTECT,
+                                            related_name='reglements', limit_choices_to={'statut': 'VALIDEE'},
+                                            verbose_name='Facture fournisseur réglée')
+    facture_vente = models.ForeignKey('ventes.FactureVente', null=True, blank=True, on_delete=models.PROTECT,
+                                      related_name='reglements', verbose_name='Facture client encaissée')
+    date = models.DateField('Date')
+    compte_tresorerie = models.ForeignKey(CompteTresorerie, on_delete=models.PROTECT, verbose_name='Compte de trésorerie')
+    mode = models.CharField('Moyen de paiement', max_length=10, choices=Tiers.MODES, default='VIREMENT')
+    montant = models.DecimalField('Montant (devise de la facture)', max_digits=16, decimal_places=2)
+    taux_change = models.DecimalField('Cours du jour (FCFA pour 1 unité)', max_digits=12, decimal_places=4, default=1)
+    reference = models.CharField('Référence de paiement', max_length=40, blank=True)
+    statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
+    ecart_change = models.DecimalField('Écart de change (FCFA)', max_digits=16, decimal_places=2, default=ZERO, editable=False)
+
+    class Meta:
+        verbose_name = 'Règlement / encaissement'
+        verbose_name_plural = 'Règlements et encaissements'
+        ordering = ['-date', '-id']
+
+    def clean(self):
+        if bool(self.facture_fournisseur_id) == bool(self.facture_vente_id):
+            raise ValidationError('Rattachez le règlement à une facture fournisseur ou à une facture client (une seule).')
+        if self.montant is not None and self.montant <= 0:
+            raise ValidationError('Le montant doit être positif.')
+
+    @property
+    def facture(self):
+        return self.facture_fournisseur or self.facture_vente
+
+    def sens(self):
+        return 'Décaissement' if self.facture_fournisseur_id else 'Encaissement'
+    sens.short_description = 'Sens'
+
+    def tiers(self):
+        return self.facture_fournisseur.fournisseur if self.facture_fournisseur_id else self.facture_vente.client
+    tiers.short_description = 'Tiers'
+
+    def devise(self):
+        return self.facture.devise
+    devise.short_description = 'Devise'
+
+
+# ---------------------------------------------------------------- Rapprochement bancaire
+
+class ReleveBancaire(models.Model):
+    compte_tresorerie = models.ForeignKey(CompteTresorerie, on_delete=models.PROTECT, related_name='releves',
+                                          verbose_name='Compte de trésorerie')
+    date_import = models.DateTimeField('Importé le', auto_now_add=True)
+    fichier = models.CharField('Fichier', max_length=150)
+
+    class Meta:
+        verbose_name = 'Relevé bancaire'
+        verbose_name_plural = 'Relevés bancaires'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f'Relevé {self.compte_tresorerie.code} du {self.date_import:%d/%m/%Y}'
+
+    def nb_lignes(self):
+        return self.lignes.count()
+    nb_lignes.short_description = 'Lignes'
+
+    def en_suspens(self):
+        return self.lignes.filter(mouvement__isnull=True).count()
+    en_suspens.short_description = 'En suspens'
+
+
+class LigneReleve(models.Model):
+    releve = models.ForeignKey(ReleveBancaire, on_delete=models.CASCADE, related_name='lignes')
+    date = models.DateField('Date de valeur')
+    libelle = models.CharField('Libellé', max_length=200)
+    reference = models.CharField('Référence', max_length=60, blank=True)
+    montant = models.DecimalField('Montant', max_digits=18, decimal_places=2)
+    mouvement = models.OneToOneField(MouvementTresorerie, null=True, blank=True, on_delete=models.SET_NULL,
+                                     related_name='ligne_releve', verbose_name='Mouvement rapproché')
+    manuel = models.BooleanField('Rapprochement manuel', default=False)
+
+    class Meta:
+        ordering = ['date', 'id']
+
+
+# ---------------------------------------------------------------- Planning de trésorerie
+
+class EcheanceTresorerie(models.Model):
+    """Échéance saisie pour le planning : investissements, emprunts, crédits spots, impôts, autres flux."""
+    RUBRIQUES = [('CHARGES', 'Charges'), ('PRODUITS', 'Produits'), ('INVESTISSEMENT', 'Investissement'),
+                 ('EMPRUNTS', 'Remboursements emprunts'), ('SPOTS', 'Remboursements spots'), ('IMPOTS', 'Impôts et taxes')]
+    rubrique = models.CharField('Rubrique', max_length=15, choices=RUBRIQUES)
+    nature = models.CharField('Nature', max_length=100)
+    date = models.DateField('Échéance')
+    montant = models.DecimalField('Montant (FCFA)', max_digits=18, decimal_places=2,
+                                  help_text='Toujours positif : le sens découle de la rubrique.')
+    realisee = models.BooleanField('Réalisée (ne plus projeter)', default=False)
+
+    class Meta:
+        verbose_name = 'Échéance de trésorerie'
+        verbose_name_plural = 'Échéances de trésorerie (saisies)'
+        ordering = ['date']
+
+    def __str__(self):
+        return f'{self.nature} — {self.date:%d/%m/%Y}'
+
+
+# ---------------------------------------------------------------- Arrêtés et provisions
+
+def _mois_entre(debut, fin):
+    """Nombre de mois couverts, du mois de début au mois de fin inclus."""
+    return (fin.year - debut.year) * 12 + fin.month - debut.month + 1
+
+
+class Regularisation(Document):
+    SOUCHE = 'REG'
+    TYPES = [('CCA', 'Charge constatée d\'avance'), ('PCA', 'Produit constaté d\'avance'),
+             ('CAP', 'Charge à payer'), ('PAR', 'Produit à recevoir')]
+    STATUTS = [('BROUILLON', 'À valider'), ('VALIDE', 'Comptabilisée et extournée')]
+    type = models.CharField('Type', max_length=3, choices=TYPES)
+    date = models.DateField('Date de clôture')
+    libelle = models.CharField('Libellé', max_length=150)
+    compte = models.ForeignKey(Compte, on_delete=models.PROTECT, verbose_name='Compte de charge ou de produit')
+    tiers = models.ForeignKey(Tiers, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Tiers')
+    montant = models.DecimalField('Montant à régulariser', max_digits=16, decimal_places=2, null=True, blank=True,
+                                  help_text='Vide : calculé au prorata de la période couverte restant à courir.')
+    montant_total = models.DecimalField('Montant total de la pièce', max_digits=16, decimal_places=2, null=True, blank=True)
+    periode_debut = models.DateField('Période couverte — du', null=True, blank=True)
+    periode_fin = models.DateField('Période couverte — au', null=True, blank=True)
+    statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
+
+    class Meta:
+        verbose_name = 'Régularisation d\'arrêté'
+        verbose_name_plural = 'Régularisations d\'arrêté (CCA, PCA, CAP, PAR)'
+        ordering = ['-date', '-id']
+
+    def clean(self):
+        if self.montant is None:
+            if not (self.montant_total and self.periode_debut and self.periode_fin):
+                raise ValidationError('Saisissez le montant, ou bien le montant total et la période couverte.')
+            if not self.periode_debut <= self.date < self.periode_fin:
+                raise ValidationError('La date de clôture doit être comprise dans la période couverte.')
+
+    def save(self, *args, **kwargs):
+        if self.montant is None and self.montant_total and self.periode_debut and self.periode_fin:
+            total = _mois_entre(self.periode_debut, self.periode_fin)
+            restants = _mois_entre(self.date, self.periode_fin) - 1
+            self.montant = (self.montant_total * restants / total).quantize(Decimal('1'))
+        super().save(*args, **kwargs)
+
+    def date_extourne(self):
+        return self.date + timedelta(days=1)
+    date_extourne.short_description = 'Extourne le'
+
+
+class PlanPeriodique(models.Model):
+    """Abonnement d'une charge récurrente (§ 8.7.3) ou étalement d'une charge à répartir (§ 8.7.4)."""
+    TYPES = [('ABONNEMENT', 'Abonnement de charge'), ('ETALEMENT', 'Charge à répartir')]
+    type = models.CharField('Type', max_length=10, choices=TYPES)
+    libelle = models.CharField('Libellé', max_length=150)
+    compte = models.ForeignKey(Compte, on_delete=models.PROTECT, verbose_name='Compte de charge',
+                               help_text='Abonnement : la charge abonnée. Étalement : la dotation aux charges à répartir.')
+    montant_total = models.DecimalField('Montant total', max_digits=16, decimal_places=2)
+    nb_periodes = models.PositiveSmallIntegerField('Nombre de mois', default=12)
+    date_debut = models.DateField('Premier mois')
+    solde = models.BooleanField('Soldé', default=False, editable=False)
+
+    class Meta:
+        verbose_name = 'Abonnement / charge à répartir'
+        verbose_name_plural = 'Abonnements et charges à répartir'
+        ordering = ['-date_debut', '-id']
+
+    def __str__(self):
+        return self.libelle
+
+    def quote_part(self):
+        return (self.montant_total / self.nb_periodes).quantize(Decimal('1'))
+    quote_part.short_description = 'Quote-part mensuelle'
+
+    def cumul(self):
+        return self.echeances.aggregate(t=Sum('montant'))['t'] or ZERO
+    cumul.short_description = 'Cumul comptabilisé'
+
+    def reste(self):
+        return self.montant_total - self.cumul()
+    reste.short_description = 'Reste à comptabiliser'
+
+
+class EcheancePlan(models.Model):
+    plan = models.ForeignKey(PlanPeriodique, on_delete=models.CASCADE, related_name='echeances')
+    mois = models.DateField('Mois')
+    montant = models.DecimalField('Montant', max_digits=16, decimal_places=2)
+
+    class Meta:
+        unique_together = [('plan', 'mois')]
+        ordering = ['mois']
+
+
+class Provision(Document):
+    SOUCHE = 'PRV'
+    TYPES = [('RISQUES', 'Provision pour risques et charges'), ('STOCKS', 'Dépréciation des stocks'),
+             ('CREANCES', 'Dépréciation des créances clients')]
+    COMPTES = {'RISQUES': '191', 'STOCKS': '391', 'CREANCES': '491'}
+    STATUTS = [('BROUILLON', 'À valider'), ('DOTEE', 'Dotée'), ('REPRISE', 'Reprise en totalité')]
+    type = models.CharField('Type', max_length=8, choices=TYPES)
+    date = models.DateField('Date de clôture')
+    libelle = models.CharField('Objet', max_length=150)
+    tiers = models.ForeignKey(Tiers, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Tiers concerné')
+    montant = models.DecimalField('Montant doté', max_digits=16, decimal_places=2)
+    repris = models.DecimalField('Montant repris', max_digits=16, decimal_places=2, default=ZERO, editable=False)
+    statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
+
+    class Meta:
+        verbose_name = 'Provision'
+        verbose_name_plural = 'Provisions'
+        ordering = ['-date', '-id']
+
+    def solde(self):
+        return self.montant - self.repris if self.statut != 'BROUILLON' else ZERO
+    solde.short_description = 'Provision restante'
+
+
+def fin_de_mois(d):
+    return d.replace(day=calendar.monthrange(d.year, d.month)[1])

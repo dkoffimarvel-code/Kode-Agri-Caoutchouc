@@ -9,7 +9,8 @@ from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 
-from core.models import (ZERO, ErreurMetier, Parcelle, Tiers, Usine, comptabiliser, entrepot, journaliser, lettrer,
+from core.models import (ZERO, ErreurMetier, Parcelle, Tiers, Usine, comptabiliser, compte_tresorerie, entrepot,
+                         journaliser, lettrer, mouvement_tresorerie,
                          mouvement)
 from .models import (Avance, CommandeAchatFDT, FactureAchatFDT, LignePrime, LigneRetenue, LotFDT, NatureRetenue,
                      OrdrePaiement, PrixApromac, ReceptionFDT, RecuperationAvance, TicketPesee, TypePrime)
@@ -178,8 +179,13 @@ def approuver_avance(avance, user=None, data=None):
     avance.statut = 'APPROUVEE'
     avance.save()
     evt = 'AVANCE_NATURE' if avance.type.nature == 'NATURE' else 'AVANCE'
-    comptabiliser(evt, avance.date, f'Avance {avance.numero} — {avance.tiers.nom}', avance.montant, avance.tiers,
-                  avance.numero)
+    lib = f'Avance {avance.numero} — {avance.tiers.nom}'
+    if evt == 'AVANCE':
+        ct = compte_tresorerie(avance.tiers.mode_reglement)
+        comptabiliser(evt, avance.date, lib, avance.montant, avance.tiers, avance.numero, compte_credit=ct.compte)
+        mouvement_tresorerie(ct, avance.date, lib, avance.numero, -avance.montant)
+    else:
+        comptabiliser(evt, avance.date, lib, avance.montant, avance.tiers, avance.numero)
     journaliser(user, avance, 'Approbation')
 
 
@@ -236,6 +242,8 @@ def generer_receptions_factures(debut, fin, date_compta, user=None):
         r = ReceptionFDT.objects.create(commande=c, date=c.date, lot=lot, poids=c.poids, valeur=c.montant)
         mouvement(c.date, 'FDT', entrepot('FDT', lot.usine), c.poids, c.montant, r.numero,
                   f'Réception {c.tiers.nom} — ticket {c.ticket.numero}', lot=lot)
+        # Réception : stock contre le compte d'attente « biens reçus non facturés » (§ 8.2.3 a).
+        comptabiliser('RECEPTION_FDT', c.date, f'Réception {r.numero} — {c.tiers.nom}', c.montant, c.tiers, r.numero)
         c.ticket.statut = 'RECEPTIONNE'
         c.ticket.save()
         bilan['receptions'] += 1
@@ -288,7 +296,8 @@ def generer_receptions_factures(debut, fin, date_compta, user=None):
         f.net_a_payer = livraisons + primes - recup - retenues          # RG-1.3
         f.save()
         lib = f'Décompte {f.numero} — {tiers.nom}'
-        comptabiliser('FACTURE_FDT', date_compta, lib, livraisons + primes, tiers, f.numero)
+        comptabiliser('FACTURE_FDT', date_compta, lib, livraisons, tiers, f.numero)      # solde l'attente
+        comptabiliser('PRIME_FDT', date_compta, f'Primes — {lib}', primes, tiers, f.numero)
         comptabiliser('RECUP_AVANCE', date_compta, f'Récupération d\'avance — {lib}', recup, tiers, f.numero)
         comptabiliser('RETENUE', date_compta, f'Retenue — {lib}', retenues, tiers, f.numero)
         if f.net_a_payer == 0:
@@ -343,10 +352,14 @@ def executer_ordre(ordre, user=None, data=None):
     """L'exécution comptabilise les règlements et lettre les factures (§ 1.7)."""
     if ordre.statut != 'VALIDE':
         raise ErreurMetier('L\'ordre doit être validé avant exécution.')
+    ct = compte_tresorerie(ordre.mode)
     for f in ordre.factures.select_related('tiers'):
         comptabiliser(f'REGLEMENT_{ordre.mode}', ordre.date, f'Règlement {ordre.numero} — {f.tiers.nom}',
-                      f.net_a_payer, f.tiers, f.numero)
+                      f.net_a_payer, f.tiers, f.numero, compte_credit=ct.compte)
         _solder(f)
+    # Un seul mouvement de trésorerie par ordre groupé : c'est ce que montre le relevé bancaire.
+    mouvement_tresorerie(ct, ordre.date, f'Ordre de paiement {ordre.numero} ({ordre.nb_beneficiaires()} bénéficiaires)',
+                         ordre.numero, -ordre.total())
     ordre.statut = 'EXECUTE'
     ordre.save()
     journaliser(user, ordre, 'Exécution')

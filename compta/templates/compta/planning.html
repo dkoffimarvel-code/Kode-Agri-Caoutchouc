@@ -1,0 +1,16 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Planning de trésorerie{% endblock %}
+{% block contenu %}
+<div class="entete"><div><h1>Planning de trésorerie</h1><p class="sous-titre">Solde prévisionnel projeté à partir des échéances engagées. Seuil d'alerte : {{ seuil|num }} FCFA.</p></div>
+<div class="actions"><a class="btn {% if vue == 'mois' %}primaire{% endif %}" href="?vue=mois">Vue mensuelle</a><a class="btn {% if vue == 'semaine' %}primaire{% endif %}" href="?vue=semaine">Vue hebdomadaire</a></div></div>
+{% if alerte %}<ul class="messages"><li class="error">Alerte : le solde prévisionnel passe sous le seuil sur au moins une période.</li></ul>{% endif %}
+<div class="kpis">{% for c in comptes %}<div class="kpi"><div class="v">{{ c.solde|num }} <small style="font-size:13px">{{ c.devise }}</small></div><div class="l">{{ c.libelle }}</div></div>{% endfor %}</div>
+<div class="tableau"><table><thead><tr><th>Rubrique</th>{% for l in libelles %}<th class="num">{{ l }}</th>{% endfor %}</tr></thead>
+{% for r in rubriques %}<tr style="background:#f3efe4"><td><b>{{ r.libelle }}</b> {% if r.entree %}(encaissements){% else %}(décaissements){% endif %}</td>{% for t in r.totaux %}<td class="num"><b>{% if t %}{{ t|num }}{% endif %}</b></td>{% endfor %}</tr>
+{% for nature, valeurs in r.natures %}<tr><td style="padding-left:28px">{{ nature }}</td>{% for v in valeurs %}<td class="num">{% if v %}{{ v|num }}{% endif %}</td>{% endfor %}</tr>{% endfor %}{% endfor %}
+<tfoot><tr><td>Flux net de la période</td>{% for v in net %}<td class="num">{{ v|num }}</td>{% endfor %}</tr>
+<tr><td>Solde prévisionnel cumulé (départ : {{ initial|num }})</td>{% for s, bas in soldes %}<td class="num">{% if bas %}<span class="badge ko">{{ s|num }}</span>{% else %}{{ s|num }}{% endif %}</td>{% endfor %}</tr></tfoot></table></div>
+<p class="note">Les rubriques Investissement, Emprunts, Spots et Impôts sont alimentées par les <a href="/e/echeances-tresorerie/">échéances saisies</a>.</p>
+<h2>Position de change</h2><div class="tableau"><table><thead><tr><th>Devise</th><th class="num">À encaisser</th><th class="num">Trésorerie en devise</th><th class="num">À payer</th><th class="num">Position nette</th></tr></thead>
+{% for p in positions %}<tr><td>{{ p.devise }}</td><td class="num">{{ p.a_recevoir|num }}</td><td class="num">{{ p.tresorerie|num }}</td><td class="num">{{ p.a_payer|num }}</td><td class="num"><b>{{ p.nette|num }}</b></td></tr>
+{% empty %}<tr><td colspan="5" class="vide">Aucune exposition en devise.</td></tr>{% endfor %}</table></div>
+{% endblock %}

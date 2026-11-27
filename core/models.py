@@ -52,6 +52,13 @@ PARAMS_DEFAUT = {
     'TARIF_VOYAGE_BITRAIN': ('Tarif voyage bi-train (FCFA)', '250000'),
     'MODE_INVENTAIRE': ('Mode d\'inventaire des achats stockés (PERMANENT ou INTERMITTENT)', 'PERMANENT'),
     'PIECES_IMPORT_OBLIGATOIRES': ('Pièces jointes exigées pour valider un dossier d\'import', '1'),
+    'TAUX_TVA': ('Taux de TVA local (%)', '18'),
+    'TOLERANCE_FACTURE': ('Tolérance d\'écart facture / réception (%)', '2'),
+    'TOLERANCE_RAPPROCHEMENT': ('Tolérance de montant au rapprochement bancaire (FCFA)', '0'),
+    'JOURS_RAPPROCHEMENT': ('Écart de date toléré au rapprochement bancaire (jours)', '5'),
+    'SEUIL_TRESORERIE': ('Seuil d\'alerte du solde prévisionnel de trésorerie (FCFA)', '5000000'),
+    'DELAI_PAIEMENT': ('Délai de paiement par défaut (jours)', '30'),
+    'DATE_VERROU': ('Période verrouillée jusqu\'au (AAAA-MM-JJ, vide : aucune)', ''),
     'EXTENSIONS_PIECES': ('Formats de pièces jointes acceptés', 'pdf,jpg,jpeg,png,doc,docx,xls,xlsx,csv'),
 }
 
@@ -530,7 +537,7 @@ class Journal(models.Model):
 class RegleComptable(models.Model):
     EVENEMENTS = [
         ('AVANCE', 'Octroi d\'avance (numéraire)'), ('AVANCE_NATURE', 'Octroi d\'avance en nature'),
-        ('FACTURE_FDT', 'Réception et facturation du fond de tasse'),
+        ('FACTURE_FDT', 'Facture d\'achat du fond de tasse (décompte)'),
         ('RECUP_AVANCE', 'Récupération d\'avance'), ('RETENUE', 'Retenue coopérative'),
         ('REGLEMENT_VIREMENT', 'Règlement par virement'), ('REGLEMENT_CHEQUE', 'Règlement par chèque'),
         ('REGLEMENT_CAISSE', 'Règlement par caisse'), ('REGLEMENT_MOBILE', 'Règlement par mobile money'),
@@ -542,6 +549,8 @@ class RegleComptable(models.Model):
         ('RECEPTION_ACHAT', 'Réception d\'achat de frais généraux (biens reçus non facturés)'),
         ('SORTIE_MAGASIN', 'Sortie de stock magasin (consommation)'),
         ('ECART_INVENTAIRE', 'Écart d\'inventaire'),
+        ('RECEPTION_FDT', 'Réception du fond de tasse (biens reçus non facturés)'),
+        ('PRIME_FDT', 'Primes acquises ventilées sur le coût du fond de tasse'),
     ]
     evenement = models.CharField('Événement de gestion', max_length=20, choices=EVENEMENTS, unique=True)
     journal = models.ForeignKey(Journal, on_delete=models.PROTECT, verbose_name='Journal')
@@ -602,30 +611,58 @@ class LigneEcriture(models.Model):
     libelle.short_description = 'Libellé'
 
 
+def verifier_periode(d):
+    """Refuse toute écriture datée dans une période verrouillée (clôture)."""
+    verrou = param_texte('DATE_VERROU')
+    if verrou and d <= date_type.fromisoformat(verrou):
+        raise ErreurMetier(f'La période est verrouillée jusqu\'au {date_type.fromisoformat(verrou):%d/%m/%Y} : '
+                           f'aucune écriture ne peut être datée du {d:%d/%m/%Y}.')
+
+
+def compte(numero):
+    if isinstance(numero, Compte):
+        return numero
+    try:
+        return Compte.objects.get(numero=numero)
+    except Compte.DoesNotExist:
+        raise ErreurMetier(f'Le compte {numero} n\'existe pas au plan comptable.')
+
+
+def ecrire(journal, d, libelle, lignes, piece=''):
+    """Écriture à plusieurs lignes : [(compte, tiers, débit, crédit)]. Les lignes nulles sont ignorées."""
+    verifier_periode(d)
+    lignes = [(compte(c), t, Decimal(db).quantize(Decimal('0.01')), Decimal(cr).quantize(Decimal('0.01')))
+              for c, t, db, cr in lignes]
+    lignes = [l for l in lignes if l[2] or l[3]]
+    if not lignes:
+        return None
+    if sum(l[2] for l in lignes) != sum(l[3] for l in lignes):
+        raise ErreurMetier(f'Écriture déséquilibrée : {libelle}.')
+    if not isinstance(journal, Journal):
+        journal = Journal.objects.get(code=journal)
+    e = Ecriture.objects.create(journal=journal, date=d, libelle=libelle, piece=piece)
+    LigneEcriture.objects.bulk_create([LigneEcriture(ecriture=e, compte=c, tiers=t, debit=db, credit=cr)
+                                       for c, t, db, cr in lignes])
+    return e
+
+
 def comptabiliser(evenement, d, libelle, montant, tiers=None, piece='', compte_debit=None, compte_credit=None):
     """Génère l'écriture d'un événement de gestion d'après sa règle paramétrée (RG-1.1).
 
-    Les comptes de la règle peuvent être remplacés par ceux de la catégorie d'articles ; un montant
+    Les comptes de la règle peuvent être remplacés (catégorie d'articles, compte de trésorerie) ; un montant
     négatif inverse le sens de l'écriture.
     """
     montant = Decimal(montant).quantize(Decimal('0.01'))
     if montant == 0:
         return None
-    if montant < 0:
-        montant, inverse = -montant, True
-    else:
-        inverse = False
     try:
         r = RegleComptable.objects.select_related('journal').get(evenement=evenement)
     except RegleComptable.DoesNotExist:
         raise ErreurMetier(f'Aucune règle de comptabilisation pour « {dict(RegleComptable.EVENEMENTS)[evenement]} ».')
-    e = Ecriture.objects.create(journal=r.journal, date=d, libelle=libelle, piece=piece)
-    d_, c_ = (ZERO, montant) if inverse else (montant, ZERO)
-    LigneEcriture.objects.create(ecriture=e, compte=compte_debit or r.compte_debit, debit=d_, credit=c_,
-                                 tiers=tiers if r.tiers_au_debit else None)
-    LigneEcriture.objects.create(ecriture=e, compte=compte_credit or r.compte_credit, debit=c_, credit=d_,
-                                 tiers=tiers if r.tiers_au_credit else None)
-    return e
+    d_, c_ = (ZERO, -montant) if montant < 0 else (montant, ZERO)
+    return ecrire(r.journal, d, libelle, [
+        (compte_debit or r.compte_debit, tiers if r.tiers_au_debit else None, d_, c_),
+        (compte_credit or r.compte_credit, tiers if r.tiers_au_credit else None, c_, d_)], piece)
 
 
 def lettrer(tiers, piece):
@@ -685,3 +722,75 @@ class PieceJointe(models.Model):
     @staticmethod
     def de(obj):
         return PieceJointe.objects.filter(objet_type=obj._meta.label, objet_id=obj.pk)
+
+
+# ---------------------------------------------------------------- Trésorerie
+
+class CompteTresorerie(models.Model):
+    TYPES = [('CAISSE', 'Caisse'), ('BANQUE', 'Compte bancaire'), ('MOBILE', 'Mobile money')]
+    code = models.CharField('Code', max_length=20, unique=True)
+    libelle = models.CharField('Libellé', max_length=100)
+    type = models.CharField('Type', max_length=8, choices=TYPES)
+    compte = models.ForeignKey(Compte, on_delete=models.PROTECT, verbose_name='Compte général')
+    devise = models.CharField('Devise', max_length=3, default='XOF')
+    solde_initial = models.DecimalField('Solde initial', max_digits=18, decimal_places=2, default=ZERO)
+    mode_defaut = models.CharField('Compte par défaut pour le mode de règlement', max_length=10, choices=Tiers.MODES,
+                                   blank=True)
+    actif = models.BooleanField('Actif', default=True)
+
+    class Meta:
+        verbose_name = 'Compte de trésorerie'
+        verbose_name_plural = 'Comptes de caisse et de banque'
+        ordering = ['code']
+
+    def __str__(self):
+        return f'{self.code} — {self.libelle} ({self.devise})'
+
+    def solde(self):
+        return self.solde_initial + (self.mouvements.aggregate(t=Sum('montant'))['t'] or ZERO)
+    solde.short_description = 'Solde'
+
+    def contre_valeur(self):
+        return self.solde_initial * (ZERO if self.devise != 'XOF' else 1) + \
+            (self.mouvements.aggregate(t=Sum('contre_valeur'))['t'] or ZERO)
+
+    def non_rapproche(self):
+        return self.mouvements.filter(ligne_releve__isnull=True).count()
+    non_rapproche.short_description = 'Mouvements non rapprochés'
+
+
+def compte_tresorerie(mode):
+    ct = CompteTresorerie.objects.filter(mode_defaut=mode, actif=True).first()
+    if not ct and mode == 'CHEQUE':          # les chèques sont tirés sur le compte bancaire d'exploitation
+        ct = CompteTresorerie.objects.filter(mode_defaut='VIREMENT', actif=True).first()
+    if not ct:
+        raise ErreurMetier(f'Aucun compte de trésorerie par défaut pour le mode « {dict(Tiers.MODES)[mode]} ».')
+    return ct
+
+
+class MouvementTresorerie(models.Model):
+    compte_tresorerie = models.ForeignKey(CompteTresorerie, on_delete=models.PROTECT, related_name='mouvements',
+                                          verbose_name='Compte de trésorerie')
+    date = models.DateField('Date')
+    libelle = models.CharField('Libellé', max_length=150)
+    reference = models.CharField('Référence de paiement', max_length=40)
+    montant = models.DecimalField('Montant (devise du compte)', max_digits=18, decimal_places=2)
+    contre_valeur = models.DecimalField('Contre-valeur (FCFA)', max_digits=18, decimal_places=2)
+
+    class Meta:
+        verbose_name = 'Mouvement de trésorerie'
+        verbose_name_plural = 'Mouvements de trésorerie'
+        ordering = ['-date', '-id']
+
+    def __str__(self):
+        return f'{self.reference} {self.montant}'
+
+    def rapproche(self):
+        return hasattr(self, 'ligne_releve')
+    rapproche.short_description = 'Rapproché'
+    rapproche.boolean = True
+
+
+def mouvement_tresorerie(ct, d, libelle, reference, montant, contre_valeur=None):
+    return MouvementTresorerie.objects.create(compte_tresorerie=ct, date=d, libelle=libelle, reference=reference,
+                                              montant=montant, contre_valeur=montant if contre_valeur is None else contre_valeur)

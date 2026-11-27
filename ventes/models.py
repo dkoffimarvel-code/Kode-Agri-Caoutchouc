@@ -439,6 +439,20 @@ class FactureVente(Document):
     montant_devise = models.DecimalField('Montant (devise)', max_digits=16, decimal_places=2)
     taux_change = models.DecimalField('Taux de change', max_digits=12, decimal_places=4)
     montant_fcfa = models.DecimalField('Montant (FCFA)', max_digits=18, decimal_places=2)
+    echeance = models.DateField('Échéance', null=True, blank=True)
+
+    def encaisse(self):
+        return self.reglements.filter(statut='VALIDE').aggregate(t=Sum('montant'))['t'] or ZERO
+    encaisse.short_description = 'Encaissé (devise)'
+
+    def reste(self):
+        return self.montant_devise - self.encaisse()
+    reste.short_description = 'Reste à encaisser (devise)'
+
+    def soldee(self):
+        return self.reste() <= 0
+    soldee.short_description = 'Soldée'
+    soldee.boolean = True
 
     class Meta:
         verbose_name = 'Facture export'

@@ -1,0 +1,12 @@
+{% load kode %}
+<h2>Lignes du relevé</h2>
+<div class="tableau"><table><thead><tr><th>Date de valeur</th><th>Libellé</th><th>Référence</th><th class="num">Montant</th><th>Mouvement rapproché</th><th></th></tr></thead>
+{% for l, proches in lignes_releve %}<tr><td>{{ l.date|date:'d/m/Y' }}</td><td>{{ l.libelle }}</td><td>{{ l.reference }}</td><td class="num">{{ l.montant|num }}</td>
+{% if l.mouvement %}<td><span class="badge ok">Rapproché{% if l.manuel %} (manuel){% endif %}</span> {{ l.mouvement.reference }} — {{ l.mouvement.libelle }} du {{ l.mouvement.date|date:'d/m/Y' }}</td>
+<td>{% if peut_agir %}<form method="post" action="{% url 'releve_action' l.pk 'annuler' %}">{% csrf_token %}<button class="btn petit">Annuler</button></form>{% endif %}</td>
+{% else %}<td><span class="badge attente">En suspens</span></td><td>{% if peut_agir %}<form method="post" action="{% url 'releve_action' l.pk 'associer' %}" class="actions">{% csrf_token %}
+<select name="mouvement" required><option value="">— mouvement à associer —</option>
+{% for m in proches %}<option value="{{ m.pk }}">★ {{ m.date|date:'d/m' }} · {{ m.reference }} · {{ m.montant|num }}</option>{% endfor %}
+{% for m in libres %}{% if m not in proches %}<option value="{{ m.pk }}">{{ m.date|date:'d/m' }} · {{ m.reference }} · {{ m.montant|num }}</option>{% endif %}{% endfor %}</select>
+<button class="btn petit">Associer</button></form>{% endif %}</td>{% endif %}</tr>{% endfor %}</table></div>
+<p class="note">Aucun écart n'est comptabilisé automatiquement : une ligne en suspens le reste jusqu'à son traitement (RG-8.5). ★ : montant et date compatibles.</p>

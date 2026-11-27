@@ -1,0 +1,8 @@
+{% extends 'base.html' %}{% block titre %}Import d'un relevé bancaire{% endblock %}
+{% block contenu %}
+<h1>Import d'un relevé bancaire</h1><p class="sous-titre">Fichier CSV à quatre colonnes : Date ; Libellé ; Référence ; Montant (négatif pour un débit). Le rapprochement automatique est lancé à l'import ; les lignes sans correspondance sûre restent en suspens.</p>
+<form method="post" enctype="multipart/form-data" class="carte">{% csrf_token %}<div class="formulaire">
+<div><label>Compte de trésorerie</label><select name="compte" required>{% for c in comptes %}<option value="{{ c.pk }}">{{ c }}</option>{% endfor %}</select></div>
+<div><label>Fichier du relevé</label><input type="file" name="fichier" accept=".csv,.txt" required></div></div>
+<button class="btn primaire" style="margin-top:14px">Importer et rapprocher</button></form>
+{% endblock %}

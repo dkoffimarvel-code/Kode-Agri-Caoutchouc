@@ -259,8 +259,6 @@ class Charges(Ressource):
     colonnes = ('numero', 'date', 'type', 'tiers', 'sous_contrat', 'voyage', 'libelle', 'montant', 'statut')
     filtres = ('statut', 'type')
     sections = [('', ['numero', 'date', 'type', 'tiers', 'sous_contrat', 'voyage', 'libelle', 'montant', 'statut'])]
-    actions = [Action('facturer', 'Marquer facturée (facture originale reçue)', s.facturer_charge,
-                      lambda c: c.statut == 'A_FACTURER', style='primaire')]
     roles = [COMPTA]
     lecteurs = [LOG]
 
@@ -270,10 +268,20 @@ class FacturesExport(Ressource):
     modele = FactureVente
     slug = 'factures-export'
     groupe = G
-    colonnes = ('numero', 'date', 'client', 'sous_contrat', 'poids', 'montant_devise', 'devise', 'taux_change', 'montant_fcfa')
-    sections = [('', ['numero', 'date', 'client', 'sous_contrat', 'poids', 'montant_devise', 'devise', 'taux_change', 'montant_fcfa'])]
+    colonnes = ('numero', 'date', 'client', 'sous_contrat', 'poids', 'montant_devise', 'devise', 'montant_fcfa', 'echeance',
+                'reste', 'soldee')
+    champs = ['echeance']
+    sections = [('', ['numero', 'date', 'client', 'sous_contrat', 'poids', 'montant_devise', 'devise', 'taux_change',
+                      'montant_fcfa', 'echeance', 'encaisse', 'reste', 'soldee'])]
+    lignes = [Lignes('Encaissements', 'reglements', ('numero', 'date', 'compte_tresorerie', 'montant', 'taux_change',
+                                                     'ecart_change', 'statut'))]
+    creation = False
     roles = [COMPTA]
     lecteurs = [LOG]
 
     def liens(self, obj):
-        return [('Imprimer la facture', reverse('facture_export', args=[obj.pk]))]
+        liens = [('Imprimer la facture', reverse('facture_export', args=[obj.pk]))]
+        if not obj.soldee():
+            liens.append(('Encaisser', reverse('creer', args=['reglements']) +
+                          f'?facture_vente={obj.pk}&montant={obj.reste()}&taux_change={obj.taux_change}'))
+        return liens

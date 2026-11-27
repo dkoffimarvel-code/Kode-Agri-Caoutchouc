@@ -411,7 +411,8 @@ def facturer_sous_contrat(sc, user=None, data=None):
     d = _date(data)
     f = FactureVente.objects.create(sous_contrat=sc, client=sc.client(), date=d, poids=poids, devise=sc.devise(),
                                     montant_devise=montant, taux_change=sc.taux_change,
-                                    montant_fcfa=(montant * sc.taux_change).quantize(Decimal('1')))
+                                    montant_fcfa=(montant * sc.taux_change).quantize(Decimal('1')),
+                                    echeance=d + timedelta(days=int(param('DELAI_PAIEMENT'))))
     comptabiliser('FACTURE_VENTE', d, f'Facture export {f.numero} — {f.client.nom}', f.montant_fcfa, f.client, f.numero)
     sc.statut = 'FACTURE'
     sc.save()

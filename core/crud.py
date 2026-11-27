@@ -18,7 +18,7 @@ from .models import Historique, PieceJointe, journaliser, param_texte
 REGISTRE = {}        # slug -> Ressource
 PAR_MODELE = {}      # modèle -> Ressource
 PAGES = []           # pages hors ressources : (groupe, titre, nom d'URL, rôles)
-GROUPES = ['Planteurs et coopératives', 'Achats et stock', 'Production', 'Qualité', 'Logistique et vente', 'Stock et comptabilité',
+GROUPES = ['Planteurs et coopératives', 'Achats et stock', 'Production', 'Qualité', 'Logistique et vente', 'Comptabilité et trésorerie', 'Stock et comptabilité',
            'Paramétrage']
 
 
@@ -26,6 +26,15 @@ class Action:
     def __init__(self, code, libelle, fn, visible=None, champs=(), style='', confirmer='', roles=None):
         self.code, self.libelle, self.fn, self.visible = code, libelle, fn, visible
         self.champs, self.style, self.confirmer, self.roles = champs, style, confirmer, roles
+
+
+class Choix:
+    """Liste de choix évaluée à l'affichage (pour un champ d'action alimenté par la base)."""
+    def __init__(self, fn):
+        self.fn = fn
+
+    def __iter__(self):
+        return iter(self.fn())
 
 
 class Lignes:

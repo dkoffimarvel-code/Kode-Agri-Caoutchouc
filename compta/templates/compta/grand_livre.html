@@ -1,0 +1,7 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Grand livre {{ compte.numero }}{% endblock %}
+{% block contenu %}
+<p class="note" style="margin:0"><a href="{% url 'balance' %}">Balance générale</a></p><h1>Grand livre — {{ compte }}</h1>
+<div class="tableau"><table><thead><tr><th>Date</th><th>Pièce</th><th>Écriture</th><th>Libellé</th><th>Tiers</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th><th>Lettrage</th></tr></thead>
+{% for l, solde in lignes %}<tr><td>{{ l.ecriture.date|date:'d/m/Y' }}</td><td>{{ l.ecriture.piece }}</td><td>{% lien l.ecriture %}</td><td>{{ l.ecriture.libelle }}</td><td>{{ l.tiers.nom }}</td><td class="num">{% if l.debit %}{{ l.debit|num }}{% endif %}</td><td class="num">{% if l.credit %}{{ l.credit|num }}{% endif %}</td><td class="num">{{ solde|num }}</td><td>{{ l.lettrage }}</td></tr>
+{% empty %}<tr><td colspan="9" class="vide">Aucun mouvement.</td></tr>{% endfor %}</table></div>
+{% endblock %}

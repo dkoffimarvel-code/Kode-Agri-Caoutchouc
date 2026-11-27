@@ -10,9 +10,9 @@ scénario A du cahier — de la pesée du planteur au conteneur embarqué :
 | Module 2 — Achats et stock | Articles et catégories de frais généraux, centres de coûts, demandes d'achat, appels d'offres avec tableau comparatif, commandes, réceptions partielles et bons de réception de travaux, dossiers d'import avec ventilation des frais d'approche, transferts, bons de sortie magasin, inventaires, pièces jointes, inventaire permanent ou intermittent, journal analytique |
 | Module 4 — Production et qualité | OF de mélange, de production et d'essai, paniers, colis sérialisés de 1 260 kg, consommation au DRC de référence et magasin « Écart DRC », laboratoire et classement TSR10 / TSR20 / OFFSPECS, déclassement, reconditionnement, clôture et coût de revient, contrôles qualité |
 | Module 5 — Logistique et vente | Contrats Spot / Long terme, sous-contrats, ordres de voyage et conteneurs, empotage, contrôle à libération, bon d'expédition, transfert au port, départ navire, DUS et parafiscalité, facture export, clôture documentaire |
-| Comptabilité (partiel) | Écritures générées automatiquement d'après des règles paramétrables, compte courant apporteur |
+| Module 8 — Comptabilité et finance | Écritures automatiques par règles paramétrables, compte d'attente « biens reçus non facturés », facture fournisseur sur réception avec rapprochement à trois niveaux et TVA selon la position fiscale, règlements et encaissements avec écarts de change, comptes de caisse et de banque, rapprochement bancaire, planning de trésorerie mensuel et hebdomadaire, position de change, régularisations avec extourne automatique, abonnements, charges à répartir, provisions, verrou de période, balance générale, grand livre, balance âgée clients |
 
-Restent à développer : modules 3, 6, 7, 9, 10, 11 et le reste du module 8 (dont la facturation des réceptions d'achat).
+Restent à développer : modules 3, 6, 7, 9, 10 et 11. Dans le module 8, les immobilisations (§ 8.4) et les notes de frais (§ 8.5.2) attendent les modules 3 et 6.
 
 ## Démarrage
 
@@ -24,8 +24,8 @@ python manage.py runserver
 ```
 
 Puis ouvrir http://localhost:8000. Comptes de démonstration (mot de passe `kode2026`) : `admin`, `collecte`,
-`production`, `labo`, `logistique`, `magasin`, `compta`, `dg`, `achats`, `magasinier`. Un fichier de pesées prêt à importer est
-créé dans `exemples/pesees_a_importer.csv`.
+`production`, `labo`, `logistique`, `magasin`, `compta`, `dg`, `achats`, `magasinier`. Deux fichiers d'essai sont créés dans `exemples/` :
+`pesees_a_importer.csv` (pont-bascule) et `releve_bancaire.csv` (rapprochement bancaire).
 
 Sans `--demo`, seule la base de paramétrage est créée (souches, articles, comptes, grille des grades…).
 En production : définir `KODE_SECRET_KEY`, `KODE_DEBUG=0`, `KODE_HOSTS` et les variables `KODE_DB_*` (PostgreSQL).
@@ -59,3 +59,15 @@ python manage.py test
   le module 9 (contrôle de gestion) les exploitera. En inventaire intermittent, ils sont marqués « déversement direct ».
 - **Mode d'inventaire** : paramètre général `MODE_INVENTAIRE` (PERMANENT ou INTERMITTENT) ; il ne concerne que les
   achats stockés, pas le fond de tasse ni les produits finis.
+- **Numéros de compte** : indicatifs, comme le prévoit le cahier (§ 8.1.1) ; ils sont à caler sur le plan SYSCOHADA
+  de l'entreprise dans Paramétrage → Comptes généraux et Règles de comptabilisation. Quelques schémas du module 8
+  (TVA, écarts sur achats, change, régularisations, provisions) utilisent des numéros fixés dans `compta/services.py`.
+- **Tolérance du rapprochement facture** : 2 % par ligne (paramètre) ; une quantité facturée supérieure au reçu est
+  toujours mise en attente de contrôle. L'écart accepté est porté au compte « écarts sur achats ».
+- **Frais d'approche d'un import** : la facture du transitaire se saisit en ligne libre sur le compte d'attente 4081.
+- **Rapprochement bancaire** : une ligne n'est rapprochée seule que si la référence concorde, ou si un unique
+  mouvement correspond en montant et en date ; sinon elle reste en suspens (RG-8.5).
+- **Planning de trésorerie** : décomptes fond de tasse, factures fournisseurs, réceptions non facturées, factures
+  export et sous-contrats non facturés sont projetés automatiquement ; investissements, emprunts, crédits spots et
+  impôts se saisissent en échéances.
+- **Ventes locales avec TVA collectée** : non traitées, le cahier ne décrivant que des ventes export.

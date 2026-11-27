@@ -36,6 +36,8 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('EQC', 'Équivalent conteneur / expédition', 'EXP-', 'AAAA', 4, 'ANNUELLE'),
     ('RCL', 'Réception de frais logistiques', 'RCL-', 'AAAA', 4, 'ANNUELLE'),
     ('FEX', 'Facture export', 'FEX-', 'AAAA', 4, 'ANNUELLE'),
+    ('FF', 'Facture fournisseur', 'FF-', 'AAAA', 4, 'ANNUELLE'), ('RGL', 'Règlement / encaissement', 'RGL-', 'AAAA', 5, 'ANNUELLE'),
+    ('REG', 'Régularisation d\'arrêté', 'REG-', 'AAAA', 4, 'ANNUELLE'), ('PRV', 'Provision', 'PRV-', 'AAAA', 4, 'ANNUELLE'),
     ('DA', 'Demande d\'achat', 'DA-', 'AAAA', 4, 'ANNUELLE'), ('CDA', 'Commande d\'achat frais généraux', 'CDA-', 'AAAA', 4, 'ANNUELLE'),
     ('RCP', 'Réception frais généraux', 'RCP-', 'AAAA', 4, 'ANNUELLE'), ('IMP', 'Dossier d\'import', 'IMP-', 'AAAA', 4, 'ANNUELLE'),
     ('TRF', 'Transfert de stock', 'TRF-', 'AAAA', 4, 'ANNUELLE'), ('BSM', 'Bon de sortie magasin', 'BSM-', 'AAAA', 4, 'ANNUELLE'),
@@ -53,10 +55,19 @@ COMPTES = [('321', 'Stock de fond de tasse'), ('322', 'Stock d\'intrants'), ('36
            ('6033', 'Variation des stocks d\'autres approvisionnements'), ('6041', 'Achats de matières consommables'),
            ('6042', 'Achats de pièces de rechange'), ('6043', 'Achats d\'emballages'), ('605', 'Autres achats non stockés'),
            ('624', 'Entretien, réparations et travaux'),
+           ('4012', 'Fournisseurs de frais généraux'), ('4082', 'Charges à payer'), ('4086', 'Charges à payer sur abonnement'),
+           ('4181', 'Clients — factures à établir'), ('4452', 'TVA récupérable sur achats'), ('476', 'Charges constatées d\'avance'),
+           ('477', 'Produits constatés d\'avance'), ('5212', 'Banque — compte en devises (USD)'),
+           ('191', 'Provisions pour risques et charges'), ('2021', 'Charges à répartir sur plusieurs exercices'),
+           ('391', 'Dépréciation des stocks'), ('491', 'Dépréciation des comptes clients'),
+           ('6058', 'Écarts sur achats'), ('625', 'Primes d\'assurance'), ('676', 'Pertes de change'),
+           ('6811', 'Dotations aux charges à répartir'), ('6911', 'Dotations aux provisions'),
+           ('776', 'Gains de change'), ('791', 'Reprises de provisions'),
            ('7078', 'Retenues coopératives'), ('736', 'Variation des stocks de produits finis')]
 REGLES = [  # événement, journal, débit, crédit, tiers au débit, tiers au crédit
     ('AVANCE', 'TRE', '4091', '521', True, False), ('AVANCE_NATURE', 'OD', '4091', '322', True, False),
-    ('FACTURE_FDT', 'ACH', '321', '4011', False, True), ('RECUP_AVANCE', 'ACH', '4011', '4091', True, True),
+    ('RECEPTION_FDT', 'ACH', '321', '4081', False, True), ('FACTURE_FDT', 'ACH', '4081', '4011', True, True),
+    ('PRIME_FDT', 'ACH', '321', '4011', False, True), ('RECUP_AVANCE', 'ACH', '4011', '4091', True, True),
     ('RETENUE', 'ACH', '4011', '7078', True, False), ('REGLEMENT_VIREMENT', 'TRE', '4011', '521', True, False),
     ('REGLEMENT_CHEQUE', 'TRE', '4011', '521', True, False), ('REGLEMENT_CAISSE', 'TRE', '4011', '571', True, False),
     ('REGLEMENT_MOBILE', 'TRE', '4011', '5215', True, False), ('CONSO_FDT', 'STK', '6032', '321', False, False),
@@ -145,6 +156,13 @@ class Command(BaseCommand):
             CategorieArticle.objects.get_or_create(code=code, defaults=dict(
                 libelle=lib, type_achat=type_, compte_stock=c(stock_) if stock_ else None, compte_charge=c(charge),
                 compte_variation=c('6033') if stock_ else None, centre_cout=CentreCout.objects.filter(code=centre).first()))
+        from core.models import CompteTresorerie
+        for code, lib, type_, num, devise, mode in (('CAISSE', 'Caisse principale', 'CAISSE', '571', 'XOF', 'CAISSE'),
+                                                    ('BQ-XOF', 'Banque — compte d\'exploitation', 'BANQUE', '521', 'XOF', 'VIREMENT'),
+                                                    ('BQ-USD', 'Banque — compte en devises', 'BANQUE', '5212', 'USD', ''),
+                                                    ('MOMO', 'Mobile money', 'MOBILE', '5215', 'XOF', 'MOBILE')):
+            CompteTresorerie.objects.get_or_create(code=code, defaults=dict(libelle=lib, type=type_, compte=c(num),
+                                                                            devise=devise, mode_defaut=mode))
         for evt, journal, debit, credit, td, tc in REGLES:
             RegleComptable.objects.get_or_create(evenement=evt, defaults=dict(
                 journal=Journal.objects.get(code=journal), compte_debit=Compte.objects.get(numero=debit),
@@ -327,6 +345,7 @@ class Command(BaseCommand):
         vs.ajouter_colis(eq, [c.id for c in vs.colis_eligibles(eq)[:16]], admin)
 
         self.demo_achats(admin, mdp, transitaire, auj)
+        self.demo_compta(admin, auj, exemples)
         self.stdout.write(self.style.SUCCESS(
             f'Données de démonstration créées. Comptes (mot de passe « {mdp} ») : admin, collecte, production, labo, '
             f'logistique, magasin, compta, dg, achats, magasinier.\nFichier de pesées à importer : {exemples / "pesees_a_importer.csv"}'))
@@ -402,3 +421,32 @@ class Command(BaseCommand):
         for nature, lib, montant in (('TRANSPORT', 'Fret maritime Port Klang — Abidjan', 620000),
                                      ('DOUANE', 'Droits et taxes', 410000), ('ASSURANCE', 'Assurance transport', 45000)):
             FraisApproche.objects.create(dossier=dossier, nature=nature, libelle=lib, montant=montant)
+
+    def demo_compta(self, admin, auj, exemples):
+        from compta import services as cs
+        from compta.models import EcheanceTresorerie, PlanPeriodique
+        from core.models import CompteTresorerie, MouvementTresorerie
+        CompteTresorerie.objects.filter(code='BQ-XOF').update(solde_initial=42000000)
+        CompteTresorerie.objects.filter(code='CAISSE').update(solde_initial=1500000)
+        CompteTresorerie.objects.filter(code='MOMO').update(solde_initial=3000000)
+        # Facture sur réception : la livraison partielle de CFAO, avec un léger écart de prix dans la tolérance.
+        cfao = Tiers.objects.get(nom='CFAO Équipement')
+        lignes, _ = cs.a_facturer(cfao)
+        f = cs.creer_facture(cfao, 'CFAO-2611-0457', auj - timedelta(days=2), [l['lr'].pk for l in lignes], user=admin)
+        ligne = f.lignes.first()
+        ligne.prix_unitaire += 150
+        ligne.save()
+        cs.valider_facture(f, admin)
+        PlanPeriodique.objects.create(type='ABONNEMENT', libelle='Assurance usine', compte=Compte.objects.get(numero='625'),
+                                      montant_total=1200000, nb_periodes=12, date_debut=auj.replace(month=1, day=1))
+        for rubrique, nature, jours, montant in (('EMPRUNTS', 'Emprunt d\'équipement — échéance trimestrielle', 20, 12500000),
+                                                 ('SPOTS', 'Crédit de campagne — remboursement', 45, 20000000),
+                                                 ('IMPOTS', 'TVA et acompte d\'impôt', 18, 4200000),
+                                                 ('INVESTISSEMENT', 'Second séchoir — acompte', 75, 30000000)):
+            EcheanceTresorerie.objects.create(rubrique=rubrique, nature=nature, date=auj + timedelta(days=jours), montant=montant)
+        # Relevé bancaire d'exemple : l'avance versée s'y retrouve, les frais bancaires resteront en suspens.
+        lignes = ['Date;Libellé;Référence;Montant']
+        for m in MouvementTresorerie.objects.filter(compte_tresorerie__code='BQ-XOF'):
+            lignes.append(f'{m.date + timedelta(days=1):%d/%m/%Y};VIREMENT EMIS {m.reference};{m.reference};{m.montant:.0f}')
+        lignes.append(f'{auj:%d/%m/%Y};FRAIS DE TENUE DE COMPTE;;-18500')
+        (exemples / 'releve_bancaire.csv').write_text('\ufeff' + '\n'.join(lignes) + '\n', encoding='utf-8')
