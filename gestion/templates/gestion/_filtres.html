@@ -1,0 +1,11 @@
+{% load kode %}<form class="filtres" method="get">
+{% if budgets %}<select name="budget" onchange="this.form.submit()">{% for b in budgets %}<option value="{{ b.pk|id }}" {% if b == budget %}selected{% endif %}>{{ b.numero }} — {{ b.libelle }}{% if b.reference %} (référence){% endif %}</option>{% endfor %}</select>
+{% else %}<select name="annee" onchange="this.form.submit()">{% for a in f.options.annees %}<option value="{{ a|id }}" {% if a == f.annee %}selected{% endif %}>{{ a|id }}</option>{% endfor %}</select>{% endif %}
+<select name="mois" onchange="this.form.submit()">{% for n, m in f.options.mois %}<option value="{{ n }}" {% if n == f.mois %}selected{% endif %}>{{ m }}</option>{% endfor %}</select>
+<select name="cumul" onchange="this.form.submit()"><option value="">Mois seul</option><option value="1" {% if f.cumul %}selected{% endif %}>Cumul depuis janvier</option></select>
+{% if f.options.campagnes %}<select name="campagne" onchange="this.form.submit()"><option value="">Campagne : toutes</option>{% for c in f.options.campagnes %}<option value="{{ c.pk|id }}" {% if c == f.choisis.campagne %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>{% endif %}
+<select name="usine" onchange="this.form.submit()"><option value="">Site : tous</option>{% for u in f.options.usines %}<option value="{{ u.pk|id }}" {% if u == f.choisis.usine %}selected{% endif %}>{{ u }}</option>{% endfor %}</select>
+{% if not sans_grade %}<select name="grade" onchange="this.form.submit()"><option value="">Grade : tous</option>{% for g in f.options.grades %}<option value="{{ g.pk|id }}" {% if g == f.choisis.grade %}selected{% endif %}>{{ g.code }}</option>{% endfor %}</select>{% endif %}
+{% if f.options.zones %}<select name="zone" onchange="this.form.submit()"><option value="">Zone : toutes</option>{% for z in f.options.zones %}<option value="{{ z.pk|id }}" {% if z == f.choisis.zone %}selected{% endif %}>{{ z }}</option>{% endfor %}</select>{% endif %}
+{% if detail %}<input type="hidden" name="detail" value="{{ detail }}">{% endif %}
+<button class="btn">Afficher</button></form>

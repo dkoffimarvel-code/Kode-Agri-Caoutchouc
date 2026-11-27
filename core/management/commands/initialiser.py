@@ -4,7 +4,7 @@
 """
 import csv
 import io
-from datetime import time, timedelta
+from datetime import date, time, timedelta
 from decimal import Decimal as D
 from pathlib import Path
 
@@ -14,9 +14,9 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
 
-from core.ecrans import ADMIN, COLLECTE, COMPTA, DG, LABO, LOG, MAG, PROD, ROLES
-from core.models import (PARAMS_DEFAUT, Article, CentreGestion, Compte, Entrepot, Journal, Parametre, Parcelle,
-                         PositionFiscale, RegleComptable, Souche, Tiers, Usine)
+from core.ecrans import ADMIN, CDG, COLLECTE, COMPTA, DG, LABO, LOG, MAG, PROD, ROLES
+from core.models import (PARAMS_DEFAUT, Article, Campagne, CentreCout, CentreGestion, Compte, Entrepot, Journal, Parametre,
+                         Parcelle, PositionFiscale, RegleComptable, Souche, Tiers, Usine, ZoneCollecte, ecrire)
 
 SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('PLT', 'Fiche planteur', 'PLT-', '', 5, 'JAMAIS'), ('COO', 'Fiche coopérative', 'COO-', '', 5, 'JAMAIS'),
@@ -42,6 +42,8 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('RCP', 'Réception frais généraux', 'RCP-', 'AAAA', 4, 'ANNUELLE'), ('IMP', 'Dossier d\'import', 'IMP-', 'AAAA', 4, 'ANNUELLE'),
     ('TRF', 'Transfert de stock', 'TRF-', 'AAAA', 4, 'ANNUELLE'), ('BSM', 'Bon de sortie magasin', 'BSM-', 'AAAA', 4, 'ANNUELLE'),
     ('INV', 'Commande d\'inventaire', 'INV-', 'AAAA', 4, 'ANNUELLE'),
+    ('REP', 'Répartition de charges indirectes', 'REP-', 'AAAA', 4, 'ANNUELLE'),
+    ('BUD', 'Budget', 'BUD-', 'AAAA', 2, 'ANNUELLE'), ('CPX', 'Bon à budgétiser CAPEX', 'CPX-', 'AAAA', 4, 'ANNUELLE'),
 ]
 ARTICLES = [('FDT', 'Fond de tasse', 'MP', 'LOT'), ('TSR', 'TSR — en attente de spécification', 'ENCOURS', 'SERIE'),
             ('TSR10', 'Caoutchouc de première qualité', 'PF', 'SERIE'), ('TSR20', 'Caoutchouc de seconde qualité', 'PF', 'SERIE'),
@@ -65,7 +67,25 @@ COMPTES = [('321', 'Stock de fond de tasse'), ('322', 'Stock d\'intrants'), ('36
            ('7588', 'Autres produits divers — écarts favorables sur achats'), ('625', 'Primes d\'assurance'), ('676', 'Pertes de change'),
            ('6811', 'Dotations aux charges à répartir'), ('6911', 'Dotations aux provisions'),
            ('776', 'Gains de change'), ('791', 'Reprises de provisions'),
-           ('7078', 'Retenues coopératives'), ('736', 'Variation des stocks de produits finis')]
+           ('7078', 'Retenues coopératives'), ('736', 'Variation des stocks de produits finis'),
+           ('2411', 'Matériel et outillage industriel')]
+# Rubrique du compte de résultat de gestion de chaque compte de charge ou de produit (à défaut : frais administratifs).
+ACTIVITES_COMPTES = {'6032': 'ACHAT_FDT', '7078': 'ACHAT_FDT', '6033': 'USINAGE', '6041': 'USINAGE', '6042': 'USINAGE',
+                     '6043': 'USINAGE', '605': 'USINAGE', '624': 'USINAGE', '6181': 'MISE_A_FOB', '676': 'FRAIS_VENTE',
+                     '776': 'FRAIS_VENTE', '7021': 'CA', '7022': 'CA', '736': 'STOCK_PF'}
+CENTRES_COUT = [  # code, libellé, type, activité, centre de gestion, usine
+    ('ACHSTK', 'Achats stockés', 'STOCK', '', None, None), ('STK-FDT', 'Stock de fond de tasse', 'STOCK', '', None, None),
+    ('STK-PF', 'Stock de produits finis', 'STOCK', '', None, None),
+    ('COLLECTE', 'Collecte et achat du fond de tasse', 'PRINCIPAL', 'ACHAT_FDT', None, None),
+    ('PROD-U01', 'Production usine 1', 'PRINCIPAL', 'USINAGE', 'US1', 'U01'),
+    ('MAINT-U01', 'Maintenance usine 1', 'PRINCIPAL', 'USINAGE', 'US1', 'U01'),
+    ('EXPORT', 'Logistique export et mise à FOB', 'PRINCIPAL', 'MISE_A_FOB', None, None),
+    ('COMMERCIAL', 'Frais commerciaux et financiers sur ventes', 'PRINCIPAL', 'FRAIS_VENTE', None, None),
+    ('ADMIN', 'Administration et siège', 'PRINCIPAL', 'ADMINISTRATIF', None, None),
+]
+# Centre de coûts imputé d'office par une règle : (événement, côté) → centre. Les stocks attendent dans un centre de stock.
+CENTRES_REGLES = {('RECEPTION_FDT', 'debit'): 'STK-FDT', ('PRIME_FDT', 'debit'): 'STK-FDT', ('CONSO_FDT', 'credit'): 'STK-FDT',
+                  ('ENTREE_PF', 'debit'): 'STK-PF', ('SORTIE_PF', 'credit'): 'STK-PF', ('CHARGE_LOGISTIQUE', 'debit'): 'EXPORT'}
 REGLES = [  # événement, journal, compte débité, compte crédité — None : déterminé ailleurs (voir core.models.SCHEMAS)
     ('AVANCE', 'TRE', '4091', None), ('AVANCE_NATURE', 'OD', '4091', '322'),
     ('RECEPTION_FDT', 'ACH', '321', '4081'), ('FACTURE_FDT', 'ACH', '4081', '4011'), ('PRIME_FDT', 'ACH', '321', '4011'),
@@ -152,13 +172,18 @@ class Command(BaseCommand):
         Entrepot.objects.get_or_create(code='TERRE-PLEIN', defaults=dict(libelle='Parc terre-plein', type='TERRE_PLEIN'))
         Entrepot.objects.get_or_create(code='PORT', defaults=dict(libelle='Port d\'Abidjan', type='PORT'))
         for numero, lib in COMPTES:
-            Compte.objects.get_or_create(numero=numero, defaults=dict(libelle=lib))
+            Compte.objects.get_or_create(numero=numero, defaults=dict(libelle=lib, activite=ACTIVITES_COMPTES.get(numero, '')))
         for code, lib in (('ACH', 'Achats'), ('VTE', 'Ventes'), ('TRE', 'Trésorerie'), ('STK', 'Stocks'), ('OD', 'Opérations diverses')):
             Journal.objects.get_or_create(code=code, defaults=dict(libelle=lib))
-        for code, lib, stockes, cg in (('ACHSTK', 'Achats stockés', True, None), ('MAINT-U01', 'Maintenance usine 1', False, 'US1'),
-                                       ('PROD-U01', 'Production usine 1', False, 'US1'), ('ADMIN', 'Administration et siège', False, None)):
-            CentreCout.objects.get_or_create(code=code, defaults=dict(
-                libelle=lib, achats_stockes=stockes, centre_gestion=CentreGestion.objects.filter(code=cg).first()))
+        for code, lib, type_, activite, cg, usine in CENTRES_COUT:
+            centre, cree = CentreCout.objects.get_or_create(code=code, defaults=dict(
+                libelle=lib, type=type_, activite=activite, achats_stockes=code == 'ACHSTK',
+                centre_gestion=CentreGestion.objects.filter(code=cg).first(), usine=Usine.objects.filter(code=usine).first()))
+            if not cree and centre.type == 'PRINCIPAL' and not centre.activite:
+                # Base antérieure au contrôle de gestion : le centre reçoit son type, son activité et son site.
+                centre.type, centre.activite = type_, activite
+                centre.usine = centre.usine or Usine.objects.filter(code=usine).first()
+                centre.save()
         c = lambda n: Compte.objects.get(numero=n)          # noqa: E731
         for code, lib, type_, stock_, charge, centre in (
                 ('PIECES', 'Pièces de rechange', 'STOCKABLE', '331', '6042', None),
@@ -186,6 +211,12 @@ class Command(BaseCommand):
             RegleComptable.objects.get_or_create(evenement=evt, defaults=dict(
                 journal=Journal.objects.get(code=journal) if journal else None,
                 compte_debit=c(debit) if debit else None, compte_credit=c(credit) if credit else None))
+        from gestion.models import Indicateur
+        for code in Indicateur.DEFINITIONS:                      # l'écart budgétaire alerte au-delà de 2 % (§ 9.3)
+            Indicateur.objects.get_or_create(code=code, defaults=dict(seuil=2 if code == 'ECART_BUDGET' else None))
+        for (evt, cote), code in CENTRES_REGLES.items():         # sans écraser un centre choisi par l'entreprise
+            RegleComptable.objects.filter(evenement=evt, **{f'centre_{cote}__isnull': True}).update(
+                **{f'centre_{cote}': CentreCout.objects.get(code=code)})
         # Base antérieure aux positions fiscales : son taux de TVA général devient celui de la position locale.
         ancien_taux = Parametre.objects.filter(cle='TAUX_TVA').first()
         for code, lib, etranger, defaut, taux_achats, deductible, taux_ventes, collectee in POSITIONS:
@@ -229,12 +260,14 @@ class Command(BaseCommand):
         for login, role, prenom in (('collecte', COLLECTE, 'Awa (collecte)'), ('production', PROD, 'Koffi (production)'),
                                     ('labo', LABO, 'Mariam (laboratoire)'), ('logistique', LOG, 'Serge (logistique export)'),
                                     ('magasin', MAG, 'Yao (magasin PF)'), ('compta', COMPTA, 'Fatou (comptabilité)'),
-                                    ('dg', DG, 'Direction générale')):
+                                    ('dg', DG, 'Direction générale'), ('controle', CDG, 'Inès (contrôle de gestion)')):
             u = User.objects.create_user(login, password=mdp, first_name=prenom)
             u.groups.add(Group.objects.get(name=role))
             CentreGestion.objects.get(code='DIRECTION').utilisateurs.add(u)
 
         u1 = Usine.objects.get(code='U01')
+        zones = {nom: ZoneCollecte.objects.create(code=nom.upper().replace('É', 'E'), libelle=f'Bassin d\'{nom}' if nom[0] == 'A'
+                                                  else f'Bassin de {nom}') for nom in ('Aboisso', 'Bonoua', 'Adiaké')}
         for mois in (debut, (debut - timedelta(days=1)).replace(day=1)):
             PrixApromac.objects.create(mois=mois, prix_usine=350, prix_bord_champ=335)
         prefi = TypeAvance.objects.create(code='PREFI', libelle='Préfinancement de campagne', nature='NUMERAIRE', mode_recuperation='TAUX', taux=30)
@@ -247,7 +280,8 @@ class Command(BaseCommand):
 
         def tiers(type_, nom, localite, mode='VIREMENT', coop=None, parcelles=(), **kw):
             t = Tiers.objects.create(type=type_, nom=nom, localite=localite, mode_reglement=mode, cooperative=coop,
-                                     banque='SGCI' if mode == 'VIREMENT' else '', **kw)
+                                     banque='SGCI' if mode == 'VIREMENT' else '',
+                                     zone=zones.get(localite) if type_ in Tiers.APPORTEURS else None, **kw)
             if mode == 'VIREMENT' and not t.rib:
                 t.rib = f'CI008 01010 {t.pk:012d} 42'
                 t.save()
@@ -382,9 +416,11 @@ class Command(BaseCommand):
         self.demo_achats(admin, mdp, transitaire, auj)
         self.demo_compta(admin, auj, exemples)
         self.demo_ventes_locales(admin, auj)
+        self.demo_gestion(admin, auj, zones, exemples)
         self.stdout.write(self.style.SUCCESS(
             f'Données de démonstration créées. Comptes (mot de passe « {mdp} ») : admin, collecte, production, labo, '
-            f'logistique, magasin, compta, dg, achats, magasinier.\nFichier de pesées à importer : {exemples / "pesees_a_importer.csv"}'))
+            f'logistique, magasin, compta, dg, achats, magasinier, controle.\n'
+            f'Fichier de pesées à importer : {exemples / "pesees_a_importer.csv"}'))
 
     def demo_achats(self, admin, mdp, transitaire, auj):
         from achats import services as acs
@@ -506,3 +542,119 @@ class Command(BaseCommand):
         cs.valider_facture_client(validee, admin)
         brouillon = FactureClient.objects.create(client=acheteur, date=auj, objet='TSR20 — marché local')
         cs.ajouter_colis(brouillon, [c.pk for c in cs.colis_vendables(brouillon, Article.objects.get(code='TSR20'))], D('520'), admin)
+
+    def demo_gestion(self, admin, auj, zones, exemples):
+        """Module 9 : deux exercices d'historique (repris par un compte d'attente), un camion à répartir, les standards,
+        un budget validé avec sa révision en préparation, un bon CAPEX et un business plan."""
+        from gestion import services as gs
+        from gestion.models import (AnalyseEcart, AnneePlan, BonCapex, Budget, BusinessPlan, CoutStandard, LigneBudgetDetail,
+                                    UniteOeuvre, VolumePlan)
+        dg = User.objects.get(username='dg')
+        u1, an = Usine.objects.get(code='U01'), auj.year
+        article = lambda code: Article.objects.get(code=code)          # noqa: E731
+        centre = lambda code: CentreCout.objects.get(code=code)        # noqa: E731
+        fdt, tsr10, tsr20 = article('FDT'), article('TSR10'), article('TSR20')
+        for numero, lib, activite in (('4711', 'Compte d\'attente — reprise d\'historique', ''),
+                                      ('6051', 'Eau et électricité', 'USINAGE'), ('6052', 'Carburants et lubrifiants', 'USINAGE'),
+                                      ('661', 'Rémunérations du personnel', 'ADMINISTRATIF'),
+                                      ('6311', 'Frais bancaires sur opérations export', 'FRAIS_VENTE')):
+            Compte.objects.create(numero=numero, libelle=lib, activite=activite)
+        collectes = [CentreCout.objects.create(code=f'COL-{z.code}', libelle=f'Collecte — b{z.libelle[1:]}', type='PRINCIPAL',
+                                               activite='ACHAT_FDT', zone=z) for z in list(zones.values())[:2]]
+        camion = CentreCout.objects.create(code='VH0001', libelle='Camion de transport VH0001', type='INDIRECT', unite_oeuvre='km')
+        consommateurs = ((collectes[0], 450), (collectes[1], 275), (centre('EXPORT'), 225), (centre('PROD-U01'), 175))
+        for annee, prix, rendement in ((an - 1, 330, 60), (an, 340, 60)):
+            campagne = Campagne.objects.create(code=str(annee), libelle=f'Campagne {annee}', date_debut=date(annee, 1, 1),
+                                               date_fin=date(annee, 12, 31))
+            CoutStandard.objects.create(campagne=campagne, prix_fdt=prix, rendement=rendement, usinage=60, mise_a_fob=34,
+                                        frais_vente=8, administratif=42)
+
+        def charge(d, piece, libelle, compte, montant, axes=None):
+            ecrire('OD', d, f'Historique — {libelle}', [(compte, None, montant, 0, axes), ('4711', None, 0, montant)], piece)
+
+        def historique(annee, mois, volume, prix_fdt, prix_vente, rendement, entretien):
+            """Un mois d'activité : achats par zone, production, ventes export et charges de chaque activité."""
+            milieu, fin, piece = date(annee, mois, 15), date(annee, mois, 28), f'HIST-{annee}-{mois:02d}'
+            kg_fdt = D(round(volume / 100)) * 100
+            achats, produit = kg_fdt * prix_fdt, (kg_fdt * rendement / 100).quantize(D('1'))
+            site = {'usine': u1, 'article': fdt}
+            ecrire('ACH', milieu, 'Historique — achats de fond de tasse', [('321', None, achats, 0, [
+                {'part': part, 'zone': z, 'centre_cout': centre('STK-FDT'), 'quantite': kg_fdt * part / 100, **site}
+                for z, part in zip(zones.values(), (50, 30, 20))]), ('4711', None, 0, achats)], piece, 'RECEPTION_FDT')
+            ecrire('STK', milieu, 'Historique — consommation de fond de tasse', [
+                ('6032', None, achats, 0, {'quantite': kg_fdt, **site}),
+                ('321', None, 0, achats, {'centre_cout': centre('STK-FDT'), 'quantite': -kg_fdt, **site})], piece, 'CONSO_FDT')
+            grades = [(tsr10, produit * 80 / 100, prix_vente), (tsr20, produit - produit * 80 / 100, prix_vente - 70)]
+            par_grade = lambda sens=1, **axes: [{'part': kg, 'grade': g, 'usine': u1, 'quantite': sens * kg, **axes}     # noqa: E731
+                                                for g, kg, _ in grades]
+            ecrire('STK', milieu, 'Historique — production valorisée', [
+                ('361', None, achats, 0, par_grade(centre_cout=centre('STK-PF'))), ('736', None, 0, achats, par_grade())],
+                piece, 'ENTREE_PF')
+            ventes = sum(kg * p for _, kg, p in grades)
+            ecrire('VTE', fin, 'Historique — ventes export', [('4711', None, ventes, 0), ('7022', None, 0, ventes, [
+                {'part': kg * p, 'grade': g, 'usine': u1, 'quantite': kg} for g, kg, p in grades])], piece, 'FACTURE_VENTE')
+            ecrire('STK', fin, 'Historique — sortie de stock des ventes', [
+                ('736', None, achats, 0, par_grade()), ('361', None, 0, achats, par_grade(-1, centre_cout=centre('STK-PF')))],
+                piece, 'SORTIE_PF')
+            prod, maint = {'centre_cout': centre('PROD-U01')}, {'centre_cout': centre('MAINT-U01')}
+            charge(milieu, piece, 'électricité de l\'usine', '6051', produit * 22, prod)
+            charge(fin, piece, 'salaires de production', '661', 6500000, prod)
+            charge(milieu, piece, 'entretien des séchoirs et de la zone humide', '624', entretien, maint)
+            charge(fin, piece, 'transit et acheminement au port', '6181', produit * 33, [
+                {'part': kg, 'grade': g, 'centre_cout': centre('EXPORT'), 'usine': u1} for g, kg, _ in grades])
+            charge(fin, piece, 'frais bancaires export', '6311', (ventes * D('0.007')).quantize(D('1')), {'centre_cout': centre('COMMERCIAL')})
+            charge(fin, piece, 'salaires du siège', '661', 5200000, {'centre_cout': centre('ADMIN')})
+            charge(fin, piece, 'assurances', '625', 900000)
+            # Le camion : ses charges attendent la répartition mensuelle selon les kilomètres parcourus.
+            charge(milieu, piece, 'carburant du camion VH0001', '6052', D(1800000) * volume / 360000, {'centre_cout': camion})
+            if mois % 3 == 0:
+                charge(fin, piece, 'pneumatiques du camion VH0001', '624', 450000, {'centre_cout': camion})
+            for jour in (5, 12, 19, 26):
+                for consommateur, km in consommateurs:
+                    UniteOeuvre.objects.create(date=date(annee, mois, jour), charge=camion, centre=consommateur, quantite=km)
+
+        saison = (0.85, 0.8, 0.9, 1.0, 1.05, 1.1, 1.0, 0.95, 1.0, 1.1, 1.15, 1.2)
+        precedent = auj.replace(day=1) - timedelta(days=1)             # le mois dernier, laissé à répartir à l'écran
+        for annee in (an - 1, an):
+            for mois in range(1, 13 if annee < an else auj.month):      # l'exercice en cours s'arrête au mois dernier
+                volume = D(str(saison[mois - 1])) * (349000 if annee < an else 360000)
+                if annee < an:
+                    historique(annee, mois, volume, 330, 1050, D('59.8'), 2100000)
+                else:
+                    historique(annee, mois, volume, 345, 1128, D('60.4') - D(mois % 3) / 2, 2700000)
+                gs.calculer_cles(date(annee, mois, 1))
+                if (annee, mois) != (precedent.year, precedent.month):
+                    gs.repartir(date(annee, mois, 1), admin)
+
+        # Budget de l'exercice : maquette des réalisés précédents + 6 %, un investissement, puis le circuit de validation.
+        budget = Budget.objects.create(annee=an, libelle=f'Budget {an}', note_cadrage=(
+            f'Objectifs {an} : + 6 % de tonnage usiné à effectif constant.\nHypothèses : fond de tasse à 340 F le kilo, '
+            'rendement de 60 %, TSR10 à 1 720 EUR la tonne FOB.\nCalendrier : propositions des services en octobre, '
+            'consolidation en novembre, comité de direction puis conseil d\'administration en décembre.\n'
+            'Suivi : revue mensuelle des écarts par activité, alerte au-delà de 2 %.'))
+        gs.generer_maquette(budget, admin, {'annee_source': str(an - 1), 'evolution': '6'})
+        LigneBudgetDetail.objects.create(budget=budget, compte=Compte.objects.get(numero='2411'), usine=u1, mois=min(auj.month + 1, 12),
+                                         libelle='Second séchoir — fourniture et installation', montant=45000000)
+        for etape, acteur in ((gs.soumettre_budget, admin), (gs.valider_codir, dg), (gs.valider_budget, dg)):
+            etape(budget, acteur)
+        gs.planifier_capex(budget, admin)
+        gs.approuver_capex(BonCapex.objects.get(), dg)
+        gs.reviser_budget(budget, admin)                       # une révision reste en préparation
+        if auj.month > 1:
+            AnalyseEcart.objects.create(
+                budget=budget, mois=auj.month - 1, activite='USINAGE', ecart=600000, responsable='Responsable maintenance',
+                commentaire='Entretien des séchoirs au-dessus du budget : remplacement anticipé des brûleurs du séchoir 2.',
+                plan_action='Contrat de maintenance préventive à négocier ; suivi mensuel des heures d\'arrêt.',
+                echeance=auj + timedelta(days=45))
+        (exemples / 'budget_a_importer.xlsx').write_bytes(gs.exporter_budget(budget))
+
+        plan = BusinessPlan.objects.create(
+            libelle=f'Plan {an + 1}-{an + 3}', devise='EUR', taux_change=D('655.957'), indexation_fdt=60, marge_cible=25,
+            commentaire='Montée en charge de l\'usine 1 avec le second séchoir ; mix stable à 80 % de TSR10.')
+        for i, (tonnage, investissement) in enumerate(((4600000, 45000000), (5100000, 120000000), (5700000, 20000000)), start=1):
+            annee = AnneePlan.objects.create(
+                plan=plan, annee=an + i, tonnage_fdt=tonnage, rendement=60, prix_fdt=340 + 5 * i, usinage_variable=30,
+                usinage_fixe=110000000, mise_a_fob=34, frais_vente=8, administratif=75000000 + 3000000 * i,
+                investissements=investissement, financement_campagne=350000000 + 40000000 * i)
+            VolumePlan.objects.create(annee_plan=annee, grade=tsr10, part=80, prix_vente=1720)
+            VolumePlan.objects.create(annee_plan=annee, grade=tsr20, part=20, prix_vente=1615)

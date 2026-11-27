@@ -3,10 +3,10 @@
 <h2>Colis vendables à ce client ({{ vendables|length }})</h2>
 <p class="note">Colis qualifiés par le laboratoire, en stock et libres de tout conteneur, qui répondent aux exigences de la fiche du client{% if not objet.client.accepte_defaut_texture %} (les colis à défaut de texture ne lui sont pas proposés){% endif %}.</p>
 <form method="get" class="filtres"><select name="article" onchange="this.form.submit()"><option value="">Tous les grades</option>
-{% for g in grades %}<option value="{{ g.pk }}" {% if article_choisi.pk == g.pk %}selected{% endif %}>{{ g.code }}</option>{% endfor %}</select></form>
+{% for g in grades %}<option value="{{ g.pk|id }}" {% if article_choisi.pk == g.pk %}selected{% endif %}>{{ g.code }}</option>{% endfor %}</select></form>
 <form method="post" action="{% url 'facture_client_colis' objet.pk %}">{% csrf_token %}
 <div class="tableau"><table><thead><tr><th></th><th>N° de série</th><th>Grade</th><th>Statut de colis</th><th>Spécifications laboratoire</th><th>Emplacement</th><th class="num">Poids net (kg)</th></tr></thead>
-{% for c in vendables %}<tr><td><input type="checkbox" name="colis" value="{{ c.pk }}"></td><td>{% lien c %}</td><td>{{ c.article.code }}</td><td>{{ c.statut_colis }}</td><td>{{ c.resume_mesures }}</td><td>{{ c.entrepot.code }}</td><td class="num">{{ c.poids|num }}</td></tr>
+{% for c in vendables %}<tr><td><input type="checkbox" name="colis" value="{{ c.pk|id }}"></td><td>{% lien c %}</td><td>{{ c.article.code }}</td><td>{{ c.statut_colis }}</td><td>{{ c.resume_mesures }}</td><td>{{ c.entrepot.code }}</td><td class="num">{{ c.poids|num }}</td></tr>
 {% empty %}<tr><td colspan="7" class="vide">Aucun colis vendable à ce client.</td></tr>{% endfor %}</table></div>
 {% if vendables %}<div class="actions" style="margin-top:10px;align-items:center"><label>Prix de vente HT (FCFA par kg)</label><input type="number" name="prix" min="0" step="any" required style="width:140px"><button class="btn primaire">Ajouter les colis cochés</button></div>{% endif %}
 </form>{% endif %}

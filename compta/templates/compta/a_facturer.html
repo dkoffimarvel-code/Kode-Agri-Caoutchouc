@@ -2,18 +2,18 @@
 {% block contenu %}
 <h1>Réceptions à facturer</h1><p class="sous-titre">Facture sur réception : la facture s'appuie sur les quantités effectivement reçues. Choisissez le fournisseur, cochez les réceptions couvertes par sa facture.</p>
 <form method="get" class="filtres"><select name="fournisseur" onchange="this.form.submit()"><option value="">— Fournisseur —</option>
-{% for f in fournisseurs %}<option value="{{ f.pk }}" {% if choisi.pk == f.pk %}selected{% endif %}>{{ f }}</option>{% endfor %}</select></form>
-{% if choisi %}<form method="post" class="carte">{% csrf_token %}<input type="hidden" name="fournisseur" value="{{ choisi.pk }}">
+{% for f in fournisseurs %}<option value="{{ f.pk|id }}" {% if choisi.pk == f.pk %}selected{% endif %}>{{ f }}</option>{% endfor %}</select></form>
+{% if choisi %}<form method="post" class="carte">{% csrf_token %}<input type="hidden" name="fournisseur" value="{{ choisi.pk|id }}">
 <div class="tableau"><table><thead><tr><th></th><th>Commande / réception</th><th>Article ou prestation</th><th class="num">Reçu à facturer</th><th class="num">Prix commandé</th><th class="num">Montant attendu</th></tr></thead>
-{% for l in lignes %}<tr><td><input type="checkbox" name="ligne" value="{{ l.lr.pk }}" checked></td><td>{{ l.lr.reception.commande.numero }} / {% lien l.lr.reception %}</td><td>{{ l.lr.ligne.article }}</td><td class="num">{{ l.reste|num }}</td><td class="num">{{ l.lr.ligne.prix_unitaire|num }} {{ l.lr.reception.commande.devise }}</td><td class="num">{{ l.montant|num }}</td></tr>{% endfor %}
-{% for c in charges %}<tr><td><input type="checkbox" name="charge" value="{{ c.pk }}" checked></td><td>{{ c.numero }}</td><td>{{ c.get_type_display }} — {{ c.libelle }}</td><td class="num">1</td><td class="num">{{ c.montant|num }} XOF</td><td class="num">{{ c.montant|num }}</td></tr>{% endfor %}
+{% for l in lignes %}<tr><td><input type="checkbox" name="ligne" value="{{ l.lr.pk|id }}" checked></td><td>{{ l.lr.reception.commande.numero }} / {% lien l.lr.reception %}</td><td>{{ l.lr.ligne.article }}</td><td class="num">{{ l.reste|num }}</td><td class="num">{{ l.lr.ligne.prix_unitaire|num }} {{ l.lr.reception.commande.devise }}</td><td class="num">{{ l.montant|num }}</td></tr>{% endfor %}
+{% for c in charges %}<tr><td><input type="checkbox" name="charge" value="{{ c.pk|id }}" checked></td><td>{{ c.numero }}</td><td>{{ c.get_type_display }} — {{ c.libelle }}</td><td class="num">1</td><td class="num">{{ c.montant|num }} XOF</td><td class="num">{{ c.montant|num }}</td></tr>{% endfor %}
 {% if not lignes and not charges %}<tr><td colspan="6" class="vide">Rien à facturer pour ce fournisseur.</td></tr>{% endif %}</table></div>
 {% if lignes or charges %}<div class="formulaire" style="margin-top:14px"><div><label>N° de facture du fournisseur *</label><input name="reference" required></div>
 <div><label>Date de facture *</label><input type="date" name="date" value="{{ aujourdhui|date:'Y-m-d' }}" required></div></div>
 <button class="btn primaire" style="margin-top:14px">Préparer la facture</button>{% endif %}</form>{% endif %}
 <h2>Biens reçus non facturés — solde du compte d'attente par tiers</h2>
 <div class="tableau"><table><thead><tr><th>Tiers</th><th class="num">Reçu non facturé (FCFA)</th></tr></thead>
-{% for a in attente %}<tr><td>{% if a.tiers__id %}<a href="?fournisseur={{ a.tiers__id }}">{{ a.tiers__code }} — {{ a.tiers__nom }}</a>{% else %}Sans tiers{% endif %}</td><td class="num">{{ a.solde|num }}</td></tr>
+{% for a in attente %}<tr><td>{% if a.tiers__id %}<a href="?fournisseur={{ a.tiers__id|id }}">{{ a.tiers__code }} — {{ a.tiers__nom }}</a>{% else %}Sans tiers{% endif %}</td><td class="num">{{ a.solde|num }}</td></tr>
 {% empty %}<tr><td colspan="2" class="vide">Le compte d'attente est soldé.</td></tr>{% endfor %}
 <tfoot><tr><td>Total</td><td class="num">{{ total_attente|num }}</td></tr></tfoot></table></div>
 {% endblock %}

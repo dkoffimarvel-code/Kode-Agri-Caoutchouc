@@ -11,17 +11,18 @@ from production.models import OFMelange, OFProduction, Panier, PosteCharge
 MESURES_TSR10 = dict(p0=D('35'), pri=D('70'), imp=D('0.05'), vm=D('0.5'), azote=D('0.4'), cendres=D('0.4'))
 
 
-def colis_en_stock(*descriptions, mois=date(2026, 3, 1)):
+def colis_en_stock(*descriptions, mois=date(2026, 3, 1), zone=None):
     """Fabrique un colis par description et les retourne dans l'ordre.
 
     Une description est un dictionnaire de mesures qui remplacent celles d'un TSR10 standard ; la clé « motif »
     déclasse le colis pour un défaut de texture ; None laisse le colis sans spécification laboratoire.
-    Chaque colis consomme 2 100 kg de fond de tasse acheté 350 FCFA le kg : son coût est de 735 000 FCFA.
+    Chaque colis consomme 2 100 kg de fond de tasse acheté 350 FCFA le kg : son coût est de 735 000 FCFA (le prix du mois
+    peut être fixé avant l'appel). L'apporteur est rattaché à la zone de collecte indiquée.
     Le référentiel de base (commande initialiser) doit être chargé.
     """
     usine = Usine.objects.get(code='U01')
     PrixApromac.objects.get_or_create(mois=mois, defaults=dict(prix_usine=350, prix_bord_champ=335))
-    planteur = Tiers.objects.create(type='PLANTEUR', nom='Planteur de la fabrique', rib='CI000')
+    planteur = Tiers.objects.create(type='PLANTEUR', nom='Planteur de la fabrique', rib='CI000', zone=zone)
     Parcelle.objects.create(tiers=planteur, reference='P1', latitude=5, longitude=-3, conforme_eudr=True)
     n = len(descriptions)
     lot = LotFDT.objects.create(numero=f'LOT-FAB-{LotFDT.objects.count() + 1}', date=mois, usine=usine)

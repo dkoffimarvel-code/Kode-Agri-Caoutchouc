@@ -10,7 +10,7 @@ from production.services import notifications_production
 from ventes.models import ContratVente, EquivalentConteneur, SousContrat
 from ventes.services import alertes_detention
 from .crud import a_role
-from .ecrans import ADMIN, PROD
+from .ecrans import ADMIN, CDG, DG, PROD
 from .models import ZERO, stock
 
 
@@ -35,12 +35,18 @@ def accueil(request):
         ('Sous-contrats en attente de validation', SousContrat.objects.filter(statut='SOUMIS').count(), '/e/sous-contrats/?statut=SOUMIS'),
     ]
     q_fdt, v_fdt = stock(article__code='FDT', entrepot__type='FDT')
+    # § 9.5.3 : les alertes de gestion sont notifiées aux responsables dès leur page d'accueil.
+    alertes_gestion = []
+    if a_role(request.user, [CDG, DG, ADMIN]):
+        from gestion.services import alertes
+        alertes_gestion = alertes()
     return render(request, 'accueil.html', {
         'stock_fdt': q_fdt, 'valeur_fdt': v_fdt, 'par_article': par_article,
         'of_en_cours': OFProduction.objects.filter(statut='LANCE').count(),
         'encours_avances': sum((a.solde() for a in Avance.objects.filter(statut='APPROUVEE')), ZERO),
         'reste_a_livrer': sum((c.reste_a_livrer() for c in ContratVente.objects.filter(statut='APPROUVE')), ZERO),
         'taches': [t for t in taches if t[1]], 'notifs': notifs, 'detention': alertes_detention(),
+        'alertes_gestion': alertes_gestion,
         'aujourdhui': timezone.localdate()})
 
 

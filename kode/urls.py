@@ -2,10 +2,11 @@ from django.contrib import admin
 from django.contrib.auth import views as auth
 from django.urls import path
 
-import core.ecrans, planteurs.ecrans, achats.ecrans, production.ecrans, ventes.ecrans, compta.ecrans  # noqa: F401,E401 — déclare les écrans
+import core.ecrans, planteurs.ecrans, achats.ecrans, production.ecrans, ventes.ecrans, compta.ecrans, gestion.ecrans  # noqa: F401,E401 — déclare les écrans
 from core import crud, views as core_views
 from achats import views as av
 from compta import views as cv
+from gestion import views as gv
 from planteurs import views as pv
 from production import views as prodv
 from ventes import views as vv
@@ -40,6 +41,17 @@ urlpatterns = [
     path('compta/facture-client/<int:pk>/colis/', cv.facture_client_colis, name='facture_client_colis'),
     path('compta/facture-client/<int:pk>/imprimer/', cv.facture_client_imprimer, name='facture_client_imprimer'),
     path('compta/facture-client/<int:pk>/livraison/', cv.bon_livraison, name='bon_livraison'),
+    path('gestion/', gv.tableau_de_bord, name='gestion-tableau-de-bord'),
+    path('gestion/resultat/', gv.resultat, name='gestion-resultat'),
+    path('gestion/couts/', gv.couts, name='gestion-couts'),
+    path('gestion/repartition/', gv.repartition, name='gestion-repartition'),
+    path('gestion/reconciliation/', gv.reconciliation, name='gestion-reconciliation'),
+    path('gestion/suivi-budget/', gv.suivi_budget, name='gestion-suivi-budget'),
+    path('gestion/budget/modele/', gv.budget_export, name='gestion-budget-modele'),
+    path('gestion/budget/<int:pk>/', gv.budget_consolide, name='gestion-budget'),
+    path('gestion/budget/<int:pk>/export/', gv.budget_export, name='gestion-budget-export'),
+    path('gestion/tresorerie/', gv.tresorerie, name='gestion-tresorerie'),
+    path('gestion/business-plan/', gv.business_plan, name='gestion-business-plan'),
     path('production/of/<int:pk>/colis/', prodv.declarer_colis, name='declarer_colis'),
     path('ventes/empotage/<int:pk>/<slug:operation>/', vv.empotage_action, name='empotage_action'),
     path('ventes/certificat/<int:pk>/', vv.certificat, name='certificat'),

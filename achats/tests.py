@@ -7,13 +7,21 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 
-from core.models import (Article, CategorieArticle, CentreCout, Ecriture, Entrepot, ErreurMetier, LigneEcriture,
-                         Parametre, PieceJointe, Tiers, stock)
+from django.db.models import Sum
+
+from core.models import (Article, CategorieArticle, CentreCout, Ecriture, EcritureAnalytique, Entrepot, ErreurMetier,
+                         LigneEcriture, Parametre, PieceJointe, Tiers, stock)
 from . import services as s
-from .models import (CommandeAchat, DemandeAchat, EcritureAnalytique, FraisApproche, Inventaire, LigneCommande,
+from .models import (CommandeAchat, DemandeAchat, FraisApproche, Inventaire, LigneCommande,
                      LigneDemande, LigneInventaire, LigneSortie, LigneTransfert, Offre, SortieStock, TransfertStock)
 
 J = date(2026, 3, 10)
+
+
+def analytique(champ, **filtres):
+    """Solde du journal analytique par valeur d'un axe (code du centre, de l'usine… ; None si l'axe est vide)."""
+    return {cle: montant for cle, montant in EcritureAnalytique.objects.filter(**filtres).values_list(champ)
+            .annotate(m=Sum('montant')).order_by(champ)}
 
 
 class Base(TestCase):
@@ -114,7 +122,9 @@ class Achats(Base):
         s.valider_reception(c.receptions.get(type='TRAVAUX'))
         self.assertEqual(stock(article=self.service), (0, 0))
         self.assertEqual(LigneEcriture.objects.get(compte__numero='624').debit, 80000)
-        self.assertEqual(EcritureAnalytique.objects.get().centre_cout.code, 'MAINT-U01')
+        a = EcritureAnalytique.objects.get()            # la charge va à l'activité de son centre de coûts
+        self.assertEqual((a.centre_cout.code, a.activite, a.compte.numero, a.montant, a.quantite, a.article),
+                         ('MAINT-U01', 'USINAGE', '624', 80000, 1, self.service))
 
     @override_settings(MEDIA_ROOT='/tmp/kode-test-media')
     def test_dossier_d_import_au_cout_complet(self):
@@ -160,6 +170,9 @@ class Stock(Base):
         s.valider_transfert(t)
         self.assertEqual(stock(article=self.a, entrepot=self.magasin), (6, 6000))
         self.assertEqual(stock(article=self.a, entrepot=self.magasin2), (4, 4000))
+        # Le centre des achats stockés suit le stock de chaque site, sans écriture en comptabilité générale.
+        self.assertEqual(analytique('usine__code', centre_cout__code='ACHSTK'), {'U01': 6000, 'U02': 4000})
+        self.assertEqual(Ecriture.objects.filter(piece=t.numero).count(), 0)
 
     def test_sortie_magasin_au_cout_moyen(self):
         self.en_stock(10, 1000)
@@ -170,8 +183,11 @@ class Stock(Base):
         self.assertEqual(stock(article=self.a), (16, 24000))
         self.assertEqual(LigneEcriture.objects.get(compte__numero='6033').debit, 6000)
         # Analytique : la consommation quitte le centre des achats stockés pour le centre consommateur.
-        ana = {e.centre_cout.code: e.montant for e in EcritureAnalytique.objects.filter(origine='SORTIE')}
-        self.assertEqual(ana, {'ACHSTK': -6000, 'MAINT-U01': 6000})
+        self.assertEqual(analytique('centre_cout__code', origine='SORTIE_MAGASIN'), {'ACHSTK': -6000, 'MAINT-U01': 6000})
+        conso = EcritureAnalytique.objects.get(centre_cout__code='MAINT-U01')
+        self.assertEqual((conso.activite, conso.compte.numero, conso.quantite, conso.cout_unitaire()), ('USINAGE', '6033', 4, 1500))
+        # Le centre des achats stockés, sans activité, porte la valeur du stock restant.
+        self.assertEqual(analytique('activite', centre_cout__code='ACHSTK'), {'': 24000})
 
     def test_inventaire_valorise_les_ecarts(self):
         self.en_stock(10, 1000)
@@ -206,8 +222,12 @@ class Stock(Base):
         s.valider_inventaire(inv)
         self.assertEqual(Ecriture.objects.count(), avant)            # aucune écriture de stock en comptabilité générale
         directs = EcritureAnalytique.objects.filter(deversement_direct=True)
-        self.assertEqual(set(directs.values_list('origine', flat=True)), {'SORTIE', 'TRANSFERT', 'INVENTAIRE'})
+        self.assertEqual(set(directs.values_list('origine', flat=True)), {'SORTIE_MAGASIN', 'TRANSFERT', 'ECART_INVENTAIRE'})
+        self.assertEqual(directs.aggregate(t=Sum('montant'))['t'], 0)      # un déversement direct ne crée ni charge ni produit
         self.assertEqual(stock(article=self.a), (5, 5000))            # 10 − 4 sortis − 1 manquant : le stock physique reste suivi
+        # L'achat passé en charge attend au centre des achats stockés ; seul le consommé entre dans une activité.
+        self.assertEqual(analytique('usine__code', centre_cout__code='ACHSTK'), {'U01': 3000, 'U02': 2000})
+        self.assertEqual(analytique('activite'), {'': 5000, 'USINAGE': 5000})
 
 
 @override_settings(MEDIA_ROOT='/tmp/kode-test-media')
@@ -236,3 +256,5 @@ class Ecrans(TestCase):
             self.assertEqual(self.client.get(url).status_code, 200)
         self.assertContains(self.client.get(f'/achats/comparatif/{da.pk}/'), 'Retenue')
         self.assertContains(self.client.get('/achats/stocks/'), 'ROUL-6308')
+        # L'état des stocks reste accessible depuis le menu.
+        self.assertContains(self.client.get('/'), 'href="/achats/stocks/"')

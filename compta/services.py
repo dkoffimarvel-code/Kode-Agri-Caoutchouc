@@ -8,9 +8,10 @@ from django.db import transaction
 from django.db.models import Q, Sum
 from django.utils import timezone
 
-from core.models import (ZERO, CompteTresorerie, ErreurMetier, LigneEcriture, MouvementTresorerie, Tiers, comptabiliser,
-                         compte_regle, ecrire, journal_regle, journaliser, lettrer, mouvement, mouvement_tresorerie,
-                         param, stock)
+from core.models import (ZERO, CompteTresorerie, ErreurMetier, LigneEcriture, MouvementTresorerie, Tiers, axes_de,
+                         comptabiliser, compte_regle, ecrire, journal_regle, journaliser, lettrer, mouvement,
+                         mouvement_tresorerie, param, stock)
+from production.services import ventilation_par_grade
 from .models import (CENT, EcheancePlan, EcheanceTresorerie, FactureClient, FactureFournisseur, LigneFacture,
                      LigneFactureClient, LigneReleve, PlanPeriodique, ReleveBancaire, fin_de_mois)
 
@@ -91,21 +92,26 @@ def _comptabiliser_facture(f):
         ht += montant
         if l.quantite_attendue is None:                       # ligne libre : charge directe
             # Sur un compte d'attente, elle solde des frais d'approche reçus (dossier d'import).
-            lignes.append((l.compte, tiers if l.compte in attentes else None, montant, 0))
+            axes = {'centre_cout': l.centre_cout, 'quantite': l.quantite, 'taux_tva': f.taux_tva}
+            lignes.append((l.compte, tiers if l.compte in attentes else None, montant, 0,
+                           None if l.compte in attentes else axes))
             continue
         if l.ligne_reception_id:
             reception = l.ligne_reception.reception
             piece, evenement, taux_reception = reception.numero, 'RECEPTION_ACHAT', reception.commande.taux_change
+            origine = axes_de(piece, l.ligne_reception.ligne.article)
         else:
             piece, evenement, taux_reception = l.charge.numero, 'CHARGE_LOGISTIQUE', Decimal(1)
+            origine = axes_de(piece)
         attente = compte_porteur(piece, tiers, 'credit') or compte_regle(evenement, 'credit')
         attendu = (l.attendu() * taux_reception).quantize(CENT)
         lignes.append((attente, tiers, attendu, 0))
         ecart = montant - attendu                             # charge si défavorable, produit si favorable
+        # Analytique : l'écart suit l'imputation de la réception (centre, activité), sauf achat resté en stock.
         if ecart > 0:
-            lignes.append((compte_regle('ECART_ACHATS', 'debit'), None, ecart, 0))
+            lignes.append((compte_regle('ECART_ACHATS', 'debit'), None, ecart, 0, origine))
         elif ecart < 0:
-            lignes.append((compte_regle('ECART_ACHATS', 'credit'), None, 0, -ecart))
+            lignes.append((compte_regle('ECART_ACHATS', 'credit'), None, 0, -ecart, origine))
     tva = (ht * f.taux_tva / 100).quantize(CENT)
     if tva:
         position = tiers.position()
@@ -113,7 +119,8 @@ def _comptabiliser_facture(f):
             raise ErreurMetier(f'La position fiscale « {position.libelle} » n\'a pas de compte de TVA déductible.')
         lignes.append((position.compte_tva_deductible, None, tva, 0))
     lignes.append((compte_fournisseur(tiers), tiers, 0, ht + tva))
-    ecrire(journal_regle('FACTURE_FOURNISSEUR'), f.date, f'Facture {f.reference} — {tiers.nom}', lignes, f.numero)
+    ecrire(journal_regle('FACTURE_FOURNISSEUR'), f.date, f'Facture {f.reference} — {tiers.nom}', lignes, f.numero,
+           'FACTURE_FOURNISSEUR')
     for l in f.lignes.filter(charge__isnull=False).select_related('charge'):
         l.charge.statut = 'FACTUREE'
         l.charge.save()
@@ -209,27 +216,32 @@ def valider_facture_client(f, user=None, data=None):
     for l in lignes:
         if l.colis and not _vendable(l.colis, client):
             raise ErreurMetier(f'Le colis {l.colis.numero_serie} n\'est plus vendable à ce client : retirez-le de la facture.')
-    produits, cout = {}, ZERO
+    produits, cout, sortis = {}, ZERO, []
     for l in lignes:
         compte = l.compte or compte_regle('FACTURE_CLIENT', 'credit')
-        produits[compte] = produits.get(compte, ZERO) + l.montant()
+        # Analytique : chaque ligne garde son détail — grade et site du colis, kilos, hors taxes et TTC.
+        axes = {'part': l.montant(), 'quantite': l.quantite, 'taux_tva': f.taux_tva}
         if l.colis:
             colis, valeur = l.colis, stock(colis=l.colis)[1]
+            axes.update(grade=colis.article, usine=colis.of.usine)
             mouvement(f.date, colis.article, colis.entrepot, -colis.poids, -valeur, f.numero,
                       f'Vente locale — {client.nom}', colis=colis)
             colis.expedie = True
             colis.save()
             cout += valeur
+            sortis.append((colis, valeur))
+        produits.setdefault(compte, []).append(axes)
     ht, tva = f.total_ht(), f.tva()
     ecrit = [(client.compte_tiers or compte_regle('FACTURE_CLIENT', 'debit'), client, ht + tva, 0)]
-    ecrit += [(compte, None, 0, montant) for compte, montant in produits.items()]
+    ecrit += [(compte, None, 0, sum(a['part'] for a in axes), axes) for compte, axes in produits.items()]
     if tva:
         position = client.position()
         if position.compte_tva_collectee is None:
             raise ErreurMetier(f'La position fiscale « {position.libelle} » n\'a pas de compte de TVA collectée.')
         ecrit.append((position.compte_tva_collectee, None, 0, tva))
-    ecrire(journal_regle('FACTURE_CLIENT'), f.date, f'Facture {f.numero} — {client.nom}', ecrit, f.numero)
-    comptabiliser('SORTIE_PF', f.date, f'Sortie de stock — {f.numero}', cout, piece=f.numero)
+    ecrire(journal_regle('FACTURE_CLIENT'), f.date, f'Facture {f.numero} — {client.nom}', ecrit, f.numero, 'FACTURE_CLIENT')
+    comptabiliser('SORTIE_PF', f.date, f'Sortie de stock — {f.numero}', cout, piece=f.numero,
+                  analytique_debit=ventilation_par_grade(sortis), analytique_credit=ventilation_par_grade(sortis, -1))
     f.statut = 'VALIDEE'
     f.save()
     journaliser(user, f, 'Validation', f'{ht + tva} FCFA TTC')
@@ -270,9 +282,10 @@ def valider_reglement(r, user=None, data=None):
         lignes.append((compte_regle('ECART_CHANGE', 'credit'), None, 0, ecart))
     elif ecart < 0:
         lignes.append((compte_regle('ECART_CHANGE', 'debit'), None, -ecart, 0))
-    ecrire(journal_regle(evenement), r.date, lib, lignes, f.numero)
+    ecrire(journal_regle(evenement), r.date, lib, lignes, f.numero, evenement)
+    nature = 'FOURNISSEURS' if r.facture_fournisseur_id else 'VENTES_LOCALES' if r.facture_client_id else 'VENTES_EXPORT'
     mouvement_tresorerie(ct, r.date, lib, reference, signe * (r.montant if ct.devise == f.devise else au_cours_du_jour),
-                         signe * au_cours_du_jour)
+                         signe * au_cours_du_jour, nature)
     r.ecart_change, r.statut = ecart, 'VALIDE'
     r.save()
     if f.reste() <= 0:
@@ -457,6 +470,11 @@ RUBRIQUES = dict(EcheanceTresorerie.RUBRIQUES)
 ENTREES = {'PRODUITS'}
 
 
+# Natures des flux prévus que le tableau de trésorerie du contrôle de gestion (§ 9.4.2) regroupe par ligne.
+FLUX_FDT, FLUX_EXPORT, FLUX_EXPOSITION, FLUX_LOCAL = ('Achats fond de tasse', 'Ventes export', 'Exposition export à convertir',
+                                                       'Ventes locales')
+
+
 def flux_prevus(aujourdhui):
     """Échéances engagées : (date, rubrique, nature, montant FCFA positif, devise, montant en devise)."""
     from achats.models import LigneReception
@@ -465,7 +483,7 @@ def flux_prevus(aujourdhui):
     delai = timedelta(days=int(param('DELAI_PAIEMENT')))
     flux = []
     for f in FactureAchatFDT.objects.filter(statut__in=('VALIDEE', 'EN_PAIEMENT')):
-        flux.append((f.date, 'CHARGES', 'Achats fond de tasse', f.net_a_payer, 'XOF', f.net_a_payer))
+        flux.append((f.date, 'CHARGES', FLUX_FDT, f.net_a_payer, 'XOF', f.net_a_payer))
     for f in FactureFournisseur.objects.filter(statut='VALIDEE').select_related('fournisseur'):
         nature = 'Transport et services extérieurs' if f.fournisseur.type == 'TRANSITAIRE' else 'Achats et frais généraux'
         flux.append((f.echeance, 'CHARGES', nature, f.reste() * f.taux_change, f.devise, f.reste()))
@@ -478,11 +496,11 @@ def flux_prevus(aujourdhui):
         flux.append((lr.reception.date + delai, 'CHARGES', 'Achats et frais généraux', devise * cmd.taux_change, cmd.devise, devise))
     for f in FactureVente.objects.all():
         if f.reste() > 0:
-            flux.append((f.echeance or f.date + delai, 'PRODUITS', 'Ventes export', f.reste() * f.taux_change, f.devise, f.reste()))
+            flux.append((f.echeance or f.date + delai, 'PRODUITS', FLUX_EXPORT, f.reste() * f.taux_change, f.devise, f.reste()))
     for f in FactureClient.objects.filter(statut='VALIDEE'):
-        flux.append((f.echeance, 'PRODUITS', 'Ventes locales', f.reste(), 'XOF', f.reste()))
+        flux.append((f.echeance, 'PRODUITS', FLUX_LOCAL, f.reste(), 'XOF', f.reste()))
     for sc in SousContrat.objects.filter(statut__in=('VALIDE', 'EXPEDIE')):
-        flux.append((sc.date_embarquement() + delai, 'PRODUITS', 'Exposition export à convertir',
+        flux.append((sc.date_embarquement() + delai, 'PRODUITS', FLUX_EXPOSITION,
                      sc.montant() * sc.taux_change, sc.devise(), sc.montant()))
     for p in PlanPeriodique.objects.filter(type='ABONNEMENT', solde=False):
         # La facture réelle est attendue au terme de l'abonnement.
@@ -554,6 +572,11 @@ def position_change(aujourdhui=None):
 COTE_REGULARISATION = {'CCA': 'debit', 'PCA': 'credit', 'CAP': 'credit', 'PAR': 'debit'}
 
 
+def _centre(piece):
+    """Imputation analytique d'une pièce d'arrêté : son centre de coûts, sinon l'activité par défaut du compte."""
+    return {'centre_cout': piece.centre_cout} if piece.centre_cout_id else None
+
+
 @transaction.atomic
 def valider_regularisation(reg, user=None, data=None):
     """Comptabilise la régularisation à la clôture et son extourne à l'ouverture suivante (RG-8.6)."""
@@ -561,14 +584,14 @@ def valider_regularisation(reg, user=None, data=None):
         raise ErreurMetier('Cette régularisation est déjà comptabilisée.')
     evenement, cote = f'REGUL_{reg.type}', COTE_REGULARISATION[reg.type]
     regularisation, journal = compte_regle(evenement, cote), journal_regle(evenement)
-    m, tiers = reg.montant, reg.tiers if reg.type in ('CAP', 'PAR') else None
+    m, tiers, axes = reg.montant, reg.tiers if reg.type in ('CAP', 'PAR') else None, _centre(reg)
     if cote == 'debit':
-        cloture = [(regularisation, tiers, m, 0), (reg.compte, None, 0, m)]
+        cloture = [(regularisation, tiers, m, 0, None), (reg.compte, None, 0, m, axes)]
     else:
-        cloture = [(reg.compte, None, m, 0), (regularisation, tiers, 0, m)]
-    ecrire(journal, reg.date, f'{reg.get_type_display()} — {reg.libelle}', cloture, reg.numero)
+        cloture = [(reg.compte, None, m, 0, axes), (regularisation, tiers, 0, m, None)]
+    ecrire(journal, reg.date, f'{reg.get_type_display()} — {reg.libelle}', cloture, reg.numero, evenement)
     ecrire(journal, reg.date_extourne(), f'Extourne — {reg.get_type_display()} — {reg.libelle}',
-           [(c, t, cr, db) for c, t, db, cr in cloture], reg.numero)
+           [(c, t, cr, db, a) for c, t, db, cr, a in cloture], reg.numero, evenement)
     reg.statut = 'VALIDE'
     reg.save()
     journaliser(user, reg, 'Comptabilisation et extourne')
@@ -585,7 +608,8 @@ def generer_plans(mois, user=None):
         montant = p.reste() if p.echeances.count() == p.nb_periodes - 1 else p.quote_part()
         evenement = 'ABONNEMENT' if p.type == 'ABONNEMENT' else 'ETALEMENT'
         ecrire(journal_regle(evenement), fin_de_mois(mois), f'{p.get_type_display()} {mois:%m/%Y} — {p.libelle}',
-               [(p.compte, None, montant, 0), (compte_regle(evenement, 'credit'), None, 0, montant)], f'PLAN-{p.pk}')
+               [(p.compte, None, montant, 0, _centre(p)), (compte_regle(evenement, 'credit'), None, 0, montant)],
+               f'PLAN-{p.pk}', evenement)
         EcheancePlan.objects.create(plan=p, mois=mois, montant=montant)
         if p.type == 'ETALEMENT' and p.reste() <= 0:
             p.solde = True
@@ -609,8 +633,8 @@ def solder_abonnement(p, user=None, data=None):
     piece = f'PLAN-{p.pk}'
     abonne = compte_porteur(piece, None, 'credit') or compte_regle('ABONNEMENT', 'credit')
     ecrire(journal_regle('FACTURE_FOURNISSEUR'), d, f'Facture réelle — {p.libelle}',
-           [(abonne, None, cumul, 0), (p.compte, None, max(ecart, ZERO), max(-ecart, ZERO)),
-            (compte_fournisseur(tiers), tiers, 0, reel)], piece)
+           [(abonne, None, cumul, 0), (p.compte, None, max(ecart, ZERO), max(-ecart, ZERO), _centre(p)),
+            (compte_fournisseur(tiers), tiers, 0, reel)], piece, 'ABONNEMENT')
     p.solde = True
     p.save()
     journaliser(user, p, 'Abonnement soldé', f'Facture {reel}, cumul abonné {cumul}')
@@ -623,8 +647,8 @@ def doter_provision(p, user=None, data=None):
         raise ErreurMetier('Cette provision est déjà dotée.')
     evenement = f'PROVISION_{p.type}'
     ecrire(journal_regle(evenement), p.date, f'Dotation — {p.libelle}',
-           [(compte_regle(evenement, 'debit'), None, p.montant, 0), (compte_regle(evenement, 'credit'), p.tiers, 0, p.montant)],
-           p.numero)
+           [(compte_regle(evenement, 'debit'), None, p.montant, 0, _centre(p)),
+            (compte_regle(evenement, 'credit'), p.tiers, 0, p.montant)], p.numero, evenement)
     p.statut = 'DOTEE'
     p.save()
     journaliser(user, p, 'Dotation')
@@ -643,7 +667,8 @@ def reprendre_provision(p, user=None, data=None):
     evenement = f'REPRISE_{p.type}'
     provisionne = compte_porteur(p.numero, p.tiers, 'credit') or compte_regle(f'PROVISION_{p.type}', 'credit')
     ecrire(journal_regle(evenement), d, f'Reprise — {p.libelle}',
-           [(provisionne, p.tiers, montant, 0), (compte_regle(evenement, 'credit'), None, 0, montant)], p.numero)
+           [(provisionne, p.tiers, montant, 0), (compte_regle(evenement, 'credit'), None, 0, montant, _centre(p))],
+           p.numero, evenement)
     p.repris += montant
     if p.solde() <= 0:
         p.statut = 'REPRISE'

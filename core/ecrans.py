@@ -2,14 +2,14 @@
 from .crud import Lignes, Ressource, enregistrer
 from django.db.models import Case, IntegerField, Value, When
 
-from .models import (SANS_JOURNAL, SCHEMAS, Article, CategorieArticle, CentreCout, CentreGestion, Compte, Ecriture, Entrepot,
-                     FormatReleve, Historique, Journal, MouvementStock, Parametre, PositionFiscale, RegleComptable, Souche,
-                     Tiers, Usine, centres_visibles, filtrer_par_centre)
+from .models import (SANS_JOURNAL, SCHEMAS, Article, Campagne, CategorieArticle, CentreCout, CentreGestion, Compte, Ecriture,
+                     Entrepot, FormatReleve, Historique, Journal, MouvementStock, Parametre, PositionFiscale, RegleComptable,
+                     Souche, Tiers, Usine, ZoneCollecte, centres_visibles, filtrer_par_centre)
 
-COLLECTE, PROD, LABO, LOG, MAG, COMPTA, DG, ADMIN, ACHATS, MAGASIN = (
+COLLECTE, PROD, LABO, LOG, MAG, COMPTA, DG, ADMIN, ACHATS, MAGASIN, CDG = (
     'Collecte', 'Production', 'Laboratoire', 'Logistique export', 'Magasin produit fini', 'Comptabilité',
-    'Direction', 'Administration', 'Achats', 'Magasin général')
-ROLES = [COLLECTE, PROD, LABO, LOG, MAG, COMPTA, DG, ADMIN, ACHATS, MAGASIN]
+    'Direction', 'Administration', 'Achats', 'Magasin général', 'Contrôle de gestion')
+ROLES = [COLLECTE, PROD, LABO, LOG, MAG, COMPTA, DG, ADMIN, ACHATS, MAGASIN, CDG]
 SPECS = ['p0_min', 'pri_min', 'ml_min', 'ml_max', 'imp_max', 'vm_max', 'azote_max', 'cendres_max',
          'accepte_defaut_texture']
 
@@ -126,15 +126,39 @@ class Categories(Ressource):
 
 @enregistrer
 class CentresCout(Ressource):
+    """Centres principaux (une activité), charges indirectes à répartir et centres de stock (§ 9.1)."""
     modele = CentreCout
     slug = 'centres-cout'
     groupe = P
-    colonnes = ('code', 'libelle', 'centre_gestion', 'achats_stockes', 'actif')
-    champs = ['code', 'libelle', 'centre_gestion', 'achats_stockes', 'actif']
-    roles = [ADMIN, COMPTA]
+    colonnes = ('code', 'libelle', 'type', 'activite', 'usine', 'zone', 'unite_oeuvre', 'actif')
+    filtres = ('type', 'activite')
+    champs = ['code', 'libelle', 'type', 'activite', 'usine', 'zone', 'unite_oeuvre', 'centre_gestion', 'achats_stockes', 'actif']
+    sections = [('Centre de coûts', ['code', 'libelle', 'type', 'activite', 'centre_gestion', 'actif']),
+                ('Axes croisés et répartition', ['usine', 'zone', 'unite_oeuvre', 'achats_stockes'])]
+    roles = [ADMIN, COMPTA, CDG]
 
     def queryset(self, request):
         return filtrer_par_centre(CentreCout.objects.all(), request.user)
+
+
+@enregistrer
+class Zones(Ressource):
+    modele = ZoneCollecte
+    slug = 'zones-collecte'
+    groupe = P
+    colonnes = ('code', 'libelle', 'actif')
+    champs = ['code', 'libelle', 'actif']
+    roles = [ADMIN, CDG, COLLECTE]
+
+
+@enregistrer
+class Campagnes(Ressource):
+    modele = Campagne
+    slug = 'campagnes'
+    groupe = P
+    colonnes = ('code', 'libelle', 'date_debut', 'date_fin')
+    champs = ['code', 'libelle', 'date_debut', 'date_fin']
+    roles = [ADMIN, CDG]
 
 
 @enregistrer
@@ -155,16 +179,18 @@ class Regles(Ressource):
     modele = RegleComptable
     slug = 'regles-comptables'
     groupe = P
-    colonnes = ('evenement', 'domaine', 'journal', 'debit', 'credit')
-    champs = ['evenement', 'journal', 'compte_debit', 'compte_credit']
-    sections = [('', ['evenement', 'domaine', 'journal', 'debit', 'credit'])]
+    colonnes = ('evenement', 'domaine', 'journal', 'debit', 'credit', 'centre_debit', 'centre_credit')
+    champs = ['evenement', 'journal', 'compte_debit', 'compte_credit', 'centre_debit', 'centre_credit']
+    sections = [('', ['evenement', 'domaine', 'journal', 'debit', 'credit']),
+                ('Imputation analytique par défaut', ['centre_debit', 'centre_credit'])]
     roles = [COMPTA, ADMIN]
 
     def queryset(self, request):
         # Dans l'ordre des domaines de gestion plutôt que par code d'événement.
         rang = Case(*[When(evenement=code, then=Value(i)) for i, code in enumerate(SCHEMAS)], default=Value(999),
                     output_field=IntegerField())
-        return RegleComptable.objects.select_related('journal', 'compte_debit', 'compte_credit').annotate(rang=rang).order_by('rang')
+        return RegleComptable.objects.select_related('journal', 'compte_debit', 'compte_credit', 'centre_debit',
+                                                     'centre_credit').annotate(rang=rang).order_by('rang')
 
     def formulaire(self, form, request, obj):
         form.fields['compte_debit'].help_text = form.fields['compte_credit'].help_text = \
@@ -215,10 +241,11 @@ class Comptes(Ressource):
     modele = Compte
     slug = 'comptes'
     groupe = P
-    colonnes = ('numero', 'libelle')
+    colonnes = ('numero', 'libelle', 'nature', 'activite')
     recherche = ('numero', 'libelle')
-    champs = ['numero', 'libelle']
-    roles = [COMPTA, ADMIN]
+    filtres = ('nature', 'activite')
+    champs = ['numero', 'libelle', 'nature', 'activite']
+    roles = [COMPTA, ADMIN, CDG]
 
 
 @enregistrer

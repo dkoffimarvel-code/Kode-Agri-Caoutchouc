@@ -81,6 +81,7 @@ class OFs(Ressource):
     actions = [
         Action('lancer', 'Lancer l\'OF', s.lancer_of, lambda o: o.statut == 'BROUILLON', style='primaire'),
         Action('cloturer', 'Clôturer l\'OF', s.cloturer_of, _ouvert, style='primaire',
+               champs=[('date', 'Date de clôture (vide : aujourd\'hui)', 'date', False)],
                confirmer='Clôturer cet OF ? Il passera en lecture seule et son coût de revient sera figé.'),
     ]
     roles = ATELIER

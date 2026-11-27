@@ -18,11 +18,11 @@ class Apporteurs(RessourceTiers):
     groupe = G
     titre = 'Planteurs et coopératives'
     types = ('PLANTEUR', 'COOPERATIVE')
-    colonnes = ('code', 'nom', 'type', 'cooperative', 'localite', 'mode_reglement', 'eudr', 'solde_avances', 'actif')
-    filtres = ('type', 'mode_reglement')
-    champs = ['code', 'type', 'nom', 'cooperative', 'telephone', 'localite', 'mode_reglement', 'banque', 'rib',
+    colonnes = ('code', 'nom', 'type', 'cooperative', 'localite', 'zone', 'mode_reglement', 'eudr', 'solde_avances', 'actif')
+    filtres = ('type', 'zone', 'mode_reglement')
+    champs = ['code', 'type', 'nom', 'cooperative', 'telephone', 'localite', 'zone', 'mode_reglement', 'banque', 'rib',
               'numero_mobile', 'centre_gestion', 'actif']
-    sections = [('Identité', ['code', 'type', 'nom', 'cooperative', 'telephone', 'localite', 'centre_gestion', 'actif']),
+    sections = [('Identité', ['code', 'type', 'nom', 'cooperative', 'telephone', 'localite', 'zone', 'centre_gestion', 'actif']),
                 ('Règlement', ['mode_reglement', 'banque', 'rib', 'numero_mobile']),
                 ('Situation', ['eudr', 'solde_avances'])]
     lignes = [

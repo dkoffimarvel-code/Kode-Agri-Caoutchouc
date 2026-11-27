@@ -5,21 +5,17 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 
-from core.models import (ZERO, Article, ErreurMetier, comptabiliser, entrepot, journaliser, mouvement, param, stock)
+from core.models import (ZERO, Article, ErreurMetier, comptabiliser, date_saisie, entrepot, journaliser, mouvement, param,
+                         stock)
 from production.models import Colis
-from production.services import _deplacer
+from production.services import _deplacer, ventilation_par_grade
 from .models import (ChargeLogistique, Conteneur, DocumentLiasse, EquivalentConteneur, FactureVente, LigneSousContrat,
                      SousContrat, capacite_conteneur)
 
 CENT = Decimal('0.01')
 
 
-def _date(data, cle='date'):
-    v = (data or {}).get(cle)
-    if not v:
-        return timezone.localdate()
-    from datetime import date
-    return date.fromisoformat(v)
+_date = date_saisie
 
 
 # ---------------------------------------------------------------- Contrats
@@ -160,7 +156,11 @@ def _charge(type_, d, tiers, libelle, montant, sous_contrat=None, voyage=None):
         return None
     ch = ChargeLogistique.objects.create(type=type_, date=d, tiers=tiers, libelle=libelle, montant=montant,
                                          sous_contrat=sous_contrat, voyage=voyage)
-    comptabiliser('CHARGE_LOGISTIQUE', d, f'{ch.get_type_display()} — {libelle}', montant, tiers, ch.numero)
+    # Analytique : la charge suit le grade et le site du sous-contrat, ou le site du voyage.
+    axes = {'grade': sous_contrat.grade, 'usine': sous_contrat.usine} if sous_contrat else \
+        {'usine': voyage.usine} if voyage else None
+    comptabiliser('CHARGE_LOGISTIQUE', d, f'{ch.get_type_display()} — {libelle}', montant, tiers, ch.numero,
+                  analytique_debit=axes)
     return ch
 
 
@@ -350,10 +350,11 @@ def expedier_sous_contrat(sc, user=None, data=None):
         raise ErreurMetier(f'{len(a_quai)} conteneur(s) ne sont pas entrés au port. S\'ils sont laissés à quai, '
                            'scindez le sous-contrat avant de l\'expédier.')
     d = _date(data)
-    cout = ZERO
+    cout, sortis = ZERO, []
     for c in conteneurs:
-        for colis in c.equivalent.colis.all():
+        for colis in c.equivalent.colis.select_related('article', 'of__usine'):
             valeur = stock(colis=colis)[1]
+            sortis.append((colis, valeur))
             mouvement(d, colis.article, colis.entrepot, -colis.poids, -valeur, sc.numero,
                       f'Embarquement {sc.navire or ""} — conteneur {c.numero_serie}', colis=colis)
             colis.expedie = True
@@ -361,7 +362,8 @@ def expedier_sous_contrat(sc, user=None, data=None):
             cout += valeur
         c.statut = 'EMBARQUE'
         c.save()
-    comptabiliser('SORTIE_PF', d, f'Sortie de stock — {sc.numero}', cout, piece=sc.numero)
+    comptabiliser('SORTIE_PF', d, f'Sortie de stock — {sc.numero}', cout, piece=sc.numero,
+                  analytique_debit=ventilation_par_grade(sortis), analytique_credit=ventilation_par_grade(sortis, -1))
     _charge('TRANSIT', d, sc.transitaire, f'Frais de transit {sc.numero} — {len(conteneurs)} conteneur(s)',
             len(conteneurs) * param('FRAIS_TRANSIT_CONTENEUR'), sc)
     for f in sc.frais.all():
@@ -416,7 +418,8 @@ def facturer_sous_contrat(sc, user=None, data=None):
                                     montant_fcfa=(montant * sc.taux_change).quantize(Decimal('1')),
                                     echeance=d + timedelta(days=int(param('DELAI_PAIEMENT'))))
     comptabiliser('FACTURE_VENTE', d, f'Facture export {f.numero} — {f.client.nom}', f.montant_fcfa, f.client, f.numero,
-                  compte_debit=f.client.compte_tiers)
+                  compte_debit=f.client.compte_tiers,
+                  analytique_credit={'grade': sc.grade, 'usine': sc.usine, 'quantite': poids})
     sc.statut = 'FACTURE'
     sc.save()
     return f'Facture {f.numero} établie : {montant} {f.devise}.'

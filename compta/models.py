@@ -342,6 +342,8 @@ class Regularisation(Document):
     montant_total = models.DecimalField('Montant total de la pièce', max_digits=16, decimal_places=2, null=True, blank=True)
     periode_debut = models.DateField('Période couverte — du', null=True, blank=True)
     periode_fin = models.DateField('Période couverte — au', null=True, blank=True)
+    centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Centre de coûts',
+                                    help_text='Imputation analytique. Vide : activité par défaut du compte.')
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
 
     class Meta:
@@ -378,6 +380,8 @@ class PlanPeriodique(models.Model):
     montant_total = models.DecimalField('Montant total', max_digits=16, decimal_places=2)
     nb_periodes = models.PositiveSmallIntegerField('Nombre de mois', default=12)
     date_debut = models.DateField('Premier mois')
+    centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Centre de coûts',
+                                    help_text='Imputation analytique. Vide : activité par défaut du compte.')
     solde = models.BooleanField('Soldé', default=False, editable=False)
 
     class Meta:
@@ -421,6 +425,8 @@ class Provision(Document):
     libelle = models.CharField('Objet', max_length=150)
     tiers = models.ForeignKey(Tiers, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Tiers concerné')
     montant = models.DecimalField('Montant doté', max_digits=16, decimal_places=2)
+    centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Centre de coûts',
+                                    help_text='Imputation analytique. Vide : activité par défaut du compte.')
     repris = models.DecimalField('Montant repris', max_digits=16, decimal_places=2, default=ZERO, editable=False)
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
 

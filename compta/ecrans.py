@@ -181,8 +181,8 @@ class Regularisations(_Compta):
     slug = 'regularisations'
     colonnes = ('numero', 'date', 'type', 'libelle', 'compte', 'montant', 'date_extourne', 'statut')
     filtres = ('type', 'statut')
-    champs = ['type', 'date', 'libelle', 'compte', 'tiers', 'montant', 'montant_total', 'periode_debut', 'periode_fin']
-    sections = [('', ['numero', 'type', 'date', 'libelle', 'compte', 'tiers', 'montant', 'date_extourne', 'statut']),
+    champs = ['type', 'date', 'libelle', 'compte', 'centre_cout', 'tiers', 'montant', 'montant_total', 'periode_debut', 'periode_fin']
+    sections = [('', ['numero', 'type', 'date', 'libelle', 'compte', 'centre_cout', 'tiers', 'montant', 'date_extourne', 'statut']),
                 ('Calcul au prorata', ['montant_total', 'periode_debut', 'periode_fin'])]
     actions = [Action('valider', 'Comptabiliser (avec extourne automatique)', s.valider_regularisation,
                       lambda r: r.statut == 'BROUILLON', style='primaire')]
@@ -202,8 +202,9 @@ class Plans(_Compta):
     slug = 'abonnements'
     colonnes = ('libelle', 'type', 'compte', 'montant_total', 'nb_periodes', 'quote_part', 'date_debut', 'cumul', 'reste', 'solde')
     filtres = ('type',)
-    champs = ['type', 'libelle', 'compte', 'montant_total', 'nb_periodes', 'date_debut']
-    sections = [('', ['type', 'libelle', 'compte', 'montant_total', 'nb_periodes', 'quote_part', 'date_debut', 'cumul', 'reste', 'solde'])]
+    champs = ['type', 'libelle', 'compte', 'centre_cout', 'montant_total', 'nb_periodes', 'date_debut']
+    sections = [('', ['type', 'libelle', 'compte', 'centre_cout', 'montant_total', 'nb_periodes', 'quote_part', 'date_debut', 'cumul',
+                       'reste', 'solde'])]
     lignes = [Lignes('Quotes-parts comptabilisées', 'echeances', ('mois', 'montant'))]
     actions = [Action('solder', 'Solder à réception de la facture réelle', s.solder_abonnement,
                       lambda p: p.type == 'ABONNEMENT' and not p.solde and p.echeances.exists(),
@@ -220,8 +221,8 @@ class Provisions(_Compta):
     slug = 'provisions'
     colonnes = ('numero', 'date', 'type', 'libelle', 'tiers', 'montant', 'repris', 'solde', 'statut')
     filtres = ('type', 'statut')
-    champs = ['type', 'date', 'libelle', 'tiers', 'montant']
-    sections = [('', ['numero', 'type', 'date', 'libelle', 'tiers', 'montant', 'repris', 'solde', 'statut'])]
+    champs = ['type', 'date', 'libelle', 'tiers', 'centre_cout', 'montant']
+    sections = [('', ['numero', 'type', 'date', 'libelle', 'tiers', 'centre_cout', 'montant', 'repris', 'solde', 'statut'])]
     actions = [
         Action('doter', 'Comptabiliser la dotation', s.doter_provision, lambda p: p.statut == 'BROUILLON', style='primaire'),
         Action('reprendre', 'Reprendre', s.reprendre_provision, lambda p: p.statut == 'DOTEE',

@@ -1,7 +1,7 @@
-{% if a.champs %}<details class="saisie"><summary class="btn {{ a.style }} {{ taille }}">{{ a.libelle }}</summary>
+{% load kode %}{% if a.champs %}<details class="saisie"><summary class="btn {{ a.style }} {{ taille }}">{{ a.libelle }}</summary>
 <form method="post" action="{{ url_action }}" class="volet">{% csrf_token %}
 {% for nom, libelle, type, requis in a.champs %}<label>{{ libelle }}</label>
 {% if type == 'text' or type == 'number' or type == 'date' %}<input type="{{ type }}" name="{{ nom }}" {% if type == 'number' %}step="any"{% endif %} {% if requis %}required{% endif %}>
-{% else %}<select name="{{ nom }}" {% if requis %}required{% endif %}><option value="">— choisir —</option>{% for v, l in type %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select>{% endif %}
+{% else %}<select name="{{ nom }}" {% if requis %}required{% endif %}><option value="">— choisir —</option>{% for v, l in type %}<option value="{{ v|id }}">{{ l }}</option>{% endfor %}</select>{% endif %}
 {% endfor %}<button class="btn primaire">Confirmer</button></form></details>
 {% else %}<form method="post" action="{{ url_action }}" {% if a.confirmer %}onsubmit="return confirm('{{ a.confirmer|escapejs }}')"{% endif %}>{% csrf_token %}<button class="btn {{ a.style }} {{ taille }}">{{ a.libelle }}</button></form>{% endif %}

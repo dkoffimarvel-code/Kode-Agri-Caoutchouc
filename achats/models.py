@@ -133,6 +133,9 @@ class CommandeAchat(Document):
     devise = models.CharField('Devise', max_length=3, default='XOF')
     taux_change = models.DecimalField('Taux de change (FCFA pour 1 unité)', max_digits=12, decimal_places=4, default=1)
     conditions = models.CharField('Conditions de paiement', max_length=120, blank=True)
+    bon_capex = models.ForeignKey('gestion.BonCapex', null=True, blank=True, on_delete=models.PROTECT, related_name='commandes',
+                                  limit_choices_to={'statut': 'APPROUVE'}, verbose_name='Bon à budgétiser (CAPEX)',
+                                  help_text='Pour un investissement : la commande engage la dotation du bon.')
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
 
     class Meta:
@@ -369,7 +372,7 @@ class SortieStock(Document):
     date = models.DateField('Date')
     entrepot = models.ForeignKey(Entrepot, on_delete=models.PROTECT, verbose_name='Magasin')
     centre_cout = models.ForeignKey(CentreCout, on_delete=models.PROTECT, verbose_name='Centre de coûts destinataire',
-                                    limit_choices_to={'achats_stockes': False})
+                                    limit_choices_to={'type__in': ('PRINCIPAL', 'INDIRECT')})
     motif = models.CharField('Motif / destinataire', max_length=150, blank=True)
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
 
@@ -430,25 +433,3 @@ class LigneInventaire(models.Model):
     def valeur_ecart(self):
         return ((self.ecart() or ZERO) * self.cout_unitaire).quantize(CENT)
     valeur_ecart.short_description = 'Valeur de l\'écart'
-
-
-# ---------------------------------------------------------------- Journal analytique
-
-class EcritureAnalytique(models.Model):
-    """Imputation analytique des mouvements d'achat et de stock, à destination du contrôle de gestion (module 9)."""
-    ORIGINES = [('RECEPTION', 'Réception d\'achat'), ('IMPORT', 'Frais d\'approche'), ('SORTIE', 'Sortie magasin'),
-                ('TRANSFERT', 'Transfert de stock'), ('INVENTAIRE', 'Écart d\'inventaire')]
-    date = models.DateField('Date')
-    centre_cout = models.ForeignKey(CentreCout, null=True, on_delete=models.PROTECT, verbose_name='Centre de coûts')
-    article = models.ForeignKey(Article, null=True, on_delete=models.PROTECT, verbose_name='Article')
-    origine = models.CharField('Origine', max_length=10, choices=ORIGINES)
-    piece = models.CharField('Pièce', max_length=40)
-    libelle = models.CharField('Libellé', max_length=150)
-    quantite = models.DecimalField('Quantité', max_digits=12, decimal_places=2, default=ZERO)
-    montant = models.DecimalField('Montant (FCFA)', max_digits=16, decimal_places=2)
-    deversement_direct = models.BooleanField('Déversement direct (inventaire intermittent)', default=False)
-
-    class Meta:
-        verbose_name = 'Écriture analytique'
-        verbose_name_plural = 'Journal analytique (achats et stock)'
-        ordering = ['-date', '-id']

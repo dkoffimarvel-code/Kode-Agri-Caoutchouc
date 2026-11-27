@@ -5,16 +5,16 @@
 {% for c in colis %}<tr><td>{% lien c %}</td><td>{{ c.article }}</td><td>{{ c.statut_colis }}</td><td>{{ c.resume_mesures }}</td><td>{% badge_eudr c.eudr %}</td><td>{% valeur c 'liberation' %}</td>
 <td><div class="actions" style="justify-content:flex-end">
 {% if objet.statut == 'CONTROLE' and peut_liberer %}
-<form method="post" action="{% url 'empotage_action' objet.pk 'conforme' %}">{% csrf_token %}<input type="hidden" name="colis" value="{{ c.pk }}"><button class="btn petit">Conforme</button></form>
-<form method="post" action="{% url 'empotage_action' objet.pk 'bloquer' %}">{% csrf_token %}<input type="hidden" name="colis" value="{{ c.pk }}"><button class="btn petit danger">Bloquer</button></form>{% endif %}
+<form method="post" action="{% url 'empotage_action' objet.pk 'conforme' %}">{% csrf_token %}<input type="hidden" name="colis" value="{{ c.pk|id }}"><button class="btn petit">Conforme</button></form>
+<form method="post" action="{% url 'empotage_action' objet.pk 'bloquer' %}">{% csrf_token %}<input type="hidden" name="colis" value="{{ c.pk|id }}"><button class="btn petit danger">Bloquer</button></form>{% endif %}
 {% if objet.statut == 'PREPARATION' or objet.statut == 'CONTROLE' %}{% if peut_empoter %}
-<form method="post" action="{% url 'empotage_action' objet.pk 'retirer' %}">{% csrf_token %}<input type="hidden" name="colis" value="{{ c.pk }}"><button class="btn petit">Retirer</button></form>{% endif %}{% endif %}
+<form method="post" action="{% url 'empotage_action' objet.pk 'retirer' %}">{% csrf_token %}<input type="hidden" name="colis" value="{{ c.pk|id }}"><button class="btn petit">Retirer</button></form>{% endif %}{% endif %}
 </div></td></tr>{% empty %}<tr><td colspan="7" class="vide">Aucun colis affecté.</td></tr>{% endfor %}</table></div>
 {% if objet.statut == 'PREPARATION' or objet.statut == 'CONTROLE' %}{% if peut_empoter %}
 <h2>Colis conformes disponibles ({{ eligibles|length }})</h2>
 <p class="note">Seuls les colis du grade {{ objet.sous_contrat.grade }}, en stock à l'usine et répondant aux spécifications du contrat sont proposés.</p>
 <form method="post" action="{% url 'empotage_action' objet.pk 'ajouter' %}">{% csrf_token %}
 <div class="tableau"><table><thead><tr><th></th><th>N° de série</th><th>Déclaré le</th><th>Statut de colis</th><th>Spécifications laboratoire</th><th>EUDR</th></tr></thead>
-{% for c in eligibles %}<tr><td><input type="checkbox" name="colis" value="{{ c.pk }}"></td><td>{% lien c %}</td><td>{{ c.date|date:'d/m/Y' }}</td><td>{{ c.statut_colis }}</td><td>{{ c.resume_mesures }}</td><td>{% badge_eudr c.eudr %}</td></tr>
+{% for c in eligibles %}<tr><td><input type="checkbox" name="colis" value="{{ c.pk|id }}"></td><td>{% lien c %}</td><td>{{ c.date|date:'d/m/Y' }}</td><td>{{ c.statut_colis }}</td><td>{{ c.resume_mesures }}</td><td>{% badge_eudr c.eudr %}</td></tr>
 {% empty %}<tr><td colspan="6" class="vide">Aucun colis conforme disponible.</td></tr>{% endfor %}</table></div>
 {% if eligibles %}<button class="btn primaire" style="margin-top:10px">Affecter les colis cochés</button>{% endif %}</form>{% endif %}{% endif %}

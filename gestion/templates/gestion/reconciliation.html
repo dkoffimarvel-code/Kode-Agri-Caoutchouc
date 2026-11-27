@@ -1,0 +1,17 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Clôture de gestion{% endblock %}
+{% block contenu %}
+<div class="entete"><div><h1>Clôture de gestion — réconciliation</h1><p class="sous-titre">Du {{ debut|date:'d/m/Y' }} au {{ f.fin|date:'d/m/Y' }} : le journal analytique rapproché de la comptabilité générale.</p></div>
+<div class="actions">{% if peut_agir %}<form method="post">{% csrf_token %}<button class="btn primaire">Importer les écritures comptables</button></form>{% endif %}</div></div>
+{% include 'gestion/_filtres.html' with sans_grade=True %}
+<div class="tableau"><table>
+<tr><td>Résultat comptable — charges et produits de la comptabilité générale</td><td class="num">{{ r.resultat_comptable|num }}</td></tr>
+<tr><td>+ Charges indirectes en attente de répartition{% if r.a_repartir %} — <a href="{% url 'gestion-repartition' %}?mois={{ f.annee|id }}-{{ f.mois|stringformat:'02d' }}">répartir</a>{% endif %}</td><td class="num">{{ r.a_repartir|num }}</td></tr>
+<tr><td>+ Achats stockés non consommés (inventaire intermittent)</td><td class="num">{{ r.stockes|num }}</td></tr>
+{% if r.sans_activite %}<tr><td>+ Autres écritures sans activité</td><td class="num">{{ r.sans_activite|num }}</td></tr>{% endif %}
+<tr><td>+ Écritures comptables non encore imputées ({{ r.nb_non_imputees }} ligne{{ r.nb_non_imputees|pluralize }})</td><td class="num">{% if r.non_imputees %}<span class="badge ko">{{ r.non_imputees|num }}</span>{% else %}0{% endif %}</td></tr>
+<tr class="total"><td>Résultat de gestion</td><td class="num">{{ r.resultat_gestion|num }}</td></tr>
+<tr><td>Écart inexpliqué</td><td class="num">{% if r.ecart %}<span class="badge ko">{{ r.ecart|num }}</span>{% else %}<span class="badge ok">0</span>{% endif %}</td></tr></table></div>
+<p class="note">Chaque écriture de charge ou de produit des modules alimente le journal analytique au fil de l'eau. La routine d'import rattrape les écritures restées sans imputation (antérieures au contrôle de gestion, ou passées hors des modules) : elle peut être lancée à tout moment.
+<a href="{{ attente }}">Voir les écritures en attente</a> · <a href="{% url 'liste' 'journal-analytique' %}">Journal analytique</a></p>
+{% if repartitions %}<h2>Charges indirectes restant à répartir sur le mois</h2><div class="tableau"><table>{% for e in repartitions %}<tr><td>{{ e.charge }}</td><td class="num">{{ e.a_repartir|num }}</td></tr>{% endfor %}</table></div>{% endif %}
+{% endblock %}

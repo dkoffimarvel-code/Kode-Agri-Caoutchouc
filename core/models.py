@@ -7,6 +7,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.db.models import Sum
+from django.dispatch import Signal
 from django.utils import timezone
 
 ZERO = Decimal('0')
@@ -60,6 +61,10 @@ PARAMS_DEFAUT = {
     'DELAI_PAIEMENT': ('Délai de paiement par défaut (jours)', '30'),
     'DATE_VERROU': ('Période verrouillée jusqu\'au (AAAA-MM-JJ, vide : aucune)', ''),
     'EXTENSIONS_PIECES': ('Formats de pièces jointes acceptés', 'pdf,jpg,jpeg,png,doc,docx,xls,xlsx,csv'),
+    'BUDGET_DOUBLONS': ('Import des budgets — lignes en doublon (FUSIONNER ou REJETER)', 'FUSIONNER'),
+    'BUDGET_NON_DECAISSES': ('Budget — comptes sans flux de trésorerie (débuts de numéro, séparés par des virgules)',
+                             '68,69,73'),
+    'CAPEX_DEPASSEMENT': ('CAPEX — commande dépassant la dotation du bon (BLOQUER ou ALERTER)', 'BLOQUER'),
 }
 
 
@@ -119,8 +124,40 @@ class Souche(models.Model):
         return f'{self.prefixe}{milieu}{str(n).zfill(self.longueur)}'
 
 
+class CompteurSouche(models.Model):
+    """Compteur d'une période passée : un document antidaté y reprend la suite, sans réutiliser de numéro."""
+    souche = models.ForeignKey(Souche, on_delete=models.CASCADE, related_name='compteurs')
+    periode = models.CharField(max_length=6)
+    prochain = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['souche', 'periode'], name='un_compteur_par_periode')]
+
+
+def _documents(base=None):
+    """Tous les modèles de documents numérotés par souche."""
+    for modele in (base or Document).__subclasses__():
+        yield from _documents(modele)
+        if not modele._meta.abstract:
+            yield modele
+
+
+def _dernier_numero_porte(souche, d):
+    """Plus grand compteur déjà porté par une pièce de la période de `d` sur cette souche."""
+    debut = souche._formater(d, 0)[:-souche.longueur]
+    dernier = 0
+    for modele in _documents():
+        for numero in modele.objects.filter(numero__startswith=debut).values_list('numero', flat=True):
+            if numero[len(debut):].isdigit():
+                dernier = max(dernier, int(numero[len(debut):]))
+    return dernier
+
+
 def prochain_numero(code, d=None):
-    """Attribue le prochain numéro de la souche, sans trou ni réutilisation."""
+    """Attribue le prochain numéro de la souche, sans trou ni réutilisation.
+
+    La souche porte le compteur de sa période la plus récente ; les périodes antérieures gardent le leur.
+    """
     d = d or timezone.localdate()
     with transaction.atomic():
         try:
@@ -130,9 +167,18 @@ def prochain_numero(code, d=None):
         if not s.active:
             raise ErreurMetier(f'La souche « {code} » est inactive : aucun numéro ne peut être attribué.')
         periode = {'ANNUELLE': f'{d:%Y}', 'MENSUELLE': f'{d:%Y%m}'}.get(s.raz, '')
+        if s.periode_courante and periode < s.periode_courante:          # document antidaté
+            compteur, cree = CompteurSouche.objects.select_for_update().get_or_create(souche=s, periode=periode)
+            if cree:                     # période antérieure aux compteurs : la suite se déduit des pièces existantes
+                compteur.prochain = _dernier_numero_porte(s, d) + 1
+            n = compteur.prochain
+            compteur.prochain = n + 1
+            compteur.save()
+            return s._formater(d, n)
         if periode != s.periode_courante:
-            if s.periode_courante or s.raz != 'JAMAIS':
-                s.prochain = 1 if s.periode_courante else s.prochain
+            if s.periode_courante:                                       # nouvelle période : l'ancienne garde son compteur
+                CompteurSouche.objects.update_or_create(souche=s, periode=s.periode_courante, defaults={'prochain': s.prochain})
+                s.prochain = 1
             s.periode_courante = periode
         n = s.prochain
         s.prochain = n + 1
@@ -249,9 +295,68 @@ def entrepot(type_, usine=None):
     return e
 
 
-class CentreCout(models.Model):
+# Axe analytique principal (§ 9.1.1) : les cinq activités de la chaîne de valeur.
+ACTIVITES = [('ACHAT_FDT', 'Coût d\'achat FDT'), ('USINAGE', 'Coût d\'usinage'), ('MISE_A_FOB', 'Frais de mise à FOB'),
+             ('FRAIS_VENTE', 'Autres frais sur vente'), ('ADMINISTRATIF', 'Frais administratifs')]
+# Le compte de résultat de gestion y ajoute les deux rubriques de produits.
+RUBRIQUES = [('CA', 'Chiffre d\'affaires')] + ACTIVITES + [('STOCK_PF', 'Variation du stock de produits finis')]
+
+
+class ZoneCollecte(models.Model):
+    """Bassin de collecte (axe croisé § 9.1.2) : porté par la fiche de l'apporteur et par les centres de collecte."""
     code = models.CharField('Code', max_length=20, unique=True)
     libelle = models.CharField('Libellé', max_length=100)
+    actif = models.BooleanField('Active', default=True)
+
+    class Meta:
+        verbose_name = 'Zone de collecte'
+        verbose_name_plural = 'Zones de collecte'
+        ordering = ['code']
+
+    def __str__(self):
+        return self.libelle
+
+
+class Campagne(models.Model):
+    """Campagne (axe croisé § 9.1.2) : chaque écriture analytique s'y rattache par sa date."""
+    code = models.CharField('Code', max_length=20, unique=True)
+    libelle = models.CharField('Libellé', max_length=100)
+    date_debut = models.DateField('Début')
+    date_fin = models.DateField('Fin')
+
+    class Meta:
+        ordering = ['-date_debut']
+
+    def __str__(self):
+        return self.libelle
+
+    def clean(self):
+        if self.date_debut and self.date_fin:
+            if self.date_fin < self.date_debut:
+                raise ValidationError('La campagne se termine avant d\'avoir commencé.')
+            autre = Campagne.objects.exclude(pk=self.pk).filter(date_debut__lte=self.date_fin,
+                                                                date_fin__gte=self.date_debut).first()
+            if autre:
+                raise ValidationError(f'Ces dates chevauchent la campagne « {autre.libelle} ».')
+
+
+def campagne_du(d):
+    return Campagne.objects.filter(date_debut__lte=d, date_fin__gte=d).first()
+
+
+class CentreCout(models.Model):
+    TYPES = [('PRINCIPAL', 'Centre principal'), ('INDIRECT', 'Charge indirecte à répartir'), ('STOCK', 'Centre de stock')]
+    code = models.CharField('Code', max_length=20, unique=True)
+    libelle = models.CharField('Libellé', max_length=100)
+    type = models.CharField('Type', max_length=10, choices=TYPES, default='PRINCIPAL',
+                            help_text='Un centre principal porte une activité. Une charge indirecte (véhicule, énergie…) '
+                                      'est répartie chaque mois sur les centres principaux selon ses unités d\'œuvre. '
+                                      'Un centre de stock porte les achats et productions non encore consommés.')
+    activite = models.CharField('Activité', max_length=15, choices=ACTIVITES, blank=True)
+    usine = models.ForeignKey(Usine, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Usine / site')
+    zone = models.ForeignKey(ZoneCollecte, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Zone de collecte')
+    unite_oeuvre = models.CharField('Unité d\'œuvre', max_length=30, blank=True,
+                                    help_text='Pour une charge indirecte : km, heures machine, tonnes transportées…')
     centre_gestion = models.ForeignKey(CentreGestion, null=True, blank=True, on_delete=models.SET_NULL,
                                        verbose_name='Centre de gestion')
     achats_stockes = models.BooleanField('Centre des achats stockés', default=False,
@@ -265,6 +370,23 @@ class CentreCout(models.Model):
 
     def __str__(self):
         return f'{self.code} — {self.libelle}'
+
+    def _normaliser(self):
+        if self.achats_stockes:
+            self.type = 'STOCK'
+        if self.type != 'PRINCIPAL':
+            self.activite = ''               # son coût n'entre dans une activité qu'une fois consommé ou réparti
+
+    def clean(self):
+        self._normaliser()
+        if self.type == 'PRINCIPAL' and not self.activite:
+            raise ValidationError({'activite': 'Un centre principal se rattache à l\'une des cinq activités.'})
+        if self.type == 'INDIRECT' and not self.unite_oeuvre:
+            raise ValidationError({'unite_oeuvre': 'Indiquez l\'unité d\'œuvre qui servira à répartir cette charge.'})
+
+    def save(self, *args, **kwargs):
+        self._normaliser()
+        super().save(*args, **kwargs)
 
 
 TYPES_ACHAT = [('STOCKABLE', 'Stockable'), ('CONSOMMABLE', 'Consommable'), ('SERVICE', 'Service / travaux')]
@@ -406,6 +528,8 @@ class Tiers(Specifications):
     numero_mobile = models.CharField('N° mobile money', max_length=30, blank=True)
     centre_gestion = models.ForeignKey(CentreGestion, null=True, blank=True, on_delete=models.SET_NULL,
                                        verbose_name='Centre de gestion')
+    zone = models.ForeignKey(ZoneCollecte, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Zone de collecte',
+                             help_text='Bassin de collecte de l\'apporteur : axe d\'analyse du coût d\'achat.')
     actif = models.BooleanField('Actif', default=True)
     # Clients
     devise = models.CharField('Devise', max_length=3, blank=True, default='EUR')
@@ -535,8 +659,15 @@ def stock(**filtres):
 # ---------------------------------------------------------------- Comptabilité
 
 class Compte(models.Model):
+    NATURES = [('BILAN', 'Bilan'), ('CHARGE', 'Charge'), ('PRODUIT', 'Produit')]
     numero = models.CharField('Numéro', max_length=12, unique=True)
     libelle = models.CharField('Libellé', max_length=120)
+    nature = models.CharField('Nature', max_length=7, choices=NATURES, blank=True,
+                              help_text='Vide : déduite du numéro (classe 6 : charge, classe 7 : produit, classe 8 selon le '
+                                        'compte, sinon bilan). Les charges et les produits alimentent le journal analytique.')
+    activite = models.CharField('Activité par défaut', max_length=15, choices=RUBRIQUES, blank=True,
+                                help_text='Rubrique du compte de résultat de gestion où va ce compte quand l\'opération '
+                                          'ne porte pas de centre de coûts.')
 
     class Meta:
         verbose_name = 'Compte général'
@@ -545,6 +676,28 @@ class Compte(models.Model):
 
     def __str__(self):
         return f'{self.numero} {self.libelle}'
+
+    @staticmethod
+    def nature_du_numero(numero):
+        """Plan SYSCOHADA : classes 6 et 7, et classe 8 (charges aux sous-classes impaires, produits aux paires)."""
+        classe, sous_classe = numero[:1], numero[1:2] or '0'
+        if classe == '6' or (classe == '8' and sous_classe in '13579'):
+            return 'CHARGE'
+        if classe == '7' or (classe == '8' and sous_classe in '2468'):
+            return 'PRODUIT'
+        return 'BILAN'
+
+    def immobilisation(self):
+        """Compte d'investissement : la classe 2 du plan SYSCOHADA."""
+        return self.numero[:1] == '2'
+
+    def save(self, *args, **kwargs):
+        self.nature = self.nature or self.nature_du_numero(self.numero)
+        if self.nature == 'BILAN':
+            self.activite = ''
+        elif not self.activite:
+            self.activite = 'ADMINISTRATIF'      # toute charge va à une activité : à défaut, les frais de structure
+        super().save(*args, **kwargs)
 
 
 class Journal(models.Model):
@@ -667,6 +820,12 @@ class RegleComptable(models.Model):
                                      verbose_name='Compte débité')
     compte_credit = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
                                       verbose_name='Compte crédité')
+    centre_debit = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                     verbose_name='Centre de coûts du débit',
+                                     help_text='Imputation analytique par défaut de la ligne débitée.')
+    centre_credit = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                      verbose_name='Centre de coûts du crédit',
+                                      help_text='Imputation analytique par défaut de la ligne créditée.')
 
     class Meta:
         verbose_name = 'Règle de comptabilisation'
@@ -778,11 +937,124 @@ def compte(numero):
         raise ErreurMetier(f'Le compte {numero} n\'existe pas au plan comptable.')
 
 
-def ecrire(journal, d, libelle, lignes, piece=''):
-    """Écriture à plusieurs lignes : [(compte, tiers, débit, crédit)]. Les lignes nulles sont ignorées."""
+class EcritureAnalytique(models.Model):
+    """Journal analytique (§ 9.1) : l'imputation de chaque charge, produit ou mouvement de stock, avec le détail de
+    l'opération d'origine. Montant = débit − crédit : une charge est positive, un produit négatif."""
+    date = models.DateField('Date')
+    activite = models.CharField('Activité', max_length=15, choices=RUBRIQUES, blank=True,
+                                help_text='Vide : en attente (charge indirecte à répartir, achat ou production en stock).')
+    centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Centre de coûts')
+    compte = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Compte général')
+    campagne = models.ForeignKey(Campagne, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Campagne')
+    usine = models.ForeignKey(Usine, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Usine / site')
+    zone = models.ForeignKey(ZoneCollecte, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Zone de collecte')
+    grade = models.ForeignKey(Article, null=True, blank=True, on_delete=models.PROTECT, related_name='+', verbose_name='Grade')
+    article = models.ForeignKey(Article, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                verbose_name='Article')
+    origine = models.CharField('Origine', max_length=30, blank=True)
+    piece = models.CharField('Pièce', max_length=40, blank=True)
+    libelle = models.CharField('Libellé', max_length=200)
+    quantite = models.DecimalField('Quantité', max_digits=14, decimal_places=3, default=ZERO)
+    montant = models.DecimalField('Montant HT', max_digits=16, decimal_places=2)
+    montant_ttc = models.DecimalField('Montant TTC', max_digits=16, decimal_places=2, default=ZERO)
+    ligne = models.ForeignKey('LigneEcriture', null=True, blank=True, on_delete=models.CASCADE, related_name='analytiques',
+                              verbose_name='Ligne comptable')
+    deversement_direct = models.BooleanField('Déversement direct', default=False,
+                                             help_text='Sans écriture comptable : inventaire intermittent, répartition.')
+
+    class Meta:
+        verbose_name = 'Écriture analytique'
+        verbose_name_plural = 'Journal analytique'
+        ordering = ['-date', '-id']
+        indexes = [models.Index(fields=['date', 'activite']), models.Index(fields=['piece'])]
+
+    def __str__(self):
+        return f'{self.piece or self.sequence() or self.origine} — {self.libelle}'[:90]
+
+    def sequence(self):
+        """Numéro de séquence comptable : il relie l'écriture analytique à son écriture d'origine."""
+        return self.ligne.ecriture.numero if self.ligne_id else ''
+    sequence.short_description = 'N° de séquence comptable'
+
+    def cout_unitaire(self):
+        return abs(self.montant / self.quantite).quantize(Decimal('0.01')) if self.quantite else None
+    cout_unitaire.short_description = 'Coût unitaire'
+
+    def origine_libelle(self):
+        return SCHEMAS[self.origine].libelle if self.origine in SCHEMAS else ORIGINES_DIRECTES.get(self.origine, self.origine)
+    origine_libelle.short_description = 'Origine'
+
+
+# Origines sans événement comptable : routines et déversements directs du contrôle de gestion.
+ORIGINES_DIRECTES = {'TRANSFERT': 'Transfert de stock entre sites', 'REPARTITION': 'Répartition des charges indirectes',
+                     'REPRISE': 'Écriture antérieure au contrôle de gestion', 'IMPORT_COMPTA': 'Import des écritures comptables'}
+AXES = ('centre_cout', 'activite', 'usine', 'zone', 'grade', 'article', 'quantite', 'campagne', 'taux_tva', 'part')
+
+
+def activite_de(compte_, centre=None, choisie=''):
+    """Activité d'une imputation : celle qui est choisie, sinon celle du centre de coûts principal, sinon celle du compte.
+
+    Un compte de bilan, une charge indirecte et un centre de stock n'en portent pas : leur coût n'entre dans une activité
+    qu'une fois consommé ou réparti.
+    """
+    if compte_ is None or compte_.nature == 'BILAN' or (centre is not None and centre.type != 'PRINCIPAL'):
+        return ''
+    return choisie or (centre.activite if centre is not None else '') or compte_.activite
+
+
+def deverser(d, compte_, montant, axes=None, origine='', piece='', libelle='', ligne=None):
+    """Écrit une ligne du journal analytique ; sans ligne comptable, c'est un déversement direct (inventaire
+    intermittent, transfert entre sites, répartition)."""
+    axes = axes or {}
+    inconnus = set(axes) - set(AXES)
+    if inconnus:
+        raise ValueError(f'Axes analytiques inconnus : {sorted(inconnus)}')
+    c, centre = compte(compte_), axes.get('centre_cout')
+    activite = activite_de(c, centre, axes.get('activite') or '')
+    montant = Decimal(montant).quantize(Decimal('0.01'))
+    return EcritureAnalytique.objects.create(
+        date=d, activite=activite, centre_cout=centre, compte=c, campagne=axes.get('campagne') or campagne_du(d),
+        usine=axes.get('usine') or (centre.usine if centre is not None else None),
+        zone=axes.get('zone') or (centre.zone if centre is not None else None),
+        grade=axes.get('grade'), article=axes.get('article'), origine=origine, piece=piece, libelle=libelle[:200],
+        quantite=axes.get('quantite') or ZERO, montant=montant,
+        montant_ttc=(montant * (1 + Decimal(axes.get('taux_tva') or 0) / 100)).quantize(Decimal('0.01')),
+        ligne=ligne, deversement_direct=ligne is None)
+
+
+def imputer(ligne, axes=None, origine=''):
+    """Journal analytique d'une ligne comptable.
+
+    `axes` est un dictionnaire d'axes (voir AXES) ou une liste de dictionnaires pondérés par « part » : la ligne est alors
+    ventilée, la dernière part absorbant les arrondis. Sans précision, une ligne de charge ou de produit va à l'activité de
+    son compte et une ligne de bilan n'est pas imputée.
+    """
+    if axes is None:
+        if ligne.compte.nature == 'BILAN':
+            return []
+        axes = {}
+    ventilation = [axes] if isinstance(axes, dict) else list(axes)
+    total, e = ligne.debit - ligne.credit, ligne.ecriture
+    parts = sum((Decimal(str(v.get('part', 1))) for v in ventilation), ZERO)
+    reste, crees = total, []
+    for i, v in enumerate(ventilation):
+        dernier = i == len(ventilation) - 1
+        montant = reste if dernier or not parts else (total * Decimal(str(v.get('part', 1))) / parts).quantize(Decimal('0.01'))
+        reste -= montant
+        if montant or v.get('quantite'):
+            crees.append(deverser(e.date, ligne.compte, montant, v, origine, e.piece, e.libelle, ligne))
+    return crees
+
+
+def ecrire(journal, d, libelle, lignes, piece='', origine=''):
+    """Écriture à plusieurs lignes : [(compte, tiers, débit, crédit[, axes analytiques])]. Les lignes nulles sont ignorées.
+
+    Chaque ligne alimente le journal analytique (voir `imputer`) ; `origine` y porte l'événement de gestion.
+    """
     verifier_periode(d)
-    lignes = [(compte(c), t, Decimal(db).quantize(Decimal('0.01')), Decimal(cr).quantize(Decimal('0.01')))
-              for c, t, db, cr in lignes]
+    cent = Decimal('0.01')
+    lignes = [(compte(l[0]), l[1], Decimal(l[2]).quantize(cent), Decimal(l[3]).quantize(cent), l[4] if len(l) > 4 else None)
+              for l in lignes]
     lignes = [l for l in lignes if l[2] or l[3]]
     if not lignes:
         return None
@@ -791,14 +1063,15 @@ def ecrire(journal, d, libelle, lignes, piece=''):
     if not isinstance(journal, Journal):
         journal = Journal.objects.get(code=journal)
     e = Ecriture.objects.create(journal=journal, date=d, libelle=libelle, piece=piece)
-    LigneEcriture.objects.bulk_create([LigneEcriture(ecriture=e, compte=c, tiers=t, debit=db, credit=cr)
-                                       for c, t, db, cr in lignes])
+    for c, t, db, cr, axes in lignes:
+        imputer(LigneEcriture.objects.create(ecriture=e, compte=c, tiers=t, debit=db, credit=cr), axes, origine)
     return e
 
 
 def regle(evenement):
     try:
-        return RegleComptable.objects.select_related('journal', 'compte_debit', 'compte_credit').get(evenement=evenement)
+        return RegleComptable.objects.select_related('journal', 'compte_debit', 'compte_credit', 'centre_debit',
+                                                     'centre_credit').get(evenement=evenement)
     except RegleComptable.DoesNotExist:
         raise ErreurMetier(f'Aucune règle de comptabilisation pour « {SCHEMAS[evenement].libelle} » : créez-la dans '
                            'Paramétrage → Règles de comptabilisation, ou relancez la commande « initialiser ».')
@@ -820,11 +1093,98 @@ def journal_regle(evenement):
     return j
 
 
-def comptabiliser(evenement, d, libelle, montant, tiers=None, piece='', compte_debit=None, compte_credit=None):
+# Émis après chaque correction d'affectation : les routines qui en dépendent (répartition) se recalculent.
+imputation_corrigee = Signal()
+AXES_CORRIGIBLES = {'centre_cout': 'centre', 'activite': 'activité', 'usine': 'site', 'zone': 'zone', 'grade': 'grade',
+                    'campagne': 'campagne'}
+
+
+@transaction.atomic
+def corriger_imputation(ecriture, user=None, montant=None, **axes):
+    """Corrige l'affectation d'une écriture analytique (§ 9.1.3), retrouvée par son numéro de séquence comptable.
+
+    Seuls les axes passés changent. Avec un montant partiel, l'écriture est scindée : la part corrigée reste rattachée à
+    la même ligne comptable. La correction est tracée dans l'historique.
+    """
+    if ecriture.origine == 'REPARTITION':
+        raise ErreurMetier('Cette écriture vient d\'une répartition : corrigez la charge d\'origine ou ses unités d\'œuvre, '
+                           'puis relancez la répartition.')
+    inconnus = set(axes) - set(AXES_CORRIGIBLES)
+    if inconnus:
+        raise ValueError(f'Axes non corrigibles : {sorted(inconnus)}')
+    ancien_centre, avant = ecriture.centre_cout, {a: getattr(ecriture, a) for a in AXES_CORRIGIBLES}
+    cible = ecriture
+    if montant is not None and Decimal(montant) != ecriture.montant:
+        montant = Decimal(montant).quantize(Decimal('0.01'))
+        if montant == 0 or abs(montant) > abs(ecriture.montant) or (montant > 0) != (ecriture.montant > 0):
+            raise ErreurMetier(f'Le montant à réaffecter doit être compris entre 0 et {ecriture.montant}.')
+        part = montant / ecriture.montant
+        cible = EcritureAnalytique.objects.get(pk=ecriture.pk)
+        cible.pk, cible.montant = None, montant
+        cible.quantite = (ecriture.quantite * part).quantize(Decimal('0.001'))
+        cible.montant_ttc = (ecriture.montant_ttc * part).quantize(Decimal('0.01'))
+        for champ in ('montant', 'quantite', 'montant_ttc'):
+            setattr(ecriture, champ, getattr(ecriture, champ) - getattr(cible, champ))
+        ecriture.save()
+    for axe, valeur in axes.items():
+        setattr(cible, axe, valeur or ('' if axe == 'activite' else None))
+    centre = cible.centre_cout
+    if axes.get('activite') and activite_de(cible.compte, centre) not in ('', axes['activite']) and centre is not None:
+        raise ErreurMetier(f'Le centre {centre.code} relève de l\'activité « {centre.get_activite_display()} » : '
+                           'pour changer d\'activité, changez de centre de coûts.')
+    if axes.get('activite') and not activite_de(cible.compte, centre, axes['activite']):
+        raise ErreurMetier('Cette écriture ne porte pas d\'activité : compte de bilan, charge indirecte à répartir '
+                           'ou centre de stock.')
+    if 'centre_cout' in axes and centre is not None:       # le nouveau centre apporte son site et sa zone
+        cible.usine = axes.get('usine') or centre.usine or cible.usine
+        cible.zone = axes.get('zone') or centre.zone or cible.zone
+    choisie = axes.get('activite') or ('' if 'centre_cout' in axes else cible.activite)
+    cible.activite = activite_de(cible.compte, centre, choisie)
+    cible.save()
+    apres = {a: getattr(cible, a) for a in AXES_CORRIGIBLES}
+    detail = ' ; '.join(f'{AXES_CORRIGIBLES[a]} : {getattr(avant[a], "code", avant[a]) or "—"} → '
+                        f'{getattr(apres[a], "code", apres[a]) or "—"}' for a in AXES_CORRIGIBLES if avant[a] != apres[a])
+    if cible is not ecriture:
+        detail = f'{cible.montant} sur {cible.montant + ecriture.montant} — {detail}'
+        journaliser(user, ecriture, 'Correction d\'affectation',
+                    f'{cible.montant} réaffectés ({detail}) ; il reste {ecriture.montant} sur cette écriture.'[:250])
+    journaliser(user, cible, 'Correction d\'affectation', f'{cible.sequence() or cible.piece} — {detail}'[:250])
+    imputation_corrigee.send(sender=EcritureAnalytique, ecriture=cible, centres={ancien_centre, centre} - {None}, user=user)
+    return cible
+
+
+def axes_de(piece, article=None):
+    """Axes de l'imputation d'origine d'une pièce : une charge qui s'y rattache (écart de facturation) la suit."""
+    origine = EcritureAnalytique.objects.filter(piece=piece).exclude(activite='')
+    a = (origine.filter(article=article) if article is not None else origine).first()
+    return {axe: getattr(a, axe) for axe in ('centre_cout', 'activite', 'usine', 'zone', 'grade', 'article')
+            if a is not None and getattr(a, axe)} or None
+
+
+def date_saisie(data, cle='date'):
+    """Date saisie dans une action (format ISO) ; à défaut, aujourd'hui."""
+    valeur = (data or {}).get(cle)
+    return date_type.fromisoformat(valeur) if valeur else timezone.localdate()
+
+
+def _axes_regle(axes, centre):
+    """Complète l'imputation passée par l'appelant avec le centre de coûts de la règle."""
+    if centre is None:
+        return axes
+    if axes is None:
+        return {'centre_cout': centre}
+    if isinstance(axes, dict):
+        return {**axes, 'centre_cout': axes.get('centre_cout') or centre}
+    return [{**v, 'centre_cout': v.get('centre_cout') or centre} for v in axes]
+
+
+def comptabiliser(evenement, d, libelle, montant, tiers=None, piece='', compte_debit=None, compte_credit=None,
+                  analytique_debit=None, analytique_credit=None):
     """Génère l'écriture d'un événement de gestion d'après sa règle paramétrée (RG-1.1).
 
     Les comptes déterminés ailleurs (catégorie d'articles, compte de trésorerie, fiche du tiers) sont passés par
-    l'appelant ; un montant négatif inverse le sens de l'écriture.
+    l'appelant ; un montant négatif inverse le sens de l'écriture. Les axes analytiques de chaque côté (voir `imputer`)
+    sont complétés par le centre de coûts de la règle.
     """
     montant = Decimal(montant).quantize(Decimal('0.01'))
     if montant == 0:
@@ -838,8 +1198,9 @@ def comptabiliser(evenement, d, libelle, montant, tiers=None, piece='', compte_d
                                f'n\'est pas défini ({origine}).')
     d_, c_ = (ZERO, -montant) if montant < 0 else (montant, ZERO)
     return ecrire(journal_regle(evenement), d, libelle, [
-        (debit, tiers if 'D' in schema.tiers else None, d_, c_),
-        (credit, tiers if 'C' in schema.tiers else None, c_, d_)], piece)
+        (debit, tiers if 'D' in schema.tiers else None, d_, c_, _axes_regle(analytique_debit, r.centre_debit)),
+        (credit, tiers if 'C' in schema.tiers else None, c_, d_, _axes_regle(analytique_credit, r.centre_credit))],
+        piece, evenement)
 
 
 def lettrer(tiers, piece):
@@ -1004,8 +1365,13 @@ def compte_tresorerie(mode):
 
 
 class MouvementTresorerie(models.Model):
+    # Nature du flux : lignes du tableau de trésorerie du contrôle de gestion (§ 9.4.2).
+    NATURES = [('VENTES_EXPORT', 'Encaissements export'), ('VENTES_LOCALES', 'Encaissements des ventes locales'),
+               ('ACHATS_FDT', 'Achats de fond de tasse'), ('FOURNISSEURS', 'Fournisseurs et charges'),
+               ('DETTE', 'Service de la dette'), ('AUTRE', 'Impôts, investissements et autres flux')]
     compte_tresorerie = models.ForeignKey(CompteTresorerie, on_delete=models.PROTECT, related_name='mouvements',
                                           verbose_name='Compte de trésorerie')
+    nature = models.CharField('Nature du flux', max_length=15, choices=NATURES, default='AUTRE')
     date = models.DateField('Date')
     libelle = models.CharField('Libellé', max_length=150)
     reference = models.CharField('Référence de paiement', max_length=40)
@@ -1026,6 +1392,6 @@ class MouvementTresorerie(models.Model):
     rapproche.boolean = True
 
 
-def mouvement_tresorerie(ct, d, libelle, reference, montant, contre_valeur=None):
-    return MouvementTresorerie.objects.create(compte_tresorerie=ct, date=d, libelle=libelle, reference=reference,
+def mouvement_tresorerie(ct, d, libelle, reference, montant, contre_valeur=None, nature='AUTRE'):
+    return MouvementTresorerie.objects.create(compte_tresorerie=ct, date=d, libelle=libelle, reference=reference, nature=nature,
                                               montant=montant, contre_valeur=montant if contre_valeur is None else contre_valeur)

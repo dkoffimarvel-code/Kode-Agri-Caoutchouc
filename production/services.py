@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 
-from core.models import (ZERO, Article, ErreurMetier, comptabiliser, entrepot, journaliser, mouvement, param,
+from core.models import (ZERO, Article, ErreurMetier, comptabiliser, date_saisie, entrepot, journaliser, mouvement, param,
                          prochain_numero, stock)
 from .models import (MOTIFS, TESTS, Colis, ColisPanier, ControlePanier, HistoriqueSpec, OFMelange, OFProduction,
                      SeuilGrade, statut_defaut)
@@ -64,7 +64,10 @@ def _consommer(melange, quantite, d, reference):
             pris += voulu
             valeur += val
     if valeur:
-        comptabiliser('CONSO_FDT', d, f'Consommation fond de tasse — {reference}', valeur, piece=reference)
+        # Analytique : le fond de tasse consommé devient le coût d'achat de l'usine et quitte le centre de stock.
+        axes = {'usine': melange.usine, 'article': Article.objects.get(code='FDT')}
+        comptabiliser('CONSO_FDT', d, f'Consommation fond de tasse — {reference}', valeur, piece=reference,
+                      analytique_debit={**axes, 'quantite': pris}, analytique_credit={**axes, 'quantite': -pris})
     return pris, valeur, max(restant, ZERO)
 
 
@@ -217,6 +220,18 @@ def declarer_colis(of, balles_par_panier, d, motif='', user=None):
     return colis
 
 
+def ventilation_par_grade(colis_valeurs, sens=1):
+    """Axes analytiques d'un ensemble de colis : une part par grade et par site, avec ses kilos (signés par `sens`)."""
+    parts = {}
+    for colis, valeur in colis_valeurs:
+        usine = colis.of.usine
+        part = parts.setdefault((colis.article_id, usine.pk), {'grade': colis.article, 'usine': usine, 'part': ZERO,
+                                                               'quantite': ZERO})
+        part['part'] += valeur
+        part['quantite'] += sens * colis.poids
+    return list(parts.values())
+
+
 def _deplacer(colis, destination, d, reference, libelle):
     if colis.entrepot_id == destination.id:
         return
@@ -352,9 +367,9 @@ def cloturer_of(of, user=None, data=None):
     from .models import OrdreReconditionnement
     if OrdreReconditionnement.objects.filter(colis__of=of, statut='BROUILLON').exists():
         raise ErreurMetier('Des ordres de reconditionnement (contrôles à impact stock) restent à valider.')
-    d = timezone.localdate()
+    d = date_saisie(data)
     melanges = [a.melange for a in of.affectations.select_related('melange')]
-    colis = list(of.colis.all())
+    colis = list(of.colis.select_related('article', 'of__usine'))
     tonnes = of.tsr_produit() / 1000
 
     if of.type == 'PRODUCTION':
@@ -386,7 +401,10 @@ def cloturer_of(of, user=None, data=None):
                 mouvement(d, c.article, c.entrepot, 0, ecart, of.numero, 'Valorisation à la clôture de l\'OF', colis=c)
             c.cout_revient = part
             c.save()
-        comptabiliser('ENTREE_PF', d, f'Production valorisée — {of.numero}', total, piece=of.numero)
+        # Analytique : la production valorisée entre au centre de stock et en variation de stock, par grade.
+        valeurs = [(c, c.cout_revient) for c in colis]
+        comptabiliser('ENTREE_PF', d, f'Production valorisée — {of.numero}', total, piece=of.numero,
+                      analytique_debit=ventilation_par_grade(valeurs), analytique_credit=ventilation_par_grade(valeurs))
     else:
         of.cout_matiere = sum((c.cout_revient for c in colis), ZERO)
 

@@ -1,0 +1,24 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Suivi budget / réalisé{% endblock %}
+{% block contenu %}
+<div class="entete"><div><h1>Suivi budget / réalisé</h1><p class="sous-titre">{% if budget %}{{ budget }} — {{ f.libelle_periode }}. Le réalisé vient du journal analytique, le budget de la couche consolidée.{% else %}Aucun budget validé.{% endif %}</p></div>
+<div class="actions">{% if budget %}<a class="btn" href="{% url 'gestion-budget' budget.pk %}">Budget consolidé</a><a class="btn" href="{% url 'creer' 'analyses-ecarts' %}?budget={{ budget.pk|id }}&mois={{ f.mois }}">Commenter un écart</a>{% endif %}</div></div>
+{% if budget %}{% include 'gestion/_filtres.html' %}
+<div class="kpis"><div class="kpi {% if global_ > 2 %}alerte{% endif %}"><div class="v">{% if global_ > 0 %}+{% endif %}{{ global_|num }} <small style="font-size:13px">%</small></div><div class="l">Écart budgétaire global sur les charges</div><div class="d">(Réalisé − budget) / budget</div></div></div>
+<div class="tableau"><table><thead><tr><th>Activité</th><th class="num">Budget</th><th class="num">Réalisé</th><th class="num">Écart</th><th class="num">%</th><th class="num">dont quantité</th><th class="num">dont prix</th><th></th></tr></thead>
+{% for l in lignes %}<tr class="{% if l.sous_total %}total{% endif %}"><td>{{ l.libelle }}</td><td class="num">{{ l.budget|fcfa }}</td>
+<td class="num">{% if l.zoom %}<a href="{{ l.zoom }}">{{ l.realise|fcfa }}</a>{% else %}{{ l.realise|fcfa }}{% endif %}</td>
+<td class="num {% if l.ecart %}{% if l.favorable %}favorable{% else %}defavorable{% endif %}{% endif %}">{{ l.ecart|fcfa }}</td><td class="num">{{ l.taux|num }}</td>
+<td class="num">{% if l.ecart_quantite or l.ecart_prix %}{{ l.ecart_quantite|fcfa }}{% endif %}</td><td class="num">{% if l.ecart_quantite or l.ecart_prix %}{{ l.ecart_prix|fcfa }}{% endif %}</td>
+<td>{% if not l.sous_total %}<a class="btn petit" href="?{{ request.GET.urlencode }}&detail={{ l.code }}">Détail</a>{% endif %}</td></tr>{% endfor %}</table></div>
+<p class="note">Charges et produits sont présentés en positif ; les marges et le résultat en contribution. Un écart favorable est en vert. L'écart sur quantité est valorisé au prix budgété, l'écart sur prix porte sur la quantité réelle ; ils sont calculés pour les comptes et grades budgétés en quantité.</p>
+{% if libelle_detail %}<h2>{{ libelle_detail }} — par compte général et centre budgétaire</h2>
+<div class="tableau"><table><thead><tr><th>Compte général</th><th>Centre budgétaire</th><th class="num">Budget</th><th class="num">Réalisé</th><th class="num">Écart</th><th class="num">Quantité budgétée</th><th class="num">Quantité réelle</th><th class="num">Écart sur quantité</th><th class="num">Écart sur prix</th></tr></thead>
+{% for d in details %}<tr><td>{{ d.compte }}</td><td>{{ d.centre|default:'—' }}</td><td class="num">{{ d.budget|fcfa }}</td><td class="num">{{ d.realise|fcfa }}</td>
+<td class="num {% if d.ecart %}{% if d.favorable %}favorable{% else %}defavorable{% endif %}{% endif %}">{{ d.ecart|fcfa }}</td><td class="num">{% if d.quantite_budget %}{{ d.quantite_budget|num }}{% else %}—{% endif %}</td><td class="num">{% if d.quantite %}{{ d.quantite|num }}{% else %}—{% endif %}</td><td class="num">{{ d.ecart_quantite|fcfa }}</td><td class="num">{{ d.ecart_prix|fcfa }}</td></tr>
+{% empty %}<tr><td colspan="9" class="vide">Ni budget ni réalisé sur cette activité.</td></tr>{% endfor %}</table></div>{% endif %}
+<h2>Analyses d'écarts et plans d'action</h2>
+<div class="tableau"><table><thead><tr><th>Mois</th><th>Activité</th><th class="num">Écart</th><th>Analyse</th><th>Plan d'action</th><th>Responsable</th><th>Échéance</th><th>Statut</th></tr></thead>
+{% for a in analyses %}<tr><td><a href="{% url 'detail' 'analyses-ecarts' a.pk %}">{{ a.get_mois_display }}</a></td><td>{{ a.get_activite_display }}</td><td class="num">{{ a.ecart|fcfa }}</td><td>{{ a.commentaire }}</td><td>{{ a.plan_action }}</td><td>{{ a.responsable }}</td><td>{{ a.echeance|date:'d/m/Y' }}</td><td><span class="badge {% if a.statut == 'CLOS' %}ok{% else %}attente{% endif %}">{{ a.get_statut_display }}</span></td></tr>
+{% empty %}<tr><td colspan="8" class="vide">Aucun écart commenté sur la période.</td></tr>{% endfor %}</table></div>
+{% else %}<p class="note">Le suivi porte sur un budget validé : <a href="{% url 'liste' 'budgets' %}">préparer et faire valider un budget</a>.</p>{% endif %}
+{% endblock %}

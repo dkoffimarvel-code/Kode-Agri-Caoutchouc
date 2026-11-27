@@ -8,9 +8,10 @@ register = template.Library()
 
 TONS = {
     'ok': {'VALIDE', 'APPROUVE', 'APPROUVEE', 'PAYE', 'PAYEE', 'EXECUTE', 'LIBERE', 'CONFORME', 'SAISI', 'CLOTURE',
-           'SOLDE', 'SOLDEE', 'FACTUREE', 'EMBARQUE', 'FACTURE', 'EXPEDIE'},
+           'SOLDE', 'SOLDEE', 'FACTUREE', 'EMBARQUE', 'FACTURE', 'EXPEDIE', 'REPARTIE', 'CLOS'},
     'attente': {'SOUMIS', 'SOUMISE', 'CONTROLE', 'DEMANDE', 'ATTENTE', 'EN_PAIEMENT', 'A_CLOTURER', 'A_FACTURER',
-                'LANCE', 'RECEPTIONNE', 'VALIDEE', 'DOTEE', 'EN_CONTROLE', 'A_RECEVOIR', 'EN_COURS', 'AFFECTE', 'EMPOTAGE', 'EMPOTE', 'TERRE_PLEIN', 'PORT', 'VIDE'},
+                'LANCE', 'RECEPTIONNE', 'VALIDEE', 'DOTEE', 'EN_CONTROLE', 'A_RECEVOIR', 'EN_COURS', 'AFFECTE', 'EMPOTAGE', 'EMPOTE', 'TERRE_PLEIN', 'PORT', 'VIDE',
+                'VALIDE_CODIR', 'CLES', 'OUVERT'},
     'ko': {'REFUSE', 'REFUSEE', 'BLOQUE', 'ANNULE'},
 }
 
@@ -90,3 +91,25 @@ def appeler(fn, arg):
 @register.filter
 def par(a, b):
     return a / b if b else None
+
+
+@register.simple_tag
+def ecart(valeur, reference, au_franc=False):
+    """Écart signé entre deux nombres (« — » si l'un manque ou s'il est nul), arrondi au franc sur demande."""
+    if valeur is None or reference is None or valeur == reference:
+        return '—'
+    difference = valeur - reference
+    return ('+' if difference > 0 else '') + (fcfa(difference) if au_franc else nombre(difference))
+
+
+@register.filter(name='id')
+def identifiant(v):
+    """Identifiant ou année tels quels : sans le séparateur de milliers appliqué aux nombres."""
+    return '' if v is None else str(v)
+
+
+@register.filter
+def fcfa(v):
+    """Montant arrondi au franc, pour les états de gestion."""
+    from decimal import Decimal
+    return '—' if v in (None, '') else nombre(Decimal(v).quantize(Decimal('1')))

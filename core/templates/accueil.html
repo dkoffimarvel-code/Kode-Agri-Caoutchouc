@@ -8,6 +8,8 @@
 <div class="kpi"><div class="v">{{ encours_avances|num }}</div><div class="l">Encours d'avances (FCFA)</div></div>
 <div class="kpi"><div class="v">{{ reste_a_livrer|num }} kg</div><div class="l">Reste à livrer sur contrats</div></div>
 </div>
+{% if alertes_gestion %}<div class="carte"><h2>Alertes de gestion</h2><table>{% for a in alertes_gestion %}
+<tr><td><span class="badge ko">Alerte</span></td><td>{{ a.message }}</td><td class="num"><a href="{% url a.url %}">Voir</a></td></tr>{% endfor %}</table></div>{% endif %}
 {% if notifs %}<div class="carte"><h2>Résultats laboratoire disponibles</h2>
 <table>{% for n in notifs %}<tr><td>{{ n.panier }}</td><td>Séchoir {{ n.panier.sechoir }}</td><td>P0 <b>{{ n.p0 }}</b> · PRI <b>{{ n.pri }}</b></td></tr>{% endfor %}</table>
 <form method="post" style="margin-top:10px">{% csrf_token %}<button class="btn petit">Marquer comme lus</button></form></div>{% endif %}

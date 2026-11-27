@@ -1,0 +1,23 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Affectation des coûts{% endblock %}
+{% block contenu %}
+<div class="entete"><div><h1>Affectation des coûts — {{ libelle }}</h1><p class="sous-titre">Les charges indirectes sont réparties sur les centres consommateurs selon leurs unités d'œuvre, compte général par compte général.</p></div>
+<div class="actions"><a class="btn" href="{% url 'creer' 'unites-oeuvre' %}">Saisir des unités d'œuvre</a>
+{% if peut_agir %}<form method="post">{% csrf_token %}<input type="hidden" name="mois" value="{{ mois|date:'Y-m' }}"><button class="btn" name="cles">1. Calculer les clés</button></form>
+<form method="post" onsubmit="return confirm('Répartir les charges indirectes de {{ libelle }} ? Une répartition déjà passée sur ce mois est remplacée.')">{% csrf_token %}<input type="hidden" name="mois" value="{{ mois|date:'Y-m' }}"><button class="btn primaire" name="repartir">2. Répartir les charges</button></form>{% endif %}</div></div>
+<form class="filtres" method="get"><label class="plage">Mois <input type="month" name="mois" value="{{ mois|date:'Y-m' }}" onchange="this.form.submit()"></label><button class="btn">Afficher</button></form>
+{% for e in etat %}<div class="carte"><h2>{% lien e.charge %} — unité d'œuvre : {{ e.charge.unite_oeuvre }}
+{% if e.statut == 'REPARTIE' %}<span class="badge ok">Répartie</span>{% elif e.statut == 'CLES' %}<span class="badge attente">Clés calculées — à répartir</span>{% elif e.statut == 'A_RELANCER' %}<span class="badge ko">Nouvelles charges : répartition à relancer</span>{% else %}<span class="badge ko">Sans unité d'œuvre ce mois-ci</span>{% endif %}</h2>
+<div class="deux"><div><table><thead><tr><th>Centre consommateur</th><th class="num">Unités d'œuvre</th><th class="num">Clé (%)</th><th class="num">Quote-part reçue</th></tr></thead>
+{% for c in e.cles %}<tr><td>{{ c.centre }}</td><td class="num">{{ c.unites|num }}</td><td class="num">{{ c.pourcentage|num }}</td><td class="num">{{ c.montant|num }}</td></tr>
+{% empty %}<tr><td colspan="4" class="vide">Aucune clé : saisissez les unités d'œuvre du mois puis calculez les clés.</td></tr>{% endfor %}
+{% if e.cles %}<tfoot><tr><td>Total</td><td class="num">{{ e.unites|num }}</td><td class="num">100</td><td class="num">{{ e.repartition.montant|num }}</td></tr></tfoot>{% endif %}</table></div>
+<div><table><thead><tr><th>Compte général imputé à la charge</th><th class="num">Charges du mois</th></tr></thead>
+{% for compte, montant in e.comptes %}<tr><td>{{ compte }}</td><td class="num">{{ montant|num }}</td></tr>{% empty %}<tr><td colspan="2" class="vide">Aucune charge ce mois-ci.</td></tr>{% endfor %}
+<tfoot><tr><td>Total des charges</td><td class="num">{{ e.charges|num }}</td></tr><tr><td>Reste à répartir</td><td class="num">{% if e.a_repartir %}<span class="badge ko">{{ e.a_repartir|num }}</span>{% else %}0{% endif %}</td></tr></tfoot></table></div></div>
+{% if e.repartition %}<p class="note">{% lien e.repartition %}</p>{% endif %}</div>
+{% empty %}<p class="note">Aucune charge indirecte ni unité d'œuvre sur ce mois. Une charge indirecte est un centre de coûts de type « Charge indirecte à répartir » (véhicule, groupe électrogène…) : <a href="{% url 'liste' 'centres-cout' %}?type=INDIRECT">centres de coûts</a>.</p>{% endfor %}
+<h2>Unités d'œuvre saisies — {{ libelle }}</h2>
+<div class="tableau"><table><thead><tr><th>Date</th><th>Charge indirecte</th><th>Centre consommateur</th><th class="num">Quantité</th><th>Unité</th><th>Commentaire</th></tr></thead>
+{% for u in unites %}<tr><td><a href="{% url 'detail' 'unites-oeuvre' u.pk %}">{{ u.date|date:'d/m/Y' }}</a></td><td>{{ u.charge }}</td><td>{{ u.centre }}</td><td class="num">{{ u.quantite|num }}</td><td>{{ u.unite }}</td><td>{{ u.commentaire }}</td></tr>
+{% empty %}<tr><td colspan="6" class="vide">Aucune unité d'œuvre saisie sur ce mois.</td></tr>{% endfor %}</table></div>
+{% endblock %}

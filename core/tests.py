@@ -9,7 +9,8 @@ from django.test import TestCase
 from django.utils import timezone
 
 from core.crud import REGISTRE
-from core.models import (Article, ErreurMetier, LigneEcriture, Parcelle, Souche, Tiers, Usine, prochain_numero, stock)
+from core.models import (Article, EcritureAnalytique, ErreurMetier, LigneEcriture, Parcelle, Souche, Tiers, Usine,
+                         prochain_numero, stock)
 from planteurs import services as ps
 from planteurs.models import (Avance, CommandeAchatFDT, FactureAchatFDT, LotFDT, NatureRetenue, PrixApromac,
                               TicketPesee, TypeAvance, TypePrime)
@@ -143,10 +144,42 @@ class Module1(Base):
         self.assertEqual(prochain_numero('CAF', date(2026, 3, 1)), 'CAF-2026-00001')
         self.assertEqual(prochain_numero('CAF', date(2026, 3, 2)), 'CAF-2026-00002')
         self.assertEqual(prochain_numero('CAF', date(2027, 1, 2)), 'CAF-2027-00001')
+        # Un document antidaté reprend la suite de son exercice, sans jamais réutiliser un numéro.
+        self.assertEqual(prochain_numero('CAF', date(2026, 12, 31)), 'CAF-2026-00003')
+        self.assertEqual(prochain_numero('CAF', date(2027, 1, 3)), 'CAF-2027-00002')
+        self.assertEqual(prochain_numero('CAF', date(2026, 12, 31)), 'CAF-2026-00004')
         s = Souche.objects.get(code='CAF')
         s.prochain = 1
         with self.assertRaises(ValidationError):
             s.full_clean()                            # jamais à la baisse
+
+    def test_un_document_antidate_ne_reprend_pas_un_numero_deja_porte_par_une_piece(self):
+        """Base antérieure aux compteurs par période : la suite se déduit des pièces existantes."""
+        from core.models import Ecriture, Journal
+        od = Journal.objects.get(code='OD')
+        Ecriture.objects.create(journal=od, date=date(2025, 12, 30), libelle='Ancienne', numero='OD-2025-00007')
+        Ecriture.objects.create(journal=od, date=date(2026, 1, 5), libelle='Courante')
+        antidatee = Ecriture.objects.create(journal=od, date=date(2025, 12, 31), libelle='Antidatée')
+        self.assertEqual(antidatee.numero, 'OD-2025-00008')
+
+
+class Gabarits(TestCase):
+    """Un identifiant écrit dans une page ne doit jamais recevoir de séparateur de milliers."""
+
+    def test_un_identifiant_au_dela_de_999_reste_intact(self):
+        from django.template import Context, Template
+        rendu = Template('{% load kode %}<input value="{{ pk|id }}"><a href="?annee={{ annee|id }}&vide={{ rien|id }}">')
+        self.assertEqual(rendu.render(Context({'pk': 1234, 'annee': 2026, 'rien': None})),
+                         '<input value="1234"><a href="?annee=2026&vide=">')
+
+    def test_aucun_gabarit_n_ecrit_un_identifiant_brut(self):
+        import re
+        from pathlib import Path
+        from django.conf import settings
+        brut = re.compile(r"\{\{ [a-z_.]*(?:\.pk|_id)(?:\|default:'')? \}\}")
+        fautifs = {str(g.relative_to(settings.BASE_DIR)): brut.findall(g.read_text())
+                   for g in Path(settings.BASE_DIR).glob('*/templates/**/*.html') if brut.search(g.read_text())}
+        self.assertEqual(fautifs, {})
 
 
 class Module4(Base):
@@ -331,6 +364,15 @@ class Module5(TestCase):
         vs.facturer_sous_contrat(sc, data={'date': str(j)})
         f = sc.facture
         self.assertEqual(f.montant_devise, D('20.16') * 1720)
+        # Module 9 : la vente, la sortie de stock et les frais de mise à FOB portent le grade et le site du sous-contrat.
+        ca = EcritureAnalytique.objects.get(activite='CA', piece=f.numero)
+        self.assertEqual((ca.grade.code, ca.usine.code, ca.quantite, ca.montant), ('TSR10', 'U01', 20160, -f.montant_fcfa))
+        sortie = EcritureAnalytique.objects.get(origine='SORTIE_PF', activite='STOCK_PF', piece=sc.numero)
+        self.assertEqual((sortie.grade.code, sortie.usine.code, sortie.quantite), ('TSR10', 'U01', 20160))
+        fob = EcritureAnalytique.objects.filter(origine='CHARGE_LOGISTIQUE')
+        self.assertEqual(set(fob.values_list('activite', 'usine__code')), {('MISE_A_FOB', 'U01')})
+        self.assertEqual(set(fob.filter(piece__in=sc.charges.values('numero')).values_list('grade__code', flat=True)), {'TSR10'})
+        self.assertEqual(fob.filter(grade__isnull=True).count(), 1)                     # le voyage n'a pas de grade
         with self.assertRaises(ErreurMetier):
             vs.cloturer_sous_contrat(sc)                                  # RG-5.14 : liasse incomplète
         sc.documents.update(livre=True)
@@ -364,7 +406,7 @@ class Module5(TestCase):
                  f'/ventes/bordereau/{EquivalentConteneur.objects.first().pk}/']
         for r in REGISTRE.values():
             urls.append(r.url())
-            obj = r.queryset(type('R', (), {'user': User.objects.get(username='admin')})()).first()
+            obj = r.queryset(type('R', (), {'user': User.objects.get(username='admin'), 'GET': {}})()).first()
             if obj:
                 urls.append(r.url(obj))
                 if r.champs_pour(obj) and r.modifiable(obj):

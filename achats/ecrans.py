@@ -1,11 +1,11 @@
 """Écrans du module 2."""
 from django.urls import reverse
 
-from core.crud import Action, Lignes, Ressource, enregistrer, page
+from core.crud import Action, Choix, Lignes, Ressource, enregistrer, page
 from core.ecrans import ACHATS, ADMIN, COMPTA, DG, MAGASIN
-from core.models import Entrepot
+from core.models import CentreCout, Entrepot
 from . import services as s
-from .models import (CommandeAchat, DemandeAchat, DossierImport, EcritureAnalytique, Inventaire, Offre, Reception,
+from .models import (CommandeAchat, DemandeAchat, DossierImport, Inventaire, Offre, Reception,
                      SortieStock, TransfertStock)
 
 G = 'Achats et stock'
@@ -98,9 +98,9 @@ class Commandes(Ressource):
     colonnes = ('numero', 'date', 'fournisseur', 'demande', 'entrepot', 'total', 'devise', 'total_fcfa', 'statut')
     recherche = ('numero', 'fournisseur__nom')
     filtres = ('statut',)
-    champs = ['fournisseur', 'date', 'entrepot', 'devise', 'taux_change', 'conditions']
+    champs = ['fournisseur', 'date', 'entrepot', 'devise', 'taux_change', 'conditions', 'bon_capex']
     sections = [('', ['numero', 'date', 'fournisseur', 'demande', 'entrepot', 'devise', 'taux_change', 'conditions',
-                      'total', 'total_fcfa', 'statut', 'dossier_import'])]
+                      'bon_capex', 'total', 'total_fcfa', 'statut', 'dossier_import'])]
     lignes = [
         Lignes('Lignes de commande', 'lignes', ('article', 'quantite', 'prix_unitaire', 'montant', 'centre_cout',
                                                  'cout_complet', 'quantite_recue', 'reste'),
@@ -214,7 +214,11 @@ class Sorties(_Mouvement):
     sections = [('', ['numero', 'date', 'entrepot', 'centre_cout', 'motif', 'statut'])]
     lignes = [Lignes('Articles sortis', 'lignes', ('article', 'quantite', 'disponible', 'valeur'), champs=['article', 'quantite'],
                      editable=lambda t: t.statut == 'BROUILLON')]
-    actions = [Action('valider', 'Valider la sortie', s.valider_sortie, lambda t: t.statut == 'BROUILLON', style='primaire')]
+    actions = [Action('valider', 'Valider la sortie', s.valider_sortie, lambda t: t.statut == 'BROUILLON', style='primaire'),
+               # § 9.1.3 : la correction du bon de consommation se propage au journal analytique.
+               Action('corriger', 'Corriger le centre de coûts', s.corriger_centre_sortie, lambda t: t.statut == 'VALIDE',
+                      champs=[('centre_cout', 'Nouveau centre consommateur', Choix(lambda: [
+                          (c.pk, str(c)) for c in CentreCout.objects.filter(actif=True).exclude(type='STOCK')]), True)])]
 
 
 @enregistrer
@@ -233,19 +237,6 @@ class Inventaires(_Mouvement):
         Action('valider', 'Valider l\'inventaire', s.valider_inventaire, lambda i: i.statut == 'EN_COURS', style='primaire',
                confirmer='Valider ? Les écarts seront passés en stock et valorisés.'),
     ]
-
-
-@enregistrer
-class Analytique(Ressource):
-    modele = EcritureAnalytique
-    slug = 'journal-analytique'
-    groupe = 'Stock et comptabilité'
-    colonnes = ('date', 'piece', 'origine', 'libelle', 'centre_cout', 'article', 'quantite', 'montant', 'deversement_direct')
-    recherche = ('piece', 'libelle')
-    filtres = ('origine', 'centre_cout')
-    sections = [('', ['date', 'piece', 'origine', 'libelle', 'centre_cout', 'article', 'quantite', 'montant', 'deversement_direct'])]
-    roles = [COMPTA, ADMIN]
-    lecteurs = []
 
 
 page(G, 'État des stocks', 'etat_stocks', MAGASINIERS + [ACHATS, COMPTA, DG])

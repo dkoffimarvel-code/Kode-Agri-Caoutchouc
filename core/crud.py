@@ -18,8 +18,8 @@ from .models import Historique, PieceJointe, journaliser, param_texte
 REGISTRE = {}        # slug -> Ressource
 PAR_MODELE = {}      # modèle -> Ressource
 PAGES = []           # pages hors ressources : (groupe, titre, nom d'URL, rôles)
-GROUPES = ['Planteurs et coopératives', 'Achats et stock', 'Production', 'Qualité', 'Logistique et vente', 'Comptabilité et trésorerie', 'Stock et comptabilité',
-           'Paramétrage']
+GROUPES = ['Planteurs et coopératives', 'Achats et stock', 'Production', 'Qualité', 'Logistique et vente',
+           'Comptabilité et trésorerie', 'Contrôle de gestion', 'Stock et comptabilité', 'Paramétrage']
 
 
 class Action:
@@ -64,6 +64,8 @@ class Ressource:
     gabarit = None           # gabarit inclus en bas de fiche
     au_menu = True
     pieces = False           # pièces jointes sur la fiche (RG-2.2)
+    periode = None           # champ date filtrable par plage « du … au … » dans la liste
+    totaux = ()              # colonnes numériques totalisées sur la sélection de la liste
 
     def queryset(self, request):
         return self.modele.objects.all()
@@ -95,7 +97,7 @@ class Ressource:
     # --
     @property
     def nom(self):
-        return self.titre or str(self.modele._meta.verbose_name_plural).capitalize()
+        return self.titre or initiale(self.modele._meta.verbose_name_plural)
 
     def peut_agir(self, user):
         return a_role(user, self.roles)
@@ -105,6 +107,12 @@ class Ressource:
 
     def url(self, obj=None):
         return reverse('detail', args=[self.slug, obj.pk]) if obj is not None else reverse('liste', args=[self.slug])
+
+
+def initiale(texte):
+    """Majuscule initiale, sans toucher au reste : « TVA », « CAPEX » ou « HT » gardent leurs capitales."""
+    texte = str(texte)
+    return texte[:1].upper() + texte[1:]
 
 
 def ressource_de(obj, user):
@@ -178,7 +186,7 @@ def libelle_colonne(modele, chemin):
         for p in parts[:-1]:
             cible = cible._meta.get_field(p).related_model
         nom = parts[-1]
-        return str(cible._meta.get_field(nom).verbose_name).capitalize()
+        return initiale(cible._meta.get_field(nom).verbose_name)
     except (FieldDoesNotExist, AttributeError):
         attr = getattr(cible, nom, None)
         return getattr(attr, 'short_description', nom.replace('_', ' ').capitalize())
@@ -280,17 +288,32 @@ def liste(request, slug):
         elif isinstance(champ, models.BooleanField):
             options = [('1', 'Oui'), ('0', 'Non')]
         else:
-            options = [(str(o.pk), str(o)) for o in champ.related_model.objects.all()[:300]]
+            limite = champ.get_limit_choices_to()
+            cible = champ.related_model.objects.filter(**limite) if isinstance(limite, dict) else champ.related_model.objects.all()
+            options = [(str(o.pk), str(o)) for o in cible[:300]]
         if valeur:
             qs = qs.filter(**{nom: valeur})
-        filtres.append({'nom': nom, 'libelle': str(champ.verbose_name).capitalize(), 'options': options, 'valeur': valeur})
+        filtres.append({'nom': nom, 'libelle': initiale(champ.verbose_name), 'options': options, 'valeur': valeur})
+    plage = None
+    if r.periode:
+        plage = {'du': request.GET.get('du', ''), 'au': request.GET.get('au', '')}
+        for borne, operateur in (('du', 'gte'), ('au', 'lte')):
+            try:
+                if plage[borne]:
+                    qs = qs.filter(**{f'{r.periode}__{operateur}': date.fromisoformat(plage[borne])})
+            except ValueError:
+                plage[borne] = ''
+    # Ramené au centime : SQLite additionne en flottants.
+    totaux = [(libelle_colonne(r.modele, c), Decimal(qs.aggregate(t=models.Sum(c))['t'] or 0).quantize(Decimal('0.01')))
+              for c in r.totaux]
     if not qs.ordered:
         qs = qs.order_by('pk')
     pagination = Paginator(qs, 50).get_page(request.GET.get('page'))
     params = request.GET.copy()
     params.pop('page', None)
     return render(request, 'liste.html', {
-        'r': r, 'page_obj': pagination, 'q': q, 'filtres': filtres, 'params': params.urlencode(),
+        'r': r, 'page_obj': pagination, 'q': q, 'filtres': filtres, 'params': params.urlencode(), 'plage': plage,
+        'totaux': totaux,
         'entetes': [libelle_colonne(r.modele, c) for c in r.colonnes],
         'peut_creer': r.creation and r.champs and r.peut_agir(request.user)})
 

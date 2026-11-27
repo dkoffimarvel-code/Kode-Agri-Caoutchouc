@@ -5,10 +5,9 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 
-from core.models import (ZERO, Article, ErreurMetier, PieceJointe, comptabiliser, journaliser, mouvement, param,
-                         param_texte, stock)
-from .models import (CommandeAchat, DossierImport, EcritureAnalytique, LigneCommande, LigneInventaire, LigneOffre,
-                     LigneReception, Reception)
+from core.models import (ZERO, Article, CentreCout, EcritureAnalytique, ErreurMetier, PieceJointe, comptabiliser,
+                         corriger_imputation, deverser, journaliser, mouvement, param, param_texte, stock)
+from .models import CommandeAchat, DossierImport, LigneCommande, LigneInventaire, LigneOffre, LigneReception, Reception
 
 CENT = Decimal('0.01')
 
@@ -18,10 +17,9 @@ def permanent():
     return param_texte('MODE_INVENTAIRE').upper() != 'INTERMITTENT'
 
 
-def analytique(d, centre, article, origine, piece, libelle, quantite, montant, direct=False):
-    if montant:
-        EcritureAnalytique.objects.create(date=d, centre_cout=centre, article=article, origine=origine, piece=piece,
-                                          libelle=libelle, quantite=quantite, montant=montant, deversement_direct=direct)
+def _site(centre, entrepot):
+    """Site d'une imputation : celui du centre de coûts, à défaut celui du magasin mouvementé."""
+    return (centre.usine if centre is not None else None) or entrepot.usine
 
 
 # ---------------------------------------------------------------- Demande d'achat et appel d'offres
@@ -131,6 +129,16 @@ def valider_commande(cmd, user=None, data=None):
     if cmd.statut != 'SOUMISE':
         raise ErreurMetier('Seule une commande soumise peut être validée.')
     lignes = list(cmd.lignes.select_related('article'))
+    bon = cmd.bon_capex
+    if bon:                          # investissement : la commande engage la dotation du bon à budgétiser (§ 9.2.3)
+        if bon.statut != 'APPROUVE':
+            raise ErreurMetier(f'Le bon à budgétiser {bon.numero} n\'est pas approuvé (ou il est clôturé).')
+        if any(l.article.stockable for l in lignes):
+            raise ErreurMetier('Un investissement ne se commande pas sur un article géré en stock.')
+        depassement = bon.engage() + cmd.total_fcfa() - bon.dotation
+        if depassement > 0 and param_texte('CAPEX_DEPASSEMENT').upper() != 'ALERTER':
+            raise ErreurMetier(f'Cette commande dépasse de {depassement:.0f} FCFA le disponible du bon {bon.numero} '
+                               f'(dotation {bon.dotation:.0f}, déjà engagé {bon.engage():.0f}).')
     biens = [(l, l.quantite) for l in lignes if l.article.type_achat != 'SERVICE']
     travaux = [(l, l.quantite) for l in lignes if l.article.type_achat == 'SERVICE']
     crees = []
@@ -205,12 +213,16 @@ def valider_reception(rec, user=None, data=None):
             mouvement(rec.date, art, rec.entrepot, q, valeur, rec.numero, f'Réception {cmd.fournisseur.nom}')
         # Inventaire intermittent : l'achat stocké passe en charge, le compte de stock n'est pas mouvementé.
         debit = art.famille.compte_stock if art.stockable and perm else art.famille.compte_charge
-        comptabiliser('RECEPTION_ACHAT', rec.date, libelle, valeur - frais, cmd.fournisseur, rec.numero, compte_debit=debit)
+        # Analytique : un achat stocké attend au centre des achats stockés, les autres vont à leur centre de coûts.
+        axes = {'centre_cout': l.centre_cout, 'article': art, 'usine': _site(l.centre_cout, rec.entrepot),
+                'taux_tva': cmd.fournisseur.position().taux_tva_achats}
+        if cmd.bon_capex_id:          # investissement : immobilisé au compte du bon, hors charges et hors analytique
+            debit, axes = cmd.bon_capex.compte, None
+        comptabiliser('RECEPTION_ACHAT', rec.date, libelle, valeur - frais, cmd.fournisseur, rec.numero, compte_debit=debit,
+                      analytique_debit=axes and {**axes, 'quantite': q})
         if frais:
             comptabiliser('RECEPTION_ACHAT', rec.date, f'{libelle} — frais d\'approche', frais, dossier.transitaire,
-                          rec.numero, compte_debit=debit)
-        analytique(rec.date, l.centre_cout, art, 'RECEPTION', rec.numero, libelle, q, valeur - frais)
-        analytique(rec.date, l.centre_cout, art, 'IMPORT', rec.numero, f'{libelle} — frais d\'approche', 0, frais)
+                          rec.numero, compte_debit=debit, analytique_debit=axes)
     rec.statut = 'VALIDEE'
     rec.save()
     message = f'Réception {rec.numero} validée.'
@@ -271,9 +283,13 @@ def valider_transfert(t, user=None, data=None):
     for l in _lignes(t):
         valeur = _sortir(l.article, t.origine, l.quantite, t.date, t.numero, f'Transfert vers {t.destination.code}')
         mouvement(t.date, l.article, t.destination, l.quantite, valeur, t.numero, f'Transfert depuis {t.origine.code}')
-        if not permanent():
-            analytique(t.date, l.article.centre_cout, l.article, 'TRANSFERT', t.numero,
-                       f'{t.origine.code} → {t.destination.code}', l.quantite, valeur, direct=True)
+        # Sans écriture comptable (le compte ne change pas) : le stock change de site dans le journal analytique.
+        if t.origine.usine != t.destination.usine:
+            f = l.article.famille
+            for entrepot, sens in ((t.origine, -1), (t.destination, 1)):
+                deverser(t.date, f.compte_stock if permanent() else f.compte_charge, sens * valeur,
+                         {'centre_cout': l.article.centre_cout, 'article': l.article, 'usine': entrepot.usine,
+                          'quantite': sens * l.quantite}, 'TRANSFERT', t.numero, f'{t.origine.code} → {t.destination.code}')
     t.statut = 'VALIDE'
     t.save()
     journaliser(user, t, 'Validation')
@@ -288,16 +304,38 @@ def valider_sortie(s, user=None, data=None):
         l.valeur = _sortir(l.article, s.entrepot, l.quantite, s.date, s.numero, f'Sortie magasin — {s.centre_cout.code}')
         l.save()
         libelle = f'Sortie {s.numero} — {l.article.code}'
-        if perm:
-            f = l.article.famille
-            comptabiliser('SORTIE_MAGASIN', s.date, libelle, l.valeur, piece=s.numero,
-                          compte_debit=f.compte_variation, compte_credit=f.compte_stock)
         # La consommation quitte le centre des achats stockés pour le centre consommateur.
-        analytique(s.date, l.article.centre_cout, l.article, 'SORTIE', s.numero, libelle, -l.quantite, -l.valeur, not perm)
-        analytique(s.date, s.centre_cout, l.article, 'SORTIE', s.numero, libelle, l.quantite, l.valeur, not perm)
+        f = l.article.famille
+        conso = {'centre_cout': s.centre_cout, 'article': l.article, 'usine': _site(s.centre_cout, s.entrepot),
+                 'quantite': l.quantite}
+        stocke = {'centre_cout': l.article.centre_cout, 'article': l.article, 'usine': s.entrepot.usine,
+                  'quantite': -l.quantite}
+        if perm:
+            comptabiliser('SORTIE_MAGASIN', s.date, libelle, l.valeur, piece=s.numero, compte_debit=f.compte_variation,
+                          compte_credit=f.compte_stock, analytique_debit=conso, analytique_credit=stocke)
+        else:                # inventaire intermittent : déversement direct, sans écriture de stock (§ 9.1.2)
+            deverser(s.date, f.compte_charge, l.valeur, conso, 'SORTIE_MAGASIN', s.numero, libelle)
+            deverser(s.date, f.compte_charge, -l.valeur, stocke, 'SORTIE_MAGASIN', s.numero, libelle)
     s.statut = 'VALIDE'
     s.save()
     journaliser(user, s, 'Validation')
+
+
+@transaction.atomic
+def corriger_centre_sortie(s, user=None, data=None):
+    """Correction du centre consommateur d'un bon validé : elle se propage au journal analytique (§ 9.1.3)."""
+    if s.statut != 'VALIDE':
+        raise ErreurMetier('Tant que le bon n\'est pas validé, modifiez directement son centre de coûts.')
+    centre = CentreCout.objects.filter(pk=(data or {}).get('centre_cout') or 0).exclude(type='STOCK').first()
+    if centre is None or centre == s.centre_cout:
+        raise ErreurMetier('Choisissez un autre centre de coûts consommateur.')
+    ancien = s.centre_cout
+    for ecriture in EcritureAnalytique.objects.filter(piece=s.numero, origine='SORTIE_MAGASIN', centre_cout=ancien):
+        corriger_imputation(ecriture, user, centre_cout=centre)
+    s.centre_cout = centre
+    s.save()
+    journaliser(user, s, 'Correction du centre de coûts', f'{ancien.code} → {centre.code}')
+    return f'Bon {s.numero} réaffecté au centre {centre.code} : le journal analytique est corrigé.'
 
 
 def charger_inventaire(inv, user=None, data=None):
@@ -329,11 +367,16 @@ def valider_inventaire(inv, user=None, data=None):
         else:
             valeur = -_sortir(l.article, inv.entrepot, -ecart, inv.date, inv.numero, 'Écart d\'inventaire (manquant)')
         libelle = f'Inventaire {inv.numero} — {l.article.code}'
+        # L'écart corrige le centre des achats stockés ; sa contrepartie est une charge (manquant) ou un produit du site.
+        f, site = l.article.famille, inv.entrepot.usine
+        stocke = {'centre_cout': l.article.centre_cout, 'article': l.article, 'usine': site, 'quantite': ecart}
+        resultat = {'article': l.article, 'usine': site}
         if perm:
-            f = l.article.famille
-            comptabiliser('ECART_INVENTAIRE', inv.date, libelle, valeur, piece=inv.numero,
-                          compte_debit=f.compte_stock, compte_credit=f.compte_variation)
-        analytique(inv.date, l.article.centre_cout, l.article, 'INVENTAIRE', inv.numero, libelle, ecart, valeur, not perm)
+            comptabiliser('ECART_INVENTAIRE', inv.date, libelle, valeur, piece=inv.numero, compte_debit=f.compte_stock,
+                          compte_credit=f.compte_variation, analytique_debit=stocke, analytique_credit=resultat)
+        else:
+            deverser(inv.date, f.compte_charge, valeur, stocke, 'ECART_INVENTAIRE', inv.numero, libelle)
+            deverser(inv.date, f.compte_charge, -valeur, resultat, 'ECART_INVENTAIRE', inv.numero, libelle)
     inv.statut = 'VALIDE'
     inv.save()
     journaliser(user, inv, 'Validation', f'Écarts valorisés : {inv.valeur_ecarts()}')

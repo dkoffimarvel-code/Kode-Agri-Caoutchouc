@@ -1,11 +1,12 @@
 {% extends 'base.html' %}{% load kode %}{% block titre %}{{ r.nom }}{% endblock %}
 {% block contenu %}
-<div class="entete"><div><h1>{{ r.nom }}</h1><p class="sous-titre">{{ page_obj.paginator.count }} élément{{ page_obj.paginator.count|pluralize }}</p></div>
+<div class="entete"><div><h1>{{ r.nom }}</h1><p class="sous-titre">{{ page_obj.paginator.count }} élément{{ page_obj.paginator.count|pluralize }}{% for libelle, t in totaux %} · {{ libelle }} : <b>{{ t|num }}</b>{% endfor %}</p></div>
 {% if peut_creer %}<a class="btn primaire" href="{% url 'creer' r.slug %}">Nouveau</a>{% endif %}</div>
-{% if r.recherche or filtres %}<form class="filtres" method="get">
+{% if r.recherche or filtres or plage %}<form class="filtres" method="get">
 {% if r.recherche %}<input type="search" name="q" value="{{ q }}" placeholder="Rechercher…">{% endif %}
+{% if plage %}<label class="plage">Du <input type="date" name="du" value="{{ plage.du }}"></label><label class="plage">au <input type="date" name="au" value="{{ plage.au }}"></label>{% endif %}
 {% for f in filtres %}<select name="{{ f.nom }}" onchange="this.form.submit()"><option value="">{{ f.libelle }} : tous</option>
-{% for v, l in f.options %}<option value="{{ v }}" {% if f.valeur == v|stringformat:'s' %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>{% endfor %}
+{% for v, l in f.options %}<option value="{{ v|id }}" {% if f.valeur == v|stringformat:'s' %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>{% endfor %}
 <button class="btn">Filtrer</button></form>{% endif %}
 <div class="tableau"><table><thead><tr>{% for e in entetes %}<th>{{ e }}</th>{% endfor %}</tr></thead><tbody>
 {% for o in page_obj %}<tr>{% for c in r.colonnes %}<td class="{% classe_cellule o c %}">{% if forloop.first %}{% valeur o c True %}{% else %}{% valeur o c %}{% endif %}</td>{% endfor %}</tr>

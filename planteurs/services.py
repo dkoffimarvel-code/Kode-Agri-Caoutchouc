@@ -9,7 +9,7 @@ from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 
-from core.models import (ZERO, ErreurMetier, Parcelle, Tiers, Usine, comptabiliser, compte_tresorerie, entrepot,
+from core.models import (ZERO, Article, ErreurMetier, Parcelle, Tiers, Usine, comptabiliser, compte_tresorerie, entrepot,
                          journaliser, lettrer, mouvement_tresorerie,
                          mouvement)
 from .models import (Avance, CommandeAchatFDT, FactureAchatFDT, LignePrime, LigneRetenue, LotFDT, NatureRetenue,
@@ -183,7 +183,7 @@ def approuver_avance(avance, user=None, data=None):
     if evt == 'AVANCE':
         ct = compte_tresorerie(avance.tiers.mode_reglement)
         comptabiliser(evt, avance.date, lib, avance.montant, avance.tiers, avance.numero, compte_credit=ct.compte)
-        mouvement_tresorerie(ct, avance.date, lib, avance.numero, -avance.montant)
+        mouvement_tresorerie(ct, avance.date, lib, avance.numero, -avance.montant, nature='ACHATS_FDT')
     else:
         comptabiliser(evt, avance.date, lib, avance.montant, avance.tiers, avance.numero)
     journaliser(user, avance, 'Approbation')
@@ -237,13 +237,16 @@ def generer_receptions_factures(debut, fin, date_compta, user=None):
         raise ErreurMetier('Aucun ticket validé à réceptionner sur cette période.')
     bilan = {'receptions': 0, 'factures': []}
     par_tiers = {}
+    fdt = Article.objects.get(code='FDT')
     for c in commandes:
         lot = c.ticket.lot
         r = ReceptionFDT.objects.create(commande=c, date=c.date, lot=lot, poids=c.poids, valeur=c.montant)
         mouvement(c.date, 'FDT', entrepot('FDT', lot.usine), c.poids, c.montant, r.numero,
                   f'Réception {c.tiers.nom} — ticket {c.ticket.numero}', lot=lot)
         # Réception : stock contre le compte d'attente « biens reçus non facturés » (§ 8.2.3 a).
-        comptabiliser('RECEPTION_FDT', c.date, f'Réception {r.numero} — {c.tiers.nom}', c.montant, c.tiers, r.numero)
+        # Analytique : l'achat entre au centre de stock avec la zone de l'apporteur, le site et les kilos.
+        comptabiliser('RECEPTION_FDT', c.date, f'Réception {r.numero} — {c.tiers.nom}', c.montant, c.tiers, r.numero,
+                      analytique_debit={'zone': c.tiers.zone, 'usine': lot.usine, 'article': fdt, 'quantite': c.poids})
         c.ticket.statut = 'RECEPTIONNE'
         c.ticket.save()
         bilan['receptions'] += 1
@@ -259,7 +262,7 @@ def generer_receptions_factures(debut, fin, date_compta, user=None):
             c.ticket.statut = 'FACTURE'
             c.ticket.save()
         # Primes : acquises, ajoutées au dû et ventilées sur le coût de revient du fond de tasse (RG-1.9).
-        primes = ZERO
+        primes, primes_par_site = ZERO, []
         for tp, base, montant in _primes(tiers, cmds, mois, fin):
             LignePrime.objects.create(facture=f, type=tp, mois=mois, base_kg=base, montant=montant)
             primes += montant
@@ -271,6 +274,7 @@ def generer_receptions_factures(debut, fin, date_compta, user=None):
                 reste -= part
                 mouvement(date_compta, 'FDT', entrepot('FDT', c.ticket.lot.usine), 0, part, f.numero,
                           f'Primes ventilées — {tiers.nom}', lot=c.ticket.lot)
+                primes_par_site.append({'part': part, 'zone': tiers.zone, 'usine': c.ticket.lot.usine, 'article': fdt})
         # Retenues
         retenues = ZERO
         for n in NatureRetenue.objects.filter(active=True):
@@ -297,9 +301,10 @@ def generer_receptions_factures(debut, fin, date_compta, user=None):
         f.save()
         lib = f'Décompte {f.numero} — {tiers.nom}'
         comptabiliser('FACTURE_FDT', date_compta, lib, livraisons, tiers, f.numero)      # solde l'attente
-        comptabiliser('PRIME_FDT', date_compta, f'Primes — {lib}', primes, tiers, f.numero)
+        comptabiliser('PRIME_FDT', date_compta, f'Primes — {lib}', primes, tiers, f.numero, analytique_debit=primes_par_site)
         comptabiliser('RECUP_AVANCE', date_compta, f'Récupération d\'avance — {lib}', recup, tiers, f.numero)
-        comptabiliser('RETENUE', date_compta, f'Retenue — {lib}', retenues, tiers, f.numero)
+        comptabiliser('RETENUE', date_compta, f'Retenue — {lib}', retenues, tiers, f.numero,
+                      analytique_credit={'zone': tiers.zone})          # la retenue diminue le coût d'achat de la zone
         if f.net_a_payer == 0:
             _solder(f)
         bilan['factures'].append(f)
@@ -359,7 +364,7 @@ def executer_ordre(ordre, user=None, data=None):
         _solder(f)
     # Un seul mouvement de trésorerie par ordre groupé : c'est ce que montre le relevé bancaire.
     mouvement_tresorerie(ct, ordre.date, f'Ordre de paiement {ordre.numero} ({ordre.nb_beneficiaires()} bénéficiaires)',
-                         ordre.numero, -ordre.total())
+                         ordre.numero, -ordre.total(), nature='ACHATS_FDT')
     ordre.statut = 'EXECUTE'
     ordre.save()
     journaliser(user, ordre, 'Exécution')
