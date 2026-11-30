@@ -221,8 +221,8 @@ class Pointages(RessourceTemps):
         return pointages if gestionnaire(request.user) else pointages.filter(salarie__in=s.suivis(request.user))
 
     def autorise(self, action, obj, user):
-        if obj.salarie is None or action.code == 'rapprocher':
-            return gestionnaire(user)
+        if obj.salarie is None:                     # badge inconnu : seul le service RH le voit (queryset)
+            return True
         return s.suit(obj.salarie, user) and obj.salarie.utilisateur_id != user.pk
 
 
@@ -263,11 +263,10 @@ class Demandes(RessourceTemps):
         return obj.statut == 'BROUILLON'
 
     def autorise(self, action, obj, user):
-        sienne = obj.salarie.utilisateur_id == user.pk
-        if action.code == 'soumettre':
-            return sienne or gestionnaire(user)
+        if action.code == 'soumettre':              # un brouillon n'est visible que de son auteur et du service RH
+            return True
         if action.code == 'annuler':
-            return gestionnaire(user) or (sienne and obj.statut != 'APPROUVEE')
+            return gestionnaire(user) or (obj.salarie.utilisateur_id == user.pk and obj.statut != 'APPROUVEE')
         return s._decide(obj, user)
 
     def initial(self, request):

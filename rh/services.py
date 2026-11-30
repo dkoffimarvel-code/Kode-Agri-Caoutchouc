@@ -377,7 +377,8 @@ def consolider(feuille, user=None, data=None):
 def controler_feuille(feuille, user=None, data=None):
     """Le responsable hiérarchique atteste la feuille : plus aucune anomalie ne doit rester (RG-7.1)."""
     _exiger(feuille.statut == 'BRUT', 'Cette feuille a déjà été contrôlée.')
-    _exiger(suit(feuille.salarie, user), 'Le contrôle revient au responsable hiérarchique du salarié ou au service RH.')
+    _exiger(user is None or (suit(feuille.salarie, user) and feuille.salarie.utilisateur_id != user.pk),
+            'Le contrôle revient au responsable hiérarchique du salarié ou au service RH, jamais à l\'intéressé.')
     consolider(feuille)
     n = feuille.anomalies()
     _exiger(n == 0, f'{n} jour(s) en anomalie restent à régulariser avant de contrôler la feuille (RG-7.1).')
@@ -781,8 +782,9 @@ def soumettre_demande(demande, user=None, data=None):
     demande.statut = 'APPROUVEE' if constat else 'VALIDATION_RH' if t.circuit == 'RH' else 'SOUMISE'
     if constat:
         demande.valideur_rh = user
+    demande.save()                                    # avant les effets : la feuille de pointage relit la demande
+    if constat:
         _appliquer(demande, user)
-    demande.save()
     journaliser(user, demande, 'Enregistrement par le service RH' if constat else 'Dépôt')
     return f'Demande {demande.numero} {"enregistrée" if constat else "déposée"} : {_jours(demande.jours)} jour(s).'
 
@@ -812,9 +814,9 @@ def approuver_demande(demande, user=None, data=None):
     else:
         demande.valideur_rh, suite = _auteur(user), 'APPROUVEE'
     demande.statut = suite
+    demande.save()                                    # avant les effets : la feuille de pointage relit la demande
     if suite == 'APPROUVEE':
         _appliquer(demande, user)
-    demande.save()
     journaliser(user, demande, 'Approbation' if suite == 'APPROUVEE' else 'Accord du responsable')
     return f'Demande {demande.numero} approuvée.' if suite == 'APPROUVEE' else \
         f'Demande {demande.numero} transmise au service RH pour validation.'

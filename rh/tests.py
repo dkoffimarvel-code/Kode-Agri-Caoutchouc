@@ -520,6 +520,7 @@ class Interface(Base):
         self.assertEqual([envoi(self.lot()).status_code, envoi(self.lot(), 'faux-jeton').status_code], [401, 401])
         self.assertEqual((envoi('{pas du json', self.jeton).status_code, self.client.get('/api/pointages/').status_code),
                          (400, 405))
+        self.assertEqual([envoi(corps, self.jeton).status_code for corps in ('"bonjour"', '42')], [400, 400])
         reponse = envoi(self.lot()[0], self.jeton)                       # temps réel : un seul événement
         self.assertEqual((reponse.status_code, reponse.json()['rapproches'], reponse.json()['resultats'][0]['statut']),
                          (200, 1, 'RAPPROCHE'))
@@ -751,6 +752,8 @@ class Demandes(Base):
         s.soumettre_demande(d, self.koffi.utilisateur)
         self.assertEqual((d.statut, d.date_soumission, d.saisie_par, d.hors_delai, self.disponible()),
                          ('SOUMISE', date(2026, 2, 2), self.koffi.utilisateur, False, 8))
+        with self.assertRaisesMessage(ErreurMetier, 'déjà été déposée'):
+            s.soumettre_demande(d, self.koffi.utilisateur)
         for intrus in (self.koffi.utilisateur, self.rh, utilisateur('collegue')):
             with self.assertRaises(ErreurMetier):
                 s.approuver_demande(d, intrus)                           # la première décision revient au responsable
@@ -767,8 +770,11 @@ class Demandes(Base):
         prise = MouvementConge.objects.get(nature='PRISE')
         self.assertEqual((prise.demande, prise.jours, prise.date), (d, -12, LUNDI))
         self.assertEqual(d.maintien(), {100: 12})                        # rubrique congé payé : salaire maintenu
-        with self.assertRaises(ErreurMetier):
-            s.approuver_demande(d, self.rh)                              # plus rien à décider
+        for decision in (s.approuver_demande, s.refuser_demande):        # plus rien à décider
+            with self.assertRaisesMessage(ErreurMetier, 'n\'attend pas de décision'):
+                decision(d, self.rh, {'motif': 'Trop tard'})
+        with self.assertRaisesMessage(ErreurMetier, 'n\'attend pas de décision'):
+            s.approuver_demande(self.demande(debut=date(2026, 6, 1), fin=date(2026, 6, 14)), self.chef.utilisateur)     # un brouillon
 
     def test_chaque_type_suit_son_circuit_de_validation(self):
         # Maladie : le certificat va droit au service RH, sans passer par le responsable.
@@ -817,6 +823,9 @@ class Demandes(Base):
             s.annuler_demande(retiree, utilisateur('collegue'))
         s.annuler_demande(retiree, self.koffi.utilisateur)
         self.assertEqual((retiree.statut, self.disponible()), ('ANNULEE', 20))
+        for close in (retiree, refusee):
+            with self.assertRaisesMessage(ErreurMetier, 'ne peut plus être annulée'):
+                s.annuler_demande(close, self.rh)
         # Approuvée, seul le service RH l'annule : le solde et les jours sont rendus.
         approuvee = self.approuver(self.demande(debut=date(2026, 5, 4), fin=date(2026, 5, 17)))
         self.assertEqual(self.disponible(), 8)
@@ -938,6 +947,7 @@ class Demandes(Base):
         self.assertEqual([list(d.journees.values_list('maintien', flat=True)) for d in (mariage, deces, naissance)],
                          [[100] * 4, [100] * 5, [100, 0]])               # le onzième jour de l'année n'est plus rémunéré
         self.assertEqual(s.solde(self.koffi, self.annuel)['solde'], 20)  # jamais déduites du congé payé
+        self.assertFalse(MouvementConge.objects.filter(nature='PRISE').exists())
         # Le plafond est annuel : il repart de zéro en janvier.
         suivante = self.approuver(self.piece(self.demande(self.deces, date(2027, 1, 4), date(2027, 1, 8))))
         self.assertEqual(suivante.maintien(), {100: 5})
@@ -968,6 +978,10 @@ class Demandes(Base):
 
     def test_hors_delai_de_prevenance_la_demande_se_justifie(self):
         self.reprise(20)
+        a_temps = self.demande(debut=date(2026, 2, 17), fin=date(2026, 3, 2))            # quinze jours avant, tout juste
+        s.soumettre_demande(a_temps, self.koffi.utilisateur)
+        self.assertFalse(a_temps.hors_delai)
+        s.annuler_demande(a_temps, self.koffi.utilisateur)
         tardive = self.demande(debut=date(2026, 2, 9), fin=date(2026, 2, 22))            # dans une semaine : il en faut deux
         with self.assertRaisesMessage(ErreurMetier, 'prévenance'):
             s.soumettre_demande(tardive, self.koffi.utilisateur)
@@ -1038,6 +1052,24 @@ class Demandes(Base):
         FeuillePointage.objects.filter(pk=feuille.pk).update(statut='VALIDE')
         with self.assertRaisesMessage(ErreurMetier, 'feuille de pointage'):
             s.annuler_demande(conge, self.rh)
+
+    def test_la_feuille_deja_ouverte_suit_l_approbation_puis_l_annulation(self):
+        self.horloge.return_value = date(2026, 4, 1)
+        feuille = s.feuille_du_mois(self.koffi, LUNDI)
+        s.consolider(feuille)
+        lundi = lambda: feuille.jours.get(date=LUNDI)                    # noqa: E731
+        self.assertEqual((lundi().nature, lundi().anomalie), ('TRAVAIL', 'Aucun pointage : absence à justifier'))
+        constat = self.demande(TypeAbsence.objects.get(code='NON-JUSTIFIEE'), LUNDI, LUNDI)
+        s.soumettre_demande(constat, self.rh)                            # le service RH constate l'absence
+        self.assertEqual((lundi().nature, lundi().anomalie, lundi().absence), ('ABSENCE', '', constat))
+        s.annuler_demande(constat, self.rh)
+        self.assertEqual((lundi().nature, lundi().anomalie), ('TRAVAIL', 'Aucun pointage : absence à justifier'))
+        # De même quand c'est le responsable qui accorde, après coup, une permission justifiée.
+        permission = self.piece(self.demande(self.mariage, date(2026, 3, 10), date(2026, 3, 11)))
+        s.soumettre_demande(permission, self.koffi.utilisateur)
+        s.approuver_demande(permission, self.chef.utilisateur)
+        self.assertEqual([(j.nature, j.anomalie) for j in feuille.jours.filter(date__in=(date(2026, 3, 10), date(2026, 3, 11)))],
+                         [('ABSENCE', '')] * 2)
 
     def test_une_feuille_validee_fige_le_mois_mais_laisse_retirer_une_demande_en_attente(self):
         self.reprise(20)
@@ -1138,6 +1170,9 @@ class Etats(Base):
         permission = DemandeAbsence.objects.create(salarie=self.awa, type_absence=self.mariage, date_debut=date(2026, 3, 20),
                                                    date_fin=date(2026, 3, 23))
         s.soumettre_demande(permission)                                  # Awa demande les 20, 21 et 23 mars : en attente
+        self.en_poste(self.yao, date_debut=date(2024, 1, 2), horaire=Horaire.objects.get(code='EQUIPE-A'))
+        samedi, dimanche = (s.calendrier([self.yao], date(2026, 3, 1))['lignes'][0]['cases'][j - 1]['etat'] for j in (14, 15))
+        self.assertEqual((samedi, dimanche), ('TRAVAIL', 'REPOS'))       # l'équipe du matin travaille le samedi
         calendrier = s.calendrier([self.koffi, self.awa], date(2026, 3, 15))
         self.assertEqual((len(calendrier['jours']), calendrier['jours'][0], calendrier['jours'][-1]),
                          (31, date(2026, 3, 1), date(2026, 3, 31)))
@@ -1163,6 +1198,12 @@ class Etats(Base):
                                               ('motif', self.chef.utilisateur, {**oubli, 'motif': ''})):
             with self.assertRaisesMessage(ErreurMetier, refuse):
                 s.regulariser(feuille, utilisateur_, donnees)
+        nadia = Tiers.objects.create(type='SALARIE', nom='Nadia', utilisateur=self.rh)
+        self.en_poste(nadia, date_debut=date(2024, 1, 2))
+        sienne = s.feuille_du_mois(nadia, date(2026, 2, 2))
+        for propre_feuille in (s.regulariser, s.controler_feuille):      # même au service RH : jamais pour soi-même
+            with self.assertRaisesMessage(ErreurMetier, 'responsable'):
+                propre_feuille(sienne, self.rh, oubli)
         s.regulariser(feuille, self.chef.utilisateur, oubli)
         jour = feuille.jours.get(date=date(2026, 2, 2))
         self.assertEqual((jour.anomalie, jour.heures_travaillees, Pointage.objects.get(sens='SORTIE').saisi_par),
@@ -1187,6 +1228,9 @@ class Etats(Base):
         saisonniers = [Tiers.objects.create(type='SALARIE', nom=f'Saisonnier {i}') for i in range(3)]
         for salarie, terme in zip(saisonniers, (date(2026, 2, 20), date(2026, 1, 15), date(2026, 4, 30))):
             self.en_poste(salarie, type='CDD', date_debut=date(2025, 9, 1), date_fin=terme)
+        parti = Tiers.objects.create(type='SALARIE', nom='Saisonnier parti')
+        s.terminer_contrat(self.en_poste(parti, type='CDD', date_debut=date(2025, 9, 1), date_fin=date(2026, 2, 28)), None,
+                           {'date': '2026-01-31', 'motif': 'FIN_CDD'})
         cdd = 'Contrats à durée déterminée arrivant à terme'
         self.assertEqual([dict((libelle, n) for libelle, n, _ in s.taches(u)).get(cdd) for u in (self.rh, self.chef.utilisateur)],
                          [2, None])                                      # celui d'avril est encore loin
@@ -1238,6 +1282,7 @@ class Etats(Base):
         self.assertEqual((equipe(site=usine), equipe(service='Administration'), equipe(service='Atelier — zone sèche')),
                          ([self.koffi], [self.yao], [self.koffi]))
         self.assertEqual(list(s.equipe_du_mois(self.chef.utilisateur, date(2026, 3, 1))), [self.awa, self.koffi])
+        Poste.objects.create(code='DIV', intitule='Agent polyvalent', categorie=self.employes)
         self.assertEqual(s.services_du_personnel(), ['Administration', 'Atelier — zone sèche'])
 
     def test_l_acquisition_attend_la_fin_du_mois(self):
@@ -1361,6 +1406,11 @@ class Ecrans(TestCase):
         self.assertEqual(self.client.post(f'/e/feuilles-pointage/{feuille.pk}/action/valider/').status_code, 403)
         feuille.refresh_from_db()
         self.assertEqual((feuille.statut, feuille.controle_par.username), ('CONTROLE', 'production'))
+        # Le service RH lui-même ne contrôle pas sa propre feuille.
+        nadia = FeuillePointage.objects.create(salarie=self.salarie('Nadia Coulibaly'), mois=self.ce_mois)
+        self.client.force_login(User.objects.get(username='rh'))
+        self.assertEqual(self.client.post(f'/e/feuilles-pointage/{nadia.pk}/action/controler/').status_code, 403)
+        self.connecter('production')
         # Il ne régularise ni ne contrôle sa propre feuille.
         sienne = FeuillePointage.objects.get(salarie__nom='Koffi Brou', mois=self.ce_mois)
         self.assertEqual([self.client.post(f'/e/feuilles-pointage/{sienne.pk}/action/{action}/').status_code
@@ -1398,8 +1448,9 @@ class Ecrans(TestCase):
         self.assertEqual(FeuillePointage.objects.filter(mois=self.ce_mois).count(), 3)
         reponse = self.client.post('/rh/temps/', {'mois': f'{self.mois_dernier:%Y-%m}', 'operation': 'recalculer'}, follow=True)
         self.assertContains(reponse, '2 feuille(s) recalculée(s)')       # celle d'Adjoua est validée : elle ne bouge plus
-        usine = Usine.objects.get(code='U01')
-        self.assertEqual(len(self.client.get(f'/rh/temps/?mois={self.mois_dernier:%Y-%m}&site={usine.pk}').context['lignes']), 3)
+        usine, autre = Usine.objects.get(code='U01'), Usine.objects.get_or_create(code='U99', defaults={'libelle': 'Autre site'})[0]
+        self.assertEqual([len(self.client.get(f'/rh/temps/?mois={self.mois_dernier:%Y-%m}&site={u.pk}').context['lignes'])
+                          for u in (usine, autre)], [3, 0])
 
     def test_le_collaborateur_pointe_et_suit_ses_demandes_depuis_son_espace(self):
         koffi = self.salarie('Koffi Brou')
@@ -1439,6 +1490,7 @@ class Ecrans(TestCase):
         self.client.post(f'/e/demandes-absence/{d.pk}/action/soumettre/')
         page = self.client.get(f'/e/demandes-absence/{d.pk}/')
         self.assertEqual((DemandeAbsence.objects.get(pk=d.pk).statut, page.context['attendus']), ('SOUMISE', 'Direction générale'))
+        self.assertRedirects(self.client.get(f'/e/demandes-absence/{d.pk}/modifier/'), f'/e/demandes-absence/{d.pk}/')      # figée
         self.assertNotContains(page, 'Approuver')
         self.assertEqual(self.client.post(f'/e/demandes-absence/{d.pk}/action/approuver/').status_code, 403)
         # Elle décide en revanche pour son chauffeur, dont le service RH a saisi la permission.
@@ -1465,7 +1517,13 @@ class Ecrans(TestCase):
         brouillon = DemandeAbsence.objects.get(statut='BROUILLON')       # celui de Koffi Brou
         self.connecter('compta')                                         # Fatou : ses demandes, pas celles des collègues
         self.assertEqual(self.codes(f'/e/demandes-absence/{fatou.pk}/', f'/e/demandes-absence/{serge.pk}/'), [200, 404])
+        self.assertNotContains(self.client.get(f'/e/demandes-absence/{fatou.pk}/'), 'Annuler')      # approuvée : au service RH
+        self.assertEqual(self.client.post(f'/e/demandes-absence/{fatou.pk}/action/annuler/').status_code, 403)
         self.assertEqual([d.salarie.nom for d in self.client.get('/e/demandes-absence/').context['page_obj']], ['Fatou Diabaté'])
+        self.assertEqual([self.client.get(a).context['page_obj'].paginator.count for a in ('/e/feuilles-pointage/', '/e/pointages/')],
+                         [0, 0])                                         # elle n'est pas soumise au pointage
+        self.assertEqual(self.codes(f'/e/feuilles-pointage/{FeuillePointage.objects.first().pk}/',
+                                    f'/e/pointages/{Pointage.objects.first().pk}/'), [404, 404])
         self.connecter('dg')                                             # la direction : sa ligne, sans les brouillons
         self.assertEqual(self.codes(f'/e/demandes-absence/{serge.pk}/', f'/e/demandes-absence/{brouillon.pk}/'), [200, 404])
         self.connecter('labo')                                           # ni fiche, ni équipe
@@ -1561,3 +1619,4 @@ class Ecrans(TestCase):
         rubriques, taches = menu('collecte')
         self.assertIn('Demandes de congé ou d\'absence à approuver', taches)
         self.assertIn('Calendrier de présence', rubriques)
+        self.assertNotIn('Registre des absences', rubriques)             # réservé au service RH, même pour qui encadre
