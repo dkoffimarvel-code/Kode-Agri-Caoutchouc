@@ -46,9 +46,10 @@ def accueil(request):
                     '/e/sorties-immobilisations/?statut=BROUILLON')]
     from frais.services import taches as taches_frais
     taches += taches_frais(request.user)
-    from rh import missions, paie
+    from rh import carriere, missions, paie, recrutement
     from rh.services import taches as taches_rh
-    taches += taches_rh(request.user) + paie.taches(request.user) + missions.taches(request.user)
+    taches += taches_rh(request.user) + paie.taches(request.user) + missions.taches(request.user) + recrutement.taches(request.user) \
+        + carriere.taches(request.user)
     q_fdt, v_fdt = stock(article__code='FDT', entrepot__type='FDT')
     # § 9.5.3 : les alertes de gestion sont notifiées aux responsables dès leur page d'accueil.
     alertes_gestion = []

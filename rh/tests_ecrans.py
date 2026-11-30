@@ -371,7 +371,7 @@ class EcransPaie(Demo):
         # Seules les rubriques « saisies » se renseignent à la main ; l'acompte et la mission créent les leurs.
         formulaire = self.client.get('/e/elements-paie/nouveau/').context['form']
         self.assertEqual((formulaire.fields['salarie'].queryset.count(), {t.type for t in formulaire.fields['salarie'].queryset}),
-                         (9, {'SALARIE'}))
+                         (10, {'SALARIE'}))                              # dont la recrue du mois
         self.assertEqual(sorted(r.code for r in formulaire.fields['rubrique'].queryset),
                          ['PRIM_EXCEPT', 'PRIM_LOGEMENT', 'PRIM_RENDEMENT', 'RAPPEL', 'SAISIE_ARRET'])
         retenue = ElementPaie.objects.get(rubrique__code='ACOMPTE')
@@ -405,7 +405,7 @@ class EcransPaie(Demo):
         Tiers.objects.filter(pk=lassina.pk).update(actif=False)
         self.connecter('rh')
         for adresse in ('/e/elements-paie/nouveau/', '/e/acomptes/nouveau/'):
-            self.assertEqual(self.client.get(adresse).context['form'].fields['salarie'].queryset.count(), 8)
+            self.assertEqual(self.client.get(adresse).context['form'].fields['salarie'].queryset.count(), 9)
         CompteTresorerie.objects.filter(code='MOMO').update(actif=False)
         comptes = self.client.get('/e/acomptes/nouveau/').context['form'].fields['compte_tresorerie'].queryset
         self.assertEqual(({c.devise for c in comptes}, comptes.filter(code__in=('BQ-USD', 'MOMO')).exists(), comptes.filter(code='CAISSE').exists()),
@@ -424,7 +424,7 @@ class EcransMissions(Demo):
         self.connecter('rh')                                             # pour un salarié sans compte : les salariés en activité
         formulaire = self.client.get('/e/missions/nouveau/').context['form']
         self.assertEqual((formulaire.fields['missionnaire'].queryset.count(), formulaire.fields['zone'].queryset.filter(code='FERMEE').exists(),
-                          formulaire.fields['centre_cout'].queryset.filter(actif=False).exists()), (8, False, False))
+                          formulaire.fields['centre_cout'].queryset.filter(actif=False).exists()), (9, False, False))
         self.connecter('logistique')
         formulaire = self.client.get('/e/missions/nouveau/').context['form']
         self.assertEqual((list(formulaire.fields['missionnaire'].queryset), formulaire.initial['missionnaire']), ([serge], serge.pk))

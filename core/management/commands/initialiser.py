@@ -52,6 +52,10 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('BUL', 'Bulletin de paie', 'BUL-', 'AAAA', 5, 'ANNUELLE'),
     ('ACP', 'Acompte sur salaire', 'ACP-', 'AAAA', 4, 'ANNUELLE'),
     ('ODM', 'Ordre de mission', 'ODM-', 'AAAA', 4, 'ANNUELLE'),
+    ('DPE', 'Demande de personnel', 'DPE-', 'AAAA', 4, 'ANNUELLE'),
+    ('CAN', 'Candidature', 'CAN-', 'AAAA', 4, 'ANNUELLE'),
+    ('SFO', 'Session de formation', 'SFO-', 'AAAA', 4, 'ANNUELLE'),
+    ('ENT', 'Entretien de carrière', 'ENT-', 'AAAA', 4, 'ANNUELLE'),
 ]
 def _pdf(texte):
     """Un PDF d'une page portant une ligne de texte : justificatif factice du jeu de démonstration."""
@@ -496,6 +500,7 @@ class Command(BaseCommand):
         self.demo_frais(admin, auj, mdp)
         self.demo_rh(admin, auj, mdp)
         self.demo_paie(admin, auj)
+        self.demo_carriere(admin, auj)
         self.stdout.write(self.style.SUCCESS(
             f'Données de démonstration créées. Comptes (mot de passe « {mdp} ») : admin, collecte, production, labo, '
             f'logistique, magasin, compta, dg, achats, magasinier, controle, rh, borne (borne de pointage).\n'
@@ -517,6 +522,13 @@ class Command(BaseCommand):
                 PlageHoraire.objects.bulk_create([PlageHoraire(horaire=horaire, jour=j, debut=debut, fin=fin, pause=pause)
                                                   for j in jours])
         self.referentiel_absences()
+        from rh.models import EtapeRecrutement
+        for ordre, libelle in enumerate(('Nouvelle candidature', 'Présélection', 'Entretien', 'Test ou mise en situation',
+                                         'Proposition'), start=1):
+            EtapeRecrutement.objects.get_or_create(ordre=ordre * 10, defaults=dict(libelle=libelle, proposition=libelle == 'Proposition'))
+        from rh.models import NiveauCompetence
+        for rang, libelle in ((1, 'Notions'), (2, 'Pratique'), (3, 'Maîtrise'), (4, 'Expertise')):
+            NiveauCompetence.objects.get_or_create(rang=rang, defaults=dict(libelle=libelle))
 
     def referentiel_paie(self):
         """§ 7.3 : rubriques de paie et leurs versions en vigueur au 1er janvier 2024, structures des contrats au mois et à
@@ -966,6 +978,169 @@ class Command(BaseCommand):
         mission(ibrahim, 'Convoyage d\'un chargement de fonds de tasse', 'Bianouan', auj + timedelta(days=7), 2, 20000,
                 'COL-ABOISSO', rh, zone_destination='REGION', zone=aboisso, vehicule='VH0001')
         Acompte.objects.create(salarie=lassina, date=auj, montant=30000, mois=ce_mois, compte_tresorerie=caisse)
+
+    def demo_carriere(self, admin, auj):
+        """§ 7.5 et 7.6 : trois recrutements à des étapes différentes, dont une embauche du mois ; un plan de formation
+        avec une session validée et une autre programmée ; le référentiel de compétences et quelques entretiens."""
+        from core.models import PieceJointe
+        from rh import carriere as cs
+        from rh import recrutement as rcs
+        from rh import services as rs
+        from rh.models import (ActionFormation, Candidature, CategoriePro, Competence, CompetenceSalarie, Contrat, DemandePersonnel,
+                               EntretienCarriere, EvaluationCandidat, EvaluationCompetence, Horaire, NiveauCompetence, Participant,
+                               Poste, Presence, PriseDeFonction, SeanceFormation, SessionFormation, ajouter_mois)
+        rh, dg = User.objects.get(username='rh'), User.objects.get(username='dg')
+        ce_mois = auj.replace(day=1)
+        mois_dernier = ajouter_mois(ce_mois, -1)
+        directeur, awa, serge, fatou, ibrahim, koffi, adjoua, lassina = (Tiers.objects.get(type='SALARIE', nom=n) for n in (
+            'Désiré N\'Guessan', 'Awa Koné', 'Serge Aka', 'Fatou Diabaté', 'Ibrahim Sanogo', 'Koffi Brou', 'Adjoua Kouadio',
+            'Lassina Ouattara'))
+        employes = CategoriePro.objects.get(code='EMPLOYE')
+        u1, admin_cc = Usine.objects.get(code='U01'), CentreCout.objects.get(code='ADMIN')
+
+        def candidature(demande, nom, sexe, naissance, origine, jours, **champs):
+            return Candidature.objects.create(demande=demande, nom=nom, sexe=sexe, date_naissance=naissance, origine=origine,
+                                              telephone=f'07 {len(nom):02d} {jours:02d} 10 20', localite='Abidjan',
+                                              date_reception=auj - timedelta(days=jours), **champs)
+
+        # -- Pourvue : la comptable a fait remplacer l'assistant comptable parti ; la recrue a pris ses fonctions le 1er.
+        assistant = Poste.objects.create(code='ASSIST-COMPTA', intitule='Assistant comptable', categorie=employes, service='Administration')
+        pourvue = DemandePersonnel.objects.create(
+            demandeur=fatou, motif='REMPLACEMENT', poste=assistant, categorie=employes, service='Administration', usine=u1,
+            centre_cout=admin_cc, effectif=1, salaire_mensuel=220000, date_souhaitee=ce_mois, justification='Départ de l\'assistant comptable',
+            profil='BTS finance-comptabilité, deux ans d\'expérience, maîtrise du SYSCOHADA')
+        rcs.soumettre(pourvue, fatou.utilisateur)
+        rcs.approuver(pourvue, dg)
+        rcs.approuver(pourvue, rh)
+        rcs.ouvrir(pourvue, rh)
+        christelle = candidature(pourvue, 'Christelle Yapo', 'F', date(1996, 2, 11), 'SITE', 45, email='christelle.yapo@example.ci',
+                                 situation_matrimoniale='CELIBATAIRE')
+        rcs.refuser_candidature(candidature(pourvue, 'Hervé Kassi', 'M', date(1990, 7, 3), 'SPONTANEE', 44), rh,
+                                {'motif': 'PROFIL', 'precision': 'Pas de formation comptable'})
+        for evaluateur, note, avis in (('Fatou Diabaté', 16, 'Solide en rapprochement bancaire'), ('Service RH', 15, 'Motivée, posée')):
+            EvaluationCandidat.objects.create(candidature=christelle, date=auj - timedelta(days=40), type='PHYSIQUE', evaluateur=evaluateur,
+                                              note=note, avis=avis)
+        for _ in range(3):
+            rcs.avancer(christelle, rh)
+        rcs.proposer(christelle, rh, {'type_contrat': 'CDI', 'mode': 'MENSUEL', 'salaire': '220000', 'essai_mois': '1',
+                                      'date_prise_fonction': ce_mois.isoformat()})
+        rcs.recruter(christelle, rh)
+        prise = PriseDeFonction.objects.get(candidature=christelle)
+        rs.activer_contrat(prise.contrat, rh)
+        prise.declaration_cnps, prise.referent, prise.materiel, prise.acces = min(ce_mois + timedelta(days=3), auj), fatou, True, True
+        prise.plan_integration = 'Semaine 1 : accueil, sécurité du site, présentation des journaux. Semaine 2 : rapprochements bancaires.'
+        prise.save()
+        DemandePersonnel.objects.filter(pk=pourvue.pk).update(date_soumission=ajouter_mois(ce_mois, -2),
+                                                              ouverte_le=ajouter_mois(ce_mois, -2) + timedelta(days=5))
+
+        # -- Ouverte : le chef d'atelier remplace un opérateur de séchoir ; cinq candidats dans le pipeline.
+        ouverte = DemandePersonnel.objects.create(
+            demandeur=koffi, motif='REMPLACEMENT', poste=Poste.objects.get(code='OPE-SECHOIR'), categorie=employes, service='Atelier',
+            usine=u1, centre_cout=CentreCout.objects.get(code='PROD-U01'), horaire=Horaire.objects.get(code='EQUIPE-A'), effectif=1,
+            salaire_mensuel=210000, date_souhaitee=ajouter_mois(ce_mois, 1), justification='Départ à la retraite d\'un opérateur',
+            profil='Opérateur de séchoir, une première expérience en usine de caoutchouc')
+        rcs.soumettre(ouverte, koffi.utilisateur)
+        rcs.approuver(ouverte, dg)
+        rcs.approuver(ouverte, rh)
+        rcs.ouvrir(ouverte, rh)
+        yao = candidature(ouverte, 'Yao Konan', 'M', date(1997, 6, 14), 'COOPTATION', 20, coopte_par=adjoua)
+        for _ in range(2):
+            rcs.avancer(yao, rh)
+        for evaluateur, note, avis in (('Koffi Brou', 14, 'Connaît les séchoirs à claies'), ('Service RH', 13, 'Disponible pour l\'équipe du matin')):
+            EvaluationCandidat.objects.create(candidature=yao, date=auj - timedelta(days=5), type='PHYSIQUE', evaluateur=evaluateur,
+                                              note=note, avis=avis)
+        rcs.avancer(candidature(ouverte, 'Awa Traoré', 'F', date(1999, 3, 8), 'SITE', 15), rh)
+        candidature(ouverte, 'Ali Diallo', 'M', date(2001, 10, 30), 'SPONTANEE', 3)
+        rcs.refuser_candidature(candidature(ouverte, 'Moussa Bamba', 'M', date(2002, 1, 19), 'SPONTANEE', 18), rh,
+                                {'motif': 'EXPERIENCE', 'precision': 'Aucune expérience industrielle'})
+        rose = candidature(ouverte, 'Rose Ehui', 'F', date(1994, 9, 2), 'SITE', 25, situation_matrimoniale='MARIE', enfants_a_charge=1)
+        rcs.proposer(rose, rh, {'type_contrat': 'CDI', 'mode': 'HORAIRE', 'salaire': '1150', 'essai_mois': '1',
+                                'date_prise_fonction': ajouter_mois(ce_mois, 1).isoformat()})
+
+        # -- En attente de la direction : la création de deux postes d'agent de pesée.
+        creation = DemandePersonnel.objects.create(
+            demandeur=awa, motif='CREATION', intitule='Agent de pesée', categorie=employes, service='Collecte',
+            centre_cout=CentreCout.objects.get(code='COL-ABOISSO'), effectif=2, salaire_mensuel=180000,
+            date_souhaitee=ajouter_mois(ce_mois, 2), justification='Ouverture d\'un second point de pesée à Maféré',
+            profil='Rigueur, aisance avec les balances électroniques')
+        rcs.soumettre(creation, awa.utilisateur)
+        rcs.approuver(creation, dg)
+        rcs.approuver(creation, rh)
+
+        # -- Compétences : le référentiel et les niveaux repris au démarrage.
+        competences = {code: Competence.objects.create(code=code, libelle=libelle, famille=famille, type=type_)
+                       for code, libelle, famille, type_ in (
+                           ('SECHAGE', 'Conduite des séchoirs', 'Atelier', 'TECHNIQUE'),
+                           ('INCENDIE', 'Équipier de première intervention', 'Atelier', 'SECURITE'),
+                           ('CONSIGNATION', 'Consignation électrique', 'Atelier', 'SECURITE'),
+                           ('PESEE', 'Pesée et classement du fond de tasse', 'Collecte', 'TECHNIQUE'),
+                           ('CONDUITE', 'Conduite défensive', 'Collecte', 'SECURITE'),
+                           ('SYSCOHADA', 'Comptabilité SYSCOHADA', 'Administration', 'TECHNIQUE'),
+                           ('ENCADREMENT', 'Animation d\'équipe', 'Encadrement', 'GESTION'))}
+        niveau = {n.rang: n for n in NiveauCompetence.objects.all()}
+        reprise = ajouter_mois(ce_mois, -6)
+        for salarie, code, rang in ((adjoua, 'SECHAGE', 3), (lassina, 'SECHAGE', 2), (koffi, 'SECHAGE', 4), (koffi, 'ENCADREMENT', 3),
+                                    (awa, 'PESEE', 4), (awa, 'ENCADREMENT', 2), (ibrahim, 'CONDUITE', 2), (fatou, 'SYSCOHADA', 3)):
+            CompetenceSalarie.objects.create(salarie=salarie, competence=competences[code], niveau=niveau[rang], date=reprise)
+
+        # -- Entretiens : celui d'Awa réalisé ; ceux, échus, du premier semestre de Lassina et d'Ibrahim.
+        rang = 1
+        while cs.echeance(awa.date_embauche, rang + 1) <= auj:
+            rang += 1
+        entretien = EntretienCarriere.objects.create(salarie=awa, rang=rang, type=cs._type(rang),
+                                                     echeance=cs.echeance(awa.date_embauche, rang), responsable=directeur)
+        cs.auto_evaluer(entretien, awa.utilisateur, {'texte': 'Campagne menée sans rupture de collecte ; deux nouveaux points de pesée.'})
+        for code, rang_niveau in (('PESEE', 4), ('ENCADREMENT', 3)):
+            EvaluationCompetence.objects.create(entretien=entretien, competence=competences[code], niveau=niveau[rang_niveau])
+        entretien.evaluation, entretien.note_globale = 'Très bonne année : équipe stable, objectifs de volume atteints.', D('4')
+        entretien.objectifs = 'Former les deux futurs agents de pesée ; suivre une formation à l\'animation d\'équipe.'
+        entretien.save()
+        cs.realiser(entretien, dg)
+        for salarie, responsable in ((lassina, koffi), (ibrahim, awa)):
+            EntretienCarriere.objects.create(salarie=salarie, rang=1, type='SIX_MOIS', echeance=cs.echeance(salarie.date_embauche, 1),
+                                             responsable=responsable)
+
+        # -- Plan de formation de l'année.
+        annee = auj.year
+        incendie = ActionFormation.objects.create(
+            annee=annee, intitule='Sécurité incendie — équipiers de première intervention', origine='REGLEMENTAIRE', type='SECURITE',
+            competence=competences['INCENDIE'], niveau_vise=niveau[2], trimestre=(mois_dernier.month - 1) // 3 + 1, cout_prevu=600000,
+            centre_cout=CentreCout.objects.get(code='PROD-U01'), eligible_fdfp=True, dossier_fdfp=f'FDFP-{annee}-0142',
+            financement_demande=300000, financement_obtenu=250000)
+        incendie.postes.add(Poste.objects.get(code='OPE-SECHOIR'))
+        conduite = ActionFormation.objects.create(
+            annee=annee, intitule='Conduite défensive des camions de collecte', origine='RESPONSABLE', type='EXTERNE',
+            competence=competences['CONDUITE'], niveau_vise=niveau[3], trimestre=min((auj.month - 1) // 3 + 2, 4), cout_prevu=350000,
+            centre_cout=CentreCout.objects.get(code='VH0001'), eligible_fdfp=True)
+        conduite.beneficiaires.add(ibrahim)
+        habilitation = ActionFormation.objects.create(
+            annee=annee, intitule='Habilitation électrique BR', origine='REGLEMENTAIRE', type='CERTIFIANTE',
+            competence=competences['CONSIGNATION'], niveau_vise=niveau[2], trimestre=4, cout_prevu=450000)
+        habilitation.beneficiaires.add(koffi)
+        equipe = ActionFormation.objects.create(
+            annee=annee, intitule='Animation d\'équipe — chefs d\'équipe', origine='ENTRETIEN', type='INTERNE',
+            competence=competences['ENCADREMENT'], niveau_vise=niveau[3], trimestre=4, entretien=entretien)
+        equipe.beneficiaires.add(awa)
+        # La session du mois dernier : validée, Adjoua acquise, Lassina en attente de son attestation.
+        debut = mois_dernier + timedelta(days=8)
+        session = SessionFormation.objects.create(action=incendie, organisme='Prévention Incendie CI', formateur='M. Diarra',
+                                                  lieu='Usine 1', date_debut=debut, date_fin=debut + timedelta(days=1), duree_heures=14,
+                                                  cout=550000)
+        seances = [SeanceFormation.objects.create(session=session, date=debut + timedelta(days=i), heures=7) for i in range(2)]
+        for salarie, resultat, satisfaction, quiz, attestation, absences in (
+                (adjoua, 'VALIDE', 4, 16, 'ATT-EPI-0421', 0), (lassina, 'ATTENTE', 3, None, '', 1)):
+            participant = Participant.objects.create(session=session, salarie=salarie, resultat=resultat, satisfaction=satisfaction,
+                                                     quiz=quiz, attestation=attestation)
+            for i, seance in enumerate(seances):
+                Presence.objects.create(seance=seance, participant=participant, present=i < len(seances) - absences)
+        PieceJointe.objects.create(objet_type=session._meta.label, objet_id=session.pk, fichier='pieces/demonstration/justificatif.pdf',
+                                   libelle='Attestation d\'Adjoua Kouadio', type_piece='CERTIFICAT', auteur=rh)
+        cs.valider_session(session, rh)
+        # La conduite défensive d'Ibrahim : programmée dans trois semaines.
+        prevue = SessionFormation.objects.create(action=conduite, organisme='Auto-école Professionnelle d\'Abidjan', lieu='Aboisso',
+                                                 date_debut=auj + timedelta(days=20), date_fin=auj + timedelta(days=21), duree_heures=12,
+                                                 cout=330000)
+        Participant.objects.create(session=prevue, salarie=ibrahim)
 
     def demo_achats(self, admin, mdp, transitaire, auj):
         from achats import services as acs

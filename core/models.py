@@ -78,6 +78,13 @@ PARAMS_DEFAUT = {
     'ITS_PARTS_MARIE': ('ITS — parts d\'un couple marié', '2'),
     'ITS_PART_ENFANT': ('ITS — part par enfant à charge', '0.5'),
     'ITS_PARTS_MAX': ('ITS — nombre de parts maximal', '5'),
+    'RECRUTEMENT_SEUIL_DIRECTION': ('Recrutement — masse salariale annuelle à partir de laquelle la direction valide (FCFA)',
+                                    '6000000'),
+    'RECRUTEMENT_DELAI_CNPS': ('Recrutement — délai de déclaration de l\'embauche à la CNPS (jours)', '8'),
+    'RECRUTEMENT_ALERTE_ESSAI': ('Recrutement — alerte avant la fin de la période d\'essai sans visite médicale (jours)', '7'),
+    'ENTRETIEN_ECHELLE': ('Entretiens de carrière — note globale maximale', '5'),
+    'ENTRETIEN_PREAVIS': ('Entretiens de carrière — préparés ce nombre de jours avant leur échéance', '30'),
+    'FDFP_RUBRIQUES': ('FDFP — codes des rubriques de paie de la taxe d\'apprentissage et de la formation continue', 'FDFP_TA,FDFP_FPC'),
     'CONGES_MOIS_REFERENCE': ('Congés — premier mois de la période de référence (1 : janvier)', '1'),
     'PERMISSIONS_JOURS_REMUNERES_AN': ('Permissions familiales — jours rémunérés par an (RG-7.3)', '10'),
 }

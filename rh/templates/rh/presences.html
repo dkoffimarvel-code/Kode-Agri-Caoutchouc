@@ -1,0 +1,9 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Présences — {{ session.numero }}{% endblock %}
+{% block contenu %}
+<div class="entete"><div><p class="note" style="margin:0"><a href="{% url 'detail' 'sessions-formation' session.pk %}">{{ session.numero }}</a></p><h1>Présences — {{ session.action.intitule }}</h1>
+<p class="sous-titre">Cochez, séance par séance, les participants présents.</p></div></div>
+{% if not seances %}<p class="note">Ajoutez d'abord les séances de la session.</p>{% else %}
+<form method="post">{% csrf_token %}<div class="tableau"><table><thead><tr><th>Participant</th>{% for seance in seances %}<th class="num">{{ seance.date|date:'d/m' }} — {{ seance.heures|jours }} h</th>{% endfor %}</tr></thead>
+{% for participant, cases in grille %}<tr><td>{{ participant.salarie.nom }}</td>{% for seance, present in cases %}<td class="num"><input type="checkbox" name="p-{{ seance.pk|id }}-{{ participant.pk|id }}" {% if present %}checked{% endif %}></td>{% endfor %}</tr>{% endfor %}</table></div>
+<button class="btn primaire" style="margin-top:12px">Enregistrer les présences</button></form>{% endif %}
+{% endblock %}

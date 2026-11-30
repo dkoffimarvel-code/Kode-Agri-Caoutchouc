@@ -1,0 +1,3 @@
+{% load kode %}<div class="carte"><h2>Collaborateurs concernés</h2>
+<p class="note">{% for t in concernes %}{{ t.nom }}{% if not forloop.last %}, {% endif %}{% empty %}Aucun bénéficiaire désigné : choisissez des collaborateurs ou des postes.{% endfor %}</p>
+{% if objet.competence %}<p class="note">RG-7.8 — chaque participant dont l'acquis est validé atteint le niveau « {{ objet.niveau_vise.libelle }} » en {{ objet.competence|lower }}.</p>{% endif %}</div>

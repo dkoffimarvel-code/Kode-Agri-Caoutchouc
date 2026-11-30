@@ -1556,16 +1556,16 @@ class Ecrans(TestCase):
 
     def test_les_etats_sont_reserves_a_l_encadrement(self):
         etats = ('/rh/temps/', '/rh/soldes/', '/rh/calendrier/', '/rh/registre-absences/')
-        for login, attendu in (('labo', [403] * 4), ('compta', [403] * 4), ('production', [200, 200, 200, 403]),
+        for login, attendu in (('labo', [403] * 4), ('logistique', [403] * 4), ('production', [200, 200, 200, 403]),
                                ('rh', [200] * 4)):
             self.connecter(login)
             self.assertEqual(self.codes(*etats), attendu, login)
         dernier = f'{self.mois_dernier:%Y-%m}'
-        self.assertEqual(len(self.client.get('/rh/soldes/').context['lignes']), 9)
+        self.assertEqual(len(self.client.get('/rh/soldes/').context['lignes']), 10)       # dont la recrue du mois
         calendrier = self.client.get(f'/rh/calendrier/?mois={dernier}&service=Atelier').context
         self.assertEqual([(l['salarie'].nom, l['absences'] > 0) for l in calendrier['lignes']],
                          [('Adjoua Kouadio', True), ('Koffi Brou', False), ('Lassina Ouattara', True)])
-        self.assertEqual(len(self.client.get(f'/rh/calendrier/?mois={dernier}').context['lignes']), 9)
+        self.assertEqual(len(self.client.get(f'/rh/calendrier/?mois={dernier}').context['lignes']), 9)   # la recrue n'y était pas
         fin = self.ce_mois - timezone.timedelta(days=1)
         registre = self.client.get(f'/rh/registre-absences/?du={self.mois_dernier:%Y-%m-%d}&au={fin:%Y-%m-%d}')
         self.assertEqual({(l['demande'].salarie.nom, l['demande'].type_absence.code, l['justificatif']) for l in registre.context['lignes']},
@@ -1635,7 +1635,7 @@ class Ecrans(TestCase):
                      'Pointages à rapprocher d\'un employé', 'Feuilles de pointage à valider'}
         self.assertEqual(attendues - set(taches), set())
         self.assertEqual(self.codes(*(taches[t] for t in attendues)), [200] * 5)
-        rubriques, taches = menu('compta')                               # une salariée sans équipe : ses propres données
+        rubriques, taches = menu('logistique')                           # un salarié sans équipe : ses propres données
         self.assertEqual(rubriques, ['Feuilles de pointage', 'Pointages', 'Congés et absences', 'Mon espace'])
         self.assertEqual({t for t in taches if 'ointage' in t or 'congé' in t}, set())
         self.assertEqual(menu('labo')[0], [])                            # ni fiche, ni équipe

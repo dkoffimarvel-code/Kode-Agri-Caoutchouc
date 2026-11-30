@@ -619,7 +619,7 @@ class Ecrans(TestCase):
     def test_la_comptabilite_comptabilise_puis_rembourse(self):
         self.connecter('compta')
         formulaire = self.client.get('/e/notes-frais/nouveau/').context['form']
-        self.assertEqual(formulaire.fields['collaborateur'].queryset.count(), 9)             # elle saisit pour les collaborateurs
+        self.assertEqual(formulaire.fields['collaborateur'].queryset.count(), 10)            # elle saisit pour les collaborateurs
         n = self.note('APPROUVEE')                                       # le carburant du camion : 60 000 F
         apercu = self.client.get(f'/e/notes-frais/{n.pk}/').context['apercu']
         self.assertEqual((apercu['debit'], apercu['credit'], apercu['equilibree']), (60000, 60000, True))
@@ -669,7 +669,7 @@ class Ecrans(TestCase):
                           self.client.get(f'/e/notes-frais/{brouillon.pk}/').status_code,
                           self.client.get('/e/collaborateurs/').status_code), (200, 404, 403))
         self.connecter('rh')                                             # le service RH voit tout
-        self.assertEqual(self.client.get('/e/collaborateurs/').context['page_obj'].paginator.count, 9)
+        self.assertEqual(self.client.get('/e/collaborateurs/').context['page_obj'].paginator.count, 10)   # dont la recrue du mois
         self.assertEqual(self.client.get('/e/notes-frais/').context['page_obj'].paginator.count, 7)
         # La fiche tient le compte du collaborateur (§ 8.5) : ce qui lui reste dû et ses écritures, lettrées une fois payées.
         # Sur le compte des frais : la note de Serge reste due ; Awa a été remboursée de sa tournée, et les frais de sa

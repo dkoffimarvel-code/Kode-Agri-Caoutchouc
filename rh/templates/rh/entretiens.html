@@ -1,0 +1,18 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Registre des entretiens{% endblock %}
+{% block contenu %}
+<div class="entete"><div><h1>Registre des entretiens de carrière</h1><p class="sous-titre">Six mois après la prise de fonction, six mois plus tard, puis chaque année (RG-7.9).</p></div>
+<div class="actions">{% if rh %}<form method="post">{% csrf_token %}<input type="hidden" name="operation" value="preparer"><button class="btn primaire">Préparer les entretiens à venir</button></form>{% endif %}
+<a class="btn" href="{% url 'liste' 'entretiens' %}">Tous les entretiens</a></div></div>
+<h2>Arrivés à échéance sans être réalisés</h2>
+<div class="tableau"><table><thead><tr><th>Entretien</th><th>Collaborateur</th><th>Type</th><th>Échéance</th><th>Conduit par</th></tr></thead>
+{% for e in echus %}<tr><td>{% lien e %}</td><td>{{ e.salarie.nom }}</td><td>{{ e.get_type_display }}</td><td><span class="badge ko">{{ e.echeance|date:'d/m/Y' }}</span></td><td>{{ e.responsable.nom|default:'—' }}</td></tr>
+{% empty %}<tr><td colspan="5" class="vide">Aucun entretien en retard.</td></tr>{% endfor %}</table></div>
+<h2>À venir</h2>
+<div class="tableau"><table><thead><tr><th>Entretien</th><th>Collaborateur</th><th>Type</th><th>Échéance</th><th>Auto-évaluation</th></tr></thead>
+{% for e in a_venir %}<tr><td>{% lien e %}</td><td>{{ e.salarie.nom }}</td><td>{{ e.get_type_display }}</td><td>{{ e.echeance|date:'d/m/Y' }}</td><td>{% if e.auto_evaluation %}Remplie{% else %}En attente{% endif %}</td></tr>
+{% empty %}<tr><td colspan="5" class="vide">Aucun entretien préparé.</td></tr>{% endfor %}</table></div>
+<h2>Réalisés</h2>
+<div class="tableau"><table><thead><tr><th>Entretien</th><th>Collaborateur</th><th>Type</th><th>Réalisé le</th><th>Conduit par</th><th class="num">Note</th></tr></thead>
+{% for e in realises %}<tr><td>{% lien e %}</td><td>{{ e.salarie.nom }}</td><td>{{ e.get_type_display }}</td><td>{{ e.date_realisation|date:'d/m/Y' }}</td><td>{{ e.responsable.nom|default:'—' }}</td><td class="num">{{ e.note_globale|num }}</td></tr>
+{% empty %}<tr><td colspan="6" class="vide">Aucun entretien réalisé.</td></tr>{% endfor %}</table></div>
+{% endblock %}

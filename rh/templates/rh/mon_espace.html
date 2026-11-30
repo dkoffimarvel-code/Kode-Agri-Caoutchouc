@@ -30,5 +30,15 @@
 <div class="carte"><h2>Mes missions</h2>
 <table class="serre">{% for m in missions %}<tr><td><a href="{% url 'detail' 'missions' m.pk %}">{{ m.numero }}</a></td><td>{{ m.objet }}</td><td>{{ m.date_debut|date:'d/m/Y' }}</td><td>{% valeur m 'statut' %}</td></tr>
 {% empty %}<tr><td class="vide">Aucun ordre de mission.</td></tr>{% endfor %}</table></div></div>
+<div class="deux">
+<div class="carte"><h2>Mes entretiens de carrière</h2>
+<table class="serre">{% for e in entretiens %}<tr><td><a href="{% url 'detail' 'entretiens' e.pk %}">{{ e.get_type_display }}</a></td><td>{{ e.echeance|date:'d/m/Y' }}</td><td>{% valeur e 'statut' %}{% if e.statut == 'A_REALISER' and not e.auto_evaluation %} Auto-évaluation à remplir{% endif %}</td></tr>
+{% empty %}<tr><td class="vide">Aucun entretien prévu.</td></tr>{% endfor %}</table></div>
+<div class="carte"><h2>Mes formations</h2>
+<table class="serre">{% for f in formations %}<tr><td>{{ f.session.action.intitule }}</td><td>{{ f.session.date_debut|date:'d/m/Y' }}</td><td>{% valeur f 'resultat' %}</td></tr>
+{% empty %}<tr><td class="vide">Aucune formation.</td></tr>{% endfor %}</table></div></div>
+<div class="carte"><h2>Mes compétences</h2>
+<table class="serre">{% for competence, niveau in competences %}<tr><td>{{ competence.libelle }}</td><td>{{ niveau }}</td></tr>
+{% empty %}<tr><td class="vide">Aucune compétence évaluée.</td></tr>{% endfor %}</table></div>
 {% endif %}
 {% endblock %}

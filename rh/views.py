@@ -1,6 +1,7 @@
 """Pages du module 7 : espace personnel, suivi des temps, soldes de congés, calendrier de présence, registre, borne,
 états de la paie et des missions, bulletin imprimable."""
 import json
+import re
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
@@ -15,13 +16,16 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
 from core.crud import a_role
-from core.ecrans import BORNE
-from core.hierarchie import fiche, gestionnaire
+from core.ecrans import ADMIN, BORNE, DG
+from core.hierarchie import fiche, gestionnaire, perimetre
 from core.models import Usine
+from . import carriere
 from . import missions as ms
 from . import paie
+from . import recrutement as rc
 from . import services as s
-from .models import MOIS, DemandeAbsence, FeuillePointage, OrdreMission, PeriodePaie, Pointage, TypeAbsence, ajouter_mois
+from .models import (MOIS, ActionFormation, CompetenceSalarie, Contrat, DemandeAbsence, EntretienCarriere, FeuillePointage, OrdreMission,
+                     Participant, PeriodePaie, Pointage, SessionFormation, TypeAbsence, ajouter_mois)
 
 
 def _mois(request, defaut=None):
@@ -85,7 +89,19 @@ def mon_espace(request):
         'demandes': DemandeAbsence.objects.filter(salarie=moi).select_related('type_absence')[:8],
         'feuilles': FeuillePointage.objects.filter(salarie=moi)[:3],
         'bulletins': paie.bulletins_visibles(request.user).filter(salarie=moi, statut='VALIDE').select_related('periode')[:6],
-        'missions': OrdreMission.objects.filter(missionnaire=moi)[:5]})
+        'missions': OrdreMission.objects.filter(missionnaire=moi)[:5],
+        'entretiens': moi.entretiens.exclude(statut='ANNULE').order_by('-echeance')[:4],
+        'formations': moi.formations_suivies.exclude(session__statut='ANNULEE').select_related('session__action')
+        .order_by('-session__date_debut')[:6],
+        'competences': sorted(((h.competence, h.niveau) for h in _derniers_niveaux(moi)), key=lambda x: (x[0].famille, x[0].code))})
+
+
+def _derniers_niveaux(salarie):
+    """Le niveau le plus récent de chaque compétence du salarié."""
+    vus = {}
+    for h in CompetenceSalarie.objects.filter(salarie=salarie).select_related('competence', 'niveau').order_by('date', 'id'):
+        vus[h.competence_id] = h
+    return vus.values()
 
 
 # ---------------------------------------------------------------- États (§ 7.2.7)
@@ -257,6 +273,99 @@ def cout_missions(request):
                                                'contrôle de gestion.')
     du, au = _plage(request, ajouter_mois(s.aujourd_hui().replace(day=1), -11))
     return render(request, 'rh/cout_missions.html', {'du': du, 'au': au, **ms.cout_des_missions(du, au)})
+
+
+# ---------------------------------------------------------------- Recrutement, formation et carrière (§ 7.5.6, 7.6.5)
+
+def _rh_ou_direction(user):
+    return gestionnaire(user) or a_role(user, [DG, ADMIN])
+
+
+def _annee(request):
+    try:
+        return int(request.GET.get('annee') or '')
+    except ValueError:
+        return s.aujourd_hui().year
+
+
+@login_required
+def recrutement(request):
+    """Demandes de personnel par statut, pipeline par poste et par étape, délai moyen, registre des embauches et
+    périodes d'essai en cours."""
+    _exiger(_rh_ou_direction(request.user), 'Le tableau du recrutement est réservé au service RH et à la direction.')
+    return render(request, 'rh/recrutement.html', {
+        'par_statut': rc.demandes_par_statut(), 'pipeline': rc.pipeline(), 'delai': rc.delai_moyen(),
+        'embauches': rc.registre_des_embauches(), 'essais': rc.essais_en_cours()})
+
+
+@login_required
+def plan_formation(request):
+    """Plan de formation annuel, taux de réalisation, contributions et financements du FDFP."""
+    _exiger(_rh_ou_direction(request.user), 'Le bilan du plan de formation est réservé au service RH et à la direction.')
+    annee = _annee(request)
+    annees = sorted(set(ActionFormation.objects.values_list('annee', flat=True)) | {annee}, reverse=True)
+    return render(request, 'rh/plan_formation.html', {'annee': annee, 'annees': annees, 'plan': carriere.plan_de_formation(annee),
+                                                      'fdfp': carriere.suivi_fdfp(annee)})
+
+
+@login_required
+def suivi_formations(request):
+    """Présences et certificats de formation, par collaborateur."""
+    _exiger(_rh_ou_direction(request.user), 'Le suivi des formations est réservé au service RH et à la direction.')
+    annee = _annee(request)
+    participations = Participant.objects.filter(session__date_debut__year=annee).exclude(session__statut='ANNULEE') \
+        .select_related('salarie', 'session__action').order_by('salarie__nom', 'session__date_debut')
+    return render(request, 'rh/suivi_formations.html', {'annee': annee, 'participations': participations})
+
+
+@login_required
+def competences(request):
+    """Matrice des compétences par service ou par atelier (le site d'affectation) : l'équipe de chacun, tout le personnel
+    pour le service RH."""
+    _exiger(_rh_ou_direction(request.user) or s.encadre(request.user), 'La matrice des compétences est réservée à l\'encadrement.')
+    service, site = request.GET.get('service', ''), request.GET.get('usine', '')
+    usine = Usine.objects.filter(pk=site).first() if site.isdigit() else None
+    etat = carriere.matrice(service or None, usine)
+    if not _rh_ou_direction(request.user):
+        equipe = perimetre(request.user)
+        etat['lignes'] = [l for l in etat['lignes'] if l['salarie'].pk in equipe]
+    services = sorted(set(Contrat.objects.filter(statut='ACTIF').exclude(poste__service='').values_list('poste__service', flat=True)))
+    return render(request, 'rh/competences.html', {'service': service, 'services': services, 'usine': usine,
+                                                   'usines': Usine.objects.all(), **etat})
+
+
+@login_required
+def registre_entretiens(request):
+    """Registre des entretiens de carrière réalisés et de ceux arrivés à échéance (RG-7.9)."""
+    _exiger(_rh_ou_direction(request.user) or s.encadre(request.user), 'Le registre des entretiens est réservé à l\'encadrement.')
+    if request.method == 'POST':
+        _rh_requis(request.user)
+        messages.success(request, f'{carriere.generer_entretiens(request.user)} entretien(s) préparé(s).')
+        return redirect('rh-entretiens')
+    visibles = carriere.entretiens_visibles(request.user).select_related('salarie', 'responsable')
+    return render(request, 'rh/entretiens.html', {
+        'echus': carriere.entretiens_echus(request.user), 'rh': gestionnaire(request.user),
+        'a_venir': visibles.filter(statut='A_REALISER', echeance__gte=s.aujourd_hui()),
+        'realises': visibles.filter(statut='REALISE').order_by('-date_realisation')})
+
+
+@login_required
+def presences(request, pk):
+    """Relevé des présences d'une session de formation, séance par séance."""
+    _rh_requis(request.user)
+    session = get_object_or_404(SessionFormation, pk=pk)
+    if request.method == 'POST':
+        cases = {(int(m[1]), int(m[2])): True for m in map(re.compile(r'p-(\d+)-(\d+)').fullmatch, request.POST) if m}
+        try:
+            messages.success(request, carriere.relever_presences(session, request.user, cases))
+        except ValidationError as e:
+            _erreurs(request, e)
+        return redirect('detail', 'sessions-formation', session.pk)
+    seances, participants = list(session.seances.all()), list(session.participants.select_related('salarie'))
+    presents = set(session.seances.filter(presences__present=True).values_list('pk', 'presences__participant'))
+    return render(request, 'rh/presences.html', {
+        'session': session, 'seances': seances,
+        'grille': [(p, [(seance, (seance.pk, p.pk) in presents) for seance in seances]) for p in participants]})
 
 
 # ---------------------------------------------------------------- Borne de pointage (mode kiosque)

@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Count, Q, Sum
 from django.utils import timezone
@@ -1226,3 +1227,516 @@ def missions_sur(salarie, debut, fin):
     """Missions demandées ou accordées du salarié qui touchent la période, d'après leur retour effectif s'il est connu."""
     return OrdreMission.objects.filter(missionnaire=salarie, statut__in=OrdreMission.PREVUES, date_debut__lte=fin) \
         .filter(Q(date_retour__gte=debut) | Q(date_retour__isnull=True, date_fin__gte=debut))
+
+
+# ---------------------------------------------------------------- Recrutement (§ 7.5)
+
+class EtapeRecrutement(models.Model):
+    """Étape du pipeline des candidatures, dans l'ordre où elles se franchissent (§ 7.5.2). L'étape de la proposition
+    recueille les conditions de l'offre ; la décision finale — recrutée ou refusée — n'est pas une étape."""
+    ordre = models.PositiveSmallIntegerField('Ordre', unique=True)
+    libelle = models.CharField('Libellé', max_length=100)
+    proposition = models.BooleanField('Étape de la proposition d\'embauche', default=False,
+                                      help_text='Elle se franchit en faisant l\'offre : contrat, salaire, période d\'essai.')
+    actif = models.BooleanField('Active', default=True)
+
+    class Meta:
+        verbose_name = 'Étape de recrutement'
+        verbose_name_plural = 'Étapes de recrutement'
+        ordering = ['ordre']
+
+    def __str__(self):
+        return self.libelle
+
+    def clean(self):
+        if self.proposition and EtapeRecrutement.objects.filter(proposition=True).exclude(pk=self.pk).exists():
+            raise ValidationError({'proposition': 'Une seule étape porte la proposition d\'embauche.'})
+
+
+class DemandePersonnel(Document):
+    """Écran 7.5.1 — demande de personnel : le besoin d'un responsable, validé par sa hiérarchie, le service RH et, pour
+    une création de poste ou au-delà du seuil budgétaire, la direction (RG-7.6). Approuvée, elle ouvre le poste."""
+    SOUCHE = 'DPE'
+    MOTIFS = [('REMPLACEMENT', 'Remplacement d\'un départ'), ('MOBILITE', 'Remplacement après une mobilité interne'),
+              ('CREATION', 'Création de poste')]
+    STATUTS = [('BROUILLON', 'Brouillon'), ('SOUMISE', 'À valider par la hiérarchie'), ('VALIDATION_RH', 'À valider par le service RH'),
+               ('VALIDATION_DG', 'À valider par la direction'), ('APPROUVEE', 'Approuvée — poste à ouvrir'),
+               ('OUVERTE', 'Poste ouvert'), ('POURVUE', 'Pourvue'), ('REFUSEE', 'Refusée'), ('ANNULEE', 'Annulée')]
+    EN_ATTENTE = ('SOUMISE', 'VALIDATION_RH', 'VALIDATION_DG')
+    demandeur = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='demandes_personnel', limit_choices_to=SALARIES,
+                                  verbose_name='Demandeur', help_text='Responsable hiérarchique ou chef de service à l\'origine du besoin.')
+    motif = models.CharField('Motif', max_length=12, choices=MOTIFS, default='REMPLACEMENT')
+    remplace = models.ForeignKey(Tiers, null=True, blank=True, on_delete=models.PROTECT, related_name='+', limit_choices_to=SALARIES,
+                                 verbose_name='Salarié remplacé')
+    poste = models.ForeignKey(Poste, null=True, blank=True, on_delete=models.PROTECT, related_name='demandes_personnel',
+                              verbose_name='Poste', help_text='Vide pour une création : le poste est créé au paramétrage à son ouverture.')
+    intitule = models.CharField('Intitulé du poste à créer', max_length=100, blank=True)
+    categorie = models.ForeignKey(CategoriePro, on_delete=models.PROTECT, related_name='+', verbose_name='Catégorie professionnelle visée')
+    service = models.CharField('Atelier ou service', max_length=100, blank=True)
+    usine = models.ForeignKey(Usine, null=True, blank=True, on_delete=models.PROTECT, related_name='+', verbose_name='Site')
+    centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                    limit_choices_to={'type__in': ('PRINCIPAL', 'INDIRECT')}, verbose_name='Ligne budgétaire',
+                                    help_text='Compte analytique qui portera la masse salariale du poste.')
+    horaire = models.ForeignKey(Horaire, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                limit_choices_to={'actif': True}, verbose_name='Horaire théorique',
+                                help_text='Vide : le poste n\'est pas soumis au pointage.')
+    effectif = models.PositiveSmallIntegerField('Nombre de postes', default=1)
+    salaire_mensuel = models.DecimalField('Rémunération mensuelle prévue, par poste', max_digits=14, decimal_places=2)
+    type_contrat = models.CharField('Type de contrat', max_length=3, choices=Contrat.TYPES, default='CDI')
+    duree_cdd_mois = models.PositiveSmallIntegerField('Durée du CDD (mois)', null=True, blank=True)
+    date_souhaitee = models.DateField('Prise de fonction souhaitée')
+    justification = models.TextField('Justification du besoin')
+    profil = models.TextField('Profil recherché', blank=True, help_text='Le texte de l\'offre d\'emploi.')
+    statut = models.CharField('Statut', max_length=13, choices=STATUTS, default='BROUILLON', editable=False)
+    date_soumission = models.DateField('Soumise le', null=True, editable=False)
+    saisie_par = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+', editable=False,
+                                   verbose_name='Saisie par')
+    approbateur = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+', editable=False,
+                                    verbose_name='Validée par la hiérarchie')
+    valideur_rh = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+', editable=False,
+                                    verbose_name='Validée par le service RH')
+    valideur_dg = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+', editable=False,
+                                    verbose_name='Validée par la direction')
+    motif_refus = models.CharField('Motif du refus ou de l\'annulation', max_length=200, blank=True, editable=False)
+    ouverte_le = models.DateField('Poste ouvert le', null=True, editable=False)
+    pourvue_le = models.DateField('Pourvue le', null=True, editable=False)
+
+    class Meta:
+        verbose_name = 'Demande de personnel'
+        verbose_name_plural = 'Demandes de personnel'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f'{self.numero} — {self.intitule_poste()}'
+
+    def clean(self):
+        erreurs = {}
+        if self.effectif is not None and self.effectif < 1:
+            erreurs['effectif'] = 'L\'effectif demandé est d\'au moins une personne.'
+        if self.salaire_mensuel is not None and self.salaire_mensuel <= 0:
+            erreurs['salaire_mensuel'] = 'Indiquez le salaire mensuel prévu.'
+        if self.motif != 'CREATION' and not self.poste_id:
+            erreurs['poste'] = 'Un remplacement porte sur un poste existant : choisissez-le.'
+        if self.motif == 'CREATION' and not self.poste_id and not self.intitule.strip():
+            erreurs['intitule'] = 'Donnez l\'intitulé du poste à créer.'
+        if self.type_contrat == 'CDD' and not self.duree_cdd_mois:
+            erreurs['duree_cdd_mois'] = 'Indiquez la durée prévue du contrat à durée déterminée.'
+        if erreurs:
+            raise ValidationError(erreurs)
+
+    def intitule_poste(self):
+        return self.poste.intitule if self.poste_id else self.intitule
+    intitule_poste.short_description = 'Poste'
+
+    def masse_salariale(self):
+        """Masse salariale annuelle associée : la base du seuil de validation par la direction (RG-7.6)."""
+        return self.effectif * self.salaire_mensuel * 12
+    masse_salariale.short_description = 'Masse salariale annuelle'
+
+    def recrutes(self):
+        return self.candidatures.filter(statut='RECRUTEE').count()
+    recrutes.short_description = 'Recrutés'
+
+    def a_pourvoir(self):
+        return self.effectif - self.recrutes()
+    a_pourvoir.short_description = 'Postes à pourvoir'
+
+
+class Candidature(Document):
+    """Écran 7.5.2 — candidature à un poste ouvert : elle franchit les étapes du pipeline jusqu'à la décision."""
+    SOUCHE = 'CAN'
+    ORIGINES = [('SITE', 'Site carrière'), ('SPONTANEE', 'Candidature spontanée'), ('COOPTATION', 'Cooptation'),
+                ('COURRIEL', 'Courriel'), ('INTERNE', 'Mobilité interne'), ('AUTRE', 'Autre')]
+    STATUTS = [('EN_COURS', 'En cours'), ('RECRUTEE', 'Recrutée'), ('REFUSEE', 'Refusée'), ('DESISTEMENT', 'Désistement')]
+    MOTIFS_REFUS = [('PROFIL', 'Profil inadapté'), ('EXPERIENCE', 'Expérience insuffisante'),
+                    ('ENTRETIEN', 'Entretien non concluant'), ('EPREUVE', 'Épreuve non réussie'),
+                    ('PRETENTIONS', 'Prétentions salariales'), ('POSTE_POURVU', 'Poste pourvu'), ('AUTRE', 'Autre motif')]
+    demande = models.ForeignKey(DemandePersonnel, on_delete=models.PROTECT, related_name='candidatures', verbose_name='Poste visé',
+                                limit_choices_to={'statut': 'OUVERTE'})
+    nom = models.CharField('Nom et prénoms', max_length=150)
+    sexe = models.CharField('Sexe', max_length=1, blank=True, choices=[('F', 'Féminin'), ('M', 'Masculin')])
+    date_naissance = models.DateField('Date de naissance', null=True, blank=True)
+    telephone = models.CharField('Téléphone', max_length=30, blank=True)
+    email = models.EmailField('Adresse électronique', blank=True)
+    localite = models.CharField('Lieu de résidence', max_length=100, blank=True)
+    situation_matrimoniale = models.CharField('Situation de famille', max_length=11, blank=True,
+                                              choices=Tiers._meta.get_field('situation_matrimoniale').choices)
+    enfants_a_charge = models.PositiveSmallIntegerField('Enfants à charge', default=0)
+    origine = models.CharField('Origine', max_length=10, choices=ORIGINES, default='SPONTANEE')
+    coopte_par = models.ForeignKey(Tiers, null=True, blank=True, on_delete=models.SET_NULL, related_name='+',
+                                   limit_choices_to=SALARIES, verbose_name='Coopté par')
+    date_reception = models.DateField('Reçue le')
+    etape = models.ForeignKey(EtapeRecrutement, on_delete=models.PROTECT, related_name='candidatures', editable=False,
+                              verbose_name='Étape')
+    statut = models.CharField('Statut', max_length=11, choices=STATUTS, default='EN_COURS', editable=False)
+    motif_refus = models.CharField('Motif de refus', max_length=12, choices=MOTIFS_REFUS, blank=True, editable=False)
+    motif_precision = models.CharField('Précision', max_length=200, blank=True, editable=False)
+    # Proposition et décision d'embauche (§ 7.5.3)
+    type_contrat = models.CharField('Contrat proposé', max_length=3, choices=Contrat.TYPES, blank=True, editable=False)
+    date_fin_cdd = models.DateField('Terme du CDD', null=True, editable=False)
+    mode_remuneration = models.CharField('Rémunération proposée', max_length=8, choices=Contrat.MODES, blank=True, editable=False)
+    salaire_propose = models.DecimalField('Salaire proposé', max_digits=14, decimal_places=2, null=True, editable=False,
+                                          help_text='Mensuel, ou taux de l\'heure pour une rémunération horaire.')
+    essai_mois = models.PositiveSmallIntegerField('Période d\'essai (mois)', null=True, editable=False)
+    date_prise_fonction = models.DateField('Prise de fonction', null=True, editable=False)
+    salarie = models.OneToOneField(Tiers, null=True, on_delete=models.PROTECT, related_name='candidature', editable=False,
+                                   verbose_name='Fiche employé')
+
+    class Meta:
+        verbose_name = 'Candidature'
+        verbose_name_plural = 'Candidatures'
+        ordering = ['-date_reception', '-id']
+
+    def save(self, *args, **kwargs):
+        if not self.etape_id:                         # une candidature reçue entre à la première étape
+            self.etape = EtapeRecrutement.objects.filter(actif=True).first()
+        super().save(*args, **kwargs)
+
+    def clean(self):
+        if self.demande_id and self.statut == 'EN_COURS' and self.demande.statut != 'OUVERTE':
+            raise ValidationError({'demande': 'Une candidature se rattache à un poste ouvert : la demande de personnel doit être '
+                                              'approuvée et le poste ouvert (RG-7.6).'})
+
+    def note_moyenne(self):
+        notes = [e.note for e in self.evaluations.all()]
+        return (sum(notes) / len(notes)).quantize(Decimal('0.1')) if notes else None
+    note_moyenne.short_description = 'Note moyenne (sur 20)'
+
+
+class EvaluationCandidat(models.Model):
+    """Entretien ou épreuve : la grille partagée des évaluateurs, avec leur note et leur avis motivé."""
+    TYPES = [('TELEPHONIQUE', 'Entretien téléphonique'), ('PHYSIQUE', 'Entretien'), ('EPREUVE', 'Test ou mise en situation')]
+    candidature = models.ForeignKey(Candidature, on_delete=models.CASCADE, related_name='evaluations')
+    date = models.DateField('Date')
+    type = models.CharField('Type', max_length=12, choices=TYPES, default='PHYSIQUE')
+    evaluateur = models.CharField('Évaluateur', max_length=100)
+    note = models.DecimalField('Note sur 20', max_digits=4, decimal_places=1,
+                               validators=[MinValueValidator(0), MaxValueValidator(20)])
+    avis = models.TextField('Avis motivé')
+
+    class Meta:
+        verbose_name = 'Évaluation'
+        ordering = ['date', 'id']
+
+
+class PriseDeFonction(models.Model):
+    """§ 7.5.4 — l'arrivée du collaborateur recruté : ses démarches d'embauche et son intégration. Elle reste incomplète
+    tant que le certificat d'aptitude de la visite médicale n'est pas au dossier (RG-7.7)."""
+    candidature = models.OneToOneField(Candidature, on_delete=models.PROTECT, related_name='prise_de_fonction', editable=False)
+    salarie = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='prises_de_fonction', editable=False,
+                                verbose_name='Collaborateur')
+    contrat = models.ForeignKey(Contrat, on_delete=models.PROTECT, related_name='+', editable=False, verbose_name='Contrat')
+    date_prise_fonction = models.DateField('Prise de fonction', editable=False)
+    declaration_cnps = models.DateField('Déclaration à la CNPS (formulaire D1) faite le', null=True, blank=True)
+    visite_medicale = models.DateField('Visite médicale d\'embauche passée le', null=True, blank=True,
+                                       help_text='Avant la fin de la période d\'essai ; joignez le certificat d\'aptitude.')
+    materiel = models.BooleanField('Matériel remis', default=False)
+    acces = models.BooleanField('Accès aux applications ouverts', default=False)
+    referent = models.ForeignKey(Tiers, null=True, blank=True, on_delete=models.SET_NULL, related_name='+', limit_choices_to=SALARIES,
+                                 verbose_name='Référent d\'intégration')
+    plan_integration = models.TextField('Plan d\'intégration', blank=True, help_text='Parcours d\'accueil et premiers points d\'étape.')
+
+    class Meta:
+        verbose_name = 'Prise de fonction'
+        verbose_name_plural = 'Prises de fonction'
+        ordering = ['-date_prise_fonction', '-id']
+
+    def __str__(self):
+        return f'{self.salarie.nom} — {self.date_prise_fonction:%d/%m/%Y}'
+
+    def clean(self):
+        fin = self.contrat.fin_essai if self.contrat_id else None
+        if self.visite_medicale and fin and self.visite_medicale > fin:
+            raise ValidationError({'visite_medicale': f'La visite médicale d\'embauche a lieu avant la fin de la période d\'essai, '
+                                                      f'le {fin:%d/%m/%Y} (RG-7.7).'})
+
+    def echeance_cnps(self):
+        from core.models import param
+        return self.date_prise_fonction + timedelta(days=int(param('RECRUTEMENT_DELAI_CNPS')))
+    echeance_cnps.short_description = 'Déclaration CNPS due le'
+
+    def certificat(self):
+        return PieceJointe.de(self).filter(type_piece='CERTIFICAT').exists()
+    certificat.short_description = 'Certificat d\'aptitude au dossier'
+
+    def manquants(self):
+        """Démarches restant à accomplir, dans l'ordre du dossier."""
+        etapes = [('Contrat en vigueur', self.contrat.statut != 'BROUILLON'), ('Déclaration CNPS', self.declaration_cnps),
+                  ('Visite médicale d\'embauche', self.visite_medicale), ('Certificat d\'aptitude', self.certificat()),
+                  ('Référent d\'intégration', self.referent_id)]
+        return [libelle for libelle, fait in etapes if not fait]
+
+    def complete(self):
+        return not self.manquants()
+    complete.short_description = 'Complète'
+
+    def alertes(self):
+        """Échéances dépassées ou proches : la déclaration CNPS, dans les huit jours ; la visite médicale, avant la fin
+        de la période d'essai (RG-7.7)."""
+        from core.models import param
+        from .services import aujourd_hui
+        jour, liste = aujourd_hui(), []
+        if not self.declaration_cnps and jour > self.echeance_cnps():
+            liste.append(f'Déclaration CNPS en retard (due le {self.echeance_cnps():%d/%m/%Y})')
+        fin = self.contrat.fin_essai
+        if fin and not self.visite_medicale:
+            if jour > fin:
+                liste.append(f'Visite médicale non passée : la période d\'essai a pris fin le {fin:%d/%m/%Y}')
+            elif jour >= fin - timedelta(days=int(param('RECRUTEMENT_ALERTE_ESSAI'))):
+                liste.append(f'Visite médicale à passer avant la fin de l\'essai, le {fin:%d/%m/%Y}')
+        return liste
+
+
+# ---------------------------------------------------------------- Formation et suivi de carrière (§ 7.6)
+
+class Competence(models.Model):
+    """Référentiel de compétences, par famille de métiers (§ 7.6.3) : il sert aux entretiens, aux formations et à
+    l'évaluation des candidats."""
+    TYPES = [('TECHNIQUE', 'Savoir-faire technique'), ('SECURITE', 'Sécurité et habilitation'), ('GESTION', 'Gestion et encadrement'),
+             ('COMPORTEMENT', 'Savoir-être')]
+    code = models.CharField('Code', max_length=20, unique=True)
+    libelle = models.CharField('Libellé', max_length=120)
+    famille = models.CharField('Famille de métiers', max_length=60, help_text='Atelier, Collecte, Logistique, Administration…')
+    type = models.CharField('Type', max_length=12, choices=TYPES, default='TECHNIQUE')
+    actif = models.BooleanField('Active', default=True)
+
+    class Meta:
+        verbose_name = 'Compétence'
+        verbose_name_plural = 'Compétences'
+        ordering = ['famille', 'code']
+
+    def __str__(self):
+        return self.libelle
+
+
+class NiveauCompetence(models.Model):
+    """Échelle des niveaux de compétence, du plus faible au plus élevé."""
+    rang = models.PositiveSmallIntegerField('Rang', unique=True)
+    libelle = models.CharField('Libellé', max_length=60)
+
+    class Meta:
+        verbose_name = 'Niveau de compétence'
+        verbose_name_plural = 'Niveaux de compétence'
+        ordering = ['rang']
+
+    def __str__(self):
+        return f'{self.rang} — {self.libelle}'
+
+
+class ActionFormation(models.Model):
+    """§ 7.6.1 — une action du plan de formation : son origine, ses bénéficiaires, son coût et son financement."""
+    ORIGINES = [('ENTRETIEN', 'Entretien de carrière'), ('RESPONSABLE', 'Demande du responsable'),
+                ('REGLEMENTAIRE', 'Obligation réglementaire ou de sécurité')]
+    TYPES = [('INTERNE', 'Interne'), ('EXTERNE', 'Externe'), ('CERTIFIANTE', 'Certifiante'), ('SECURITE', 'Sécurité ou habilitation')]
+    TRIMESTRES = [(1, '1er trimestre'), (2, '2e trimestre'), (3, '3e trimestre'), (4, '4e trimestre')]
+    annee = models.PositiveSmallIntegerField('Année du plan')
+    intitule = models.CharField('Intitulé', max_length=150)
+    origine = models.CharField('Origine du besoin', max_length=13, choices=ORIGINES, default='RESPONSABLE')
+    type = models.CharField('Type de formation', max_length=11, choices=TYPES, default='INTERNE')
+    competence = models.ForeignKey(Competence, null=True, blank=True, on_delete=models.PROTECT, related_name='actions',
+                                   verbose_name='Compétence développée')
+    niveau_vise = models.ForeignKey(NiveauCompetence, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                    verbose_name='Niveau visé', help_text='Atteint par chaque participant dont l\'acquis est validé (RG-7.8).')
+    beneficiaires = models.ManyToManyField(Tiers, blank=True, related_name='actions_formation', limit_choices_to=SALARIES,
+                                           verbose_name='Bénéficiaires désignés')
+    postes = models.ManyToManyField(Poste, blank=True, related_name='actions_formation', verbose_name='Postes concernés',
+                                    help_text='Tous les titulaires de ces postes : les opérateurs d\'atelier, par exemple.')
+    entretien = models.ForeignKey('EntretienCarriere', null=True, blank=True, on_delete=models.SET_NULL, related_name='formations',
+                                  verbose_name='Entretien à l\'origine')
+    trimestre = models.PositiveSmallIntegerField('Période prévue', choices=TRIMESTRES, null=True, blank=True)
+    cout_prevu = models.DecimalField('Coût prévu', max_digits=14, decimal_places=2, default=ZERO)
+    centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                    limit_choices_to={'type__in': ('PRINCIPAL', 'INDIRECT')}, verbose_name='Compte analytique')
+    eligible_fdfp = models.BooleanField('Éligible au financement du FDFP', default=False)
+    dossier_fdfp = models.CharField('Référence du dossier FDFP', max_length=40, blank=True)
+    financement_demande = models.DecimalField('Financement demandé au FDFP', max_digits=14, decimal_places=2, default=ZERO)
+    financement_obtenu = models.DecimalField('Financement obtenu du FDFP', max_digits=14, decimal_places=2, default=ZERO)
+    annulee = models.BooleanField('Annulée', default=False)
+
+    class Meta:
+        verbose_name = 'Action de formation'
+        verbose_name_plural = 'Plan de formation'
+        ordering = ['-annee', 'trimestre', 'intitule']
+
+    def __str__(self):
+        return f'{self.intitule} ({self.annee})'
+
+    def clean(self):
+        erreurs = {}
+        if self.financement_obtenu and not self.eligible_fdfp:
+            erreurs['financement_obtenu'] = 'Seule une action éligible au FDFP en reçoit un financement.'
+        if (self.niveau_vise_id is None) != (self.competence_id is None):
+            erreurs['niveau_vise'] = 'Une compétence développée va avec le niveau visé, et réciproquement.'
+        if erreurs:
+            raise ValidationError(erreurs)
+
+    def realisee(self):
+        return self.sessions.filter(statut='VALIDEE').exists()
+    realisee.short_description = 'Réalisée'
+
+    def cout_reel(self):
+        return sum((x.cout for x in self.sessions.exclude(statut='ANNULEE')), ZERO)
+    cout_reel.short_description = 'Coût réel'
+
+
+class SessionFormation(Document):
+    """Écran 7.6.2 — une session de l'action : organisme, dates, séances, participants et leur résultat. Sa validation
+    met à jour les compétences des participants dont l'acquis est validé (RG-7.8)."""
+    SOUCHE = 'SFO'
+    STATUTS = [('PLANIFIEE', 'Planifiée'), ('VALIDEE', 'Validée'), ('ANNULEE', 'Annulée')]
+    action = models.ForeignKey(ActionFormation, on_delete=models.PROTECT, related_name='sessions', verbose_name='Action du plan',
+                               limit_choices_to={'annulee': False})
+    organisme = models.CharField('Organisme', max_length=120, help_text='Prestataire externe, ou « Interne ».')
+    formateur = models.CharField('Formateur', max_length=100, blank=True)
+    lieu = models.CharField('Lieu', max_length=100, blank=True)
+    date_debut = models.DateField('Du')
+    date_fin = models.DateField('Au')
+    duree_heures = models.DecimalField('Durée (heures)', max_digits=6, decimal_places=1)
+    cout = models.DecimalField('Coût réel', max_digits=14, decimal_places=2, default=ZERO)
+    statut = models.CharField('Statut', max_length=9, choices=STATUTS, default='PLANIFIEE', editable=False)
+    validee_par = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+', editable=False,
+                                    verbose_name='Validée par')
+
+    class Meta:
+        verbose_name = 'Session de formation'
+        verbose_name_plural = 'Sessions de formation'
+        ordering = ['-date_debut', '-id']
+
+    def date_numerotation(self):
+        return self.date_debut
+
+    def clean(self):
+        if self.date_debut and self.date_fin and self.date_fin < self.date_debut:
+            raise ValidationError({'date_fin': 'La session ne peut pas finir avant d\'avoir commencé.'})
+
+
+class SeanceFormation(models.Model):
+    session = models.ForeignKey(SessionFormation, on_delete=models.CASCADE, related_name='seances')
+    date = models.DateField('Date')
+    heures = models.DecimalField('Heures', max_digits=4, decimal_places=1)
+
+    class Meta:
+        verbose_name = 'Séance'
+        ordering = ['date']
+        unique_together = [('session', 'date')]
+
+    def __str__(self):
+        return f'{self.date:%d/%m/%Y}'
+
+    def clean(self):
+        session = self.session
+        if self.date and not session.date_debut <= self.date <= session.date_fin:
+            raise ValidationError({'date': f'La séance a lieu pendant la session, du {session.date_debut:%d/%m/%Y} au '
+                                           f'{session.date_fin:%d/%m/%Y}.'})
+
+
+class Participant(models.Model):
+    """Un participant de la session : sa présence séance par séance, son évaluation à chaud, son résultat."""
+    RESULTATS = [('ATTENTE', 'En attente'), ('VALIDE', 'Validé'), ('NON_ACQUIS', 'Non acquis')]
+    session = models.ForeignKey(SessionFormation, on_delete=models.CASCADE, related_name='participants')
+    salarie = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='formations_suivies', limit_choices_to=SALARIES,
+                                verbose_name='Participant')
+    resultat = models.CharField('Résultat', max_length=10, choices=RESULTATS, default='ATTENTE')
+    satisfaction = models.PositiveSmallIntegerField('Satisfaction (1 à 5)', null=True, blank=True,
+                                                    validators=[MinValueValidator(1), MaxValueValidator(5)])
+    quiz = models.DecimalField('Quiz de validation (sur 20)', max_digits=4, decimal_places=1, null=True, blank=True,
+                               validators=[MinValueValidator(0), MaxValueValidator(20)])
+    attestation = models.CharField('Certificat ou attestation', max_length=80, blank=True,
+                                   help_text='Référence du document délivré, joint à la session.')
+
+    class Meta:
+        verbose_name = 'Participant'
+        ordering = ['salarie__nom']
+        unique_together = [('session', 'salarie')]
+
+    def __str__(self):
+        return f'{self.salarie.nom} — {self.session}'
+
+    def assiduite(self):
+        """(séances suivies, séances de la session)."""
+        return self.presences.filter(present=True).count(), self.session.seances.count()
+
+    def presence(self):
+        suivies, seances = self.assiduite()
+        return f'{suivies} / {seances}' if seances else '—'
+    presence.short_description = 'Séances suivies'
+
+
+class Presence(models.Model):
+    seance = models.ForeignKey(SeanceFormation, on_delete=models.CASCADE, related_name='presences')
+    participant = models.ForeignKey(Participant, on_delete=models.CASCADE, related_name='presences')
+    present = models.BooleanField('Présent', default=False)
+
+    class Meta:
+        unique_together = [('seance', 'participant')]
+
+
+class EntretienCarriere(Document):
+    """Écran 7.6.3 — entretien de carrière : auto-évaluation du collaborateur, évaluation de son responsable, niveaux
+    de compétence, objectifs et formations. Six mois après la prise de fonction, six mois plus tard, puis chaque année
+    (RG-7.9)."""
+    SOUCHE = 'ENT'
+    TYPES = [('SIX_MOIS', 'Premier entretien — six mois'), ('UN_AN', 'Second entretien — un an'), ('ANNUEL', 'Entretien annuel')]
+    STATUTS = [('A_REALISER', 'À réaliser'), ('REALISE', 'Réalisé'), ('ANNULE', 'Annulé')]
+    salarie = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='entretiens', limit_choices_to=SALARIES,
+                                verbose_name='Collaborateur')
+    rang = models.PositiveSmallIntegerField('Rang', editable=False)
+    type = models.CharField('Type', max_length=8, choices=TYPES, editable=False)
+    echeance = models.DateField('Échéance', editable=False)
+    responsable = models.ForeignKey(Tiers, null=True, blank=True, on_delete=models.SET_NULL, related_name='+', limit_choices_to=SALARIES,
+                                    verbose_name='Conduit par')
+    auto_evaluation = models.TextField('Auto-évaluation', blank=True, editable=False)
+    evaluation = models.TextField('Évaluation du responsable', blank=True)
+    note_globale = models.DecimalField('Note globale', max_digits=3, decimal_places=1, null=True, blank=True)
+    objectifs = models.TextField('Objectifs et plan de développement', blank=True)
+    date_realisation = models.DateField('Réalisé le', null=True, editable=False)
+    statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='A_REALISER', editable=False)
+
+    class Meta:
+        verbose_name = 'Entretien de carrière'
+        verbose_name_plural = 'Entretiens de carrière'
+        ordering = ['echeance', 'id']
+        unique_together = [('salarie', 'rang')]
+
+    def date_numerotation(self):
+        return self.echeance
+
+    def clean(self):
+        from core.models import param
+        echelle = param('ENTRETIEN_ECHELLE')
+        if self.note_globale is not None and not 0 <= self.note_globale <= echelle:
+            raise ValidationError({'note_globale': f'La note globale se donne de 0 à {echelle:.0f}.'})
+
+
+class EvaluationCompetence(models.Model):
+    """Niveau atteint pour une compétence, évalué pendant l'entretien : il met à jour la fiche de compétences."""
+    entretien = models.ForeignKey(EntretienCarriere, on_delete=models.CASCADE, related_name='competences')
+    competence = models.ForeignKey(Competence, on_delete=models.PROTECT, related_name='+', limit_choices_to={'actif': True},
+                                   verbose_name='Compétence')
+    niveau = models.ForeignKey(NiveauCompetence, on_delete=models.PROTECT, related_name='+', verbose_name='Niveau atteint')
+    commentaire = models.CharField('Commentaire', max_length=200, blank=True)
+
+    class Meta:
+        verbose_name = 'Compétence évaluée'
+        ordering = ['competence__famille', 'competence__code']
+        unique_together = [('entretien', 'competence')]
+
+
+class CompetenceSalarie(models.Model):
+    """Historique des niveaux de compétence d'un collaborateur : le plus récent fait foi (fiche de compétences)."""
+    ORIGINES = [('FORMATION', 'Formation validée'), ('ENTRETIEN', 'Entretien de carrière'), ('SAISIE', 'Saisie du service RH')]
+    salarie = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='competences', limit_choices_to=SALARIES,
+                                verbose_name='Collaborateur')
+    competence = models.ForeignKey(Competence, on_delete=models.PROTECT, related_name='niveaux', verbose_name='Compétence')
+    niveau = models.ForeignKey(NiveauCompetence, on_delete=models.PROTECT, related_name='+', verbose_name='Niveau')
+    date = models.DateField('Date')
+    origine = models.CharField('Origine', max_length=9, choices=ORIGINES, default='SAISIE')
+    session = models.ForeignKey(SessionFormation, null=True, blank=True, on_delete=models.SET_NULL, related_name='+',
+                                verbose_name='Session')
+    entretien = models.ForeignKey(EntretienCarriere, null=True, blank=True, on_delete=models.SET_NULL, related_name='+',
+                                  verbose_name='Entretien')
+
+    class Meta:
+        verbose_name = 'Niveau de compétence du collaborateur'
+        verbose_name_plural = 'Fiche de compétences'
+        ordering = ['-date', '-id']

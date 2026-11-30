@@ -1,0 +1,23 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Tableau du recrutement{% endblock %}
+{% block contenu %}
+<div class="entete"><div><h1>Tableau du recrutement</h1><p class="sous-titre">Demandes de personnel en cours, pipeline des candidatures, délai de recrutement, embauches et périodes d'essai.</p></div>
+<div class="actions"><a class="btn" href="{% url 'liste' 'demandes-personnel' %}">Demandes de personnel</a><a class="btn" href="{% url 'liste' 'candidatures' %}">Candidatures</a></div></div>
+<div class="kpis"><div class="kpi"><div class="v">{{ par_statut.EN_ATTENTE }}</div><div class="l">Demandes à valider</div></div>
+<div class="kpi"><div class="v">{{ par_statut.APPROUVEE }}</div><div class="l">Approuvées, postes à ouvrir</div></div>
+<div class="kpi"><div class="v">{{ par_statut.OUVERTE }}</div><div class="l">Postes ouverts</div></div>
+<div class="kpi"><div class="v">{% if delai is not None %}{{ delai }} j{% else %}—{% endif %}</div><div class="l">Délai moyen de recrutement</div></div></div>
+<h2>Pipeline des candidatures</h2>
+<div class="tableau"><table><thead><tr><th>Poste</th><th>Demande</th>{% for etape, n in pipeline.0.etapes %}<th class="num">{{ etape.libelle }}</th>{% endfor %}<th class="num">Recrutés</th><th class="num">Refusés</th></tr></thead>
+{% for l in pipeline %}<tr><td>{{ l.demande.intitule_poste }}</td><td>{% lien l.demande %}</td>{% for etape, n in l.etapes %}<td class="num">{{ n|default:'—' }}</td>{% endfor %}<td class="num">{{ l.recrutees }}</td><td class="num">{{ l.refusees }}</td></tr>
+{% empty %}<tr><td colspan="9" class="vide">Aucun poste ouvert.</td></tr>{% endfor %}</table></div>
+<p class="note">Délai moyen de recrutement : de la soumission de la demande de personnel à la prise de fonction.</p>
+<h2>Registre des embauches</h2>
+<div class="tableau"><table><thead><tr><th>Collaborateur</th><th>Poste</th><th>Prise de fonction</th><th>Contrat</th><th>Dossier</th><th>Alertes</th></tr></thead>
+{% for e in embauches %}<tr><td><a href="{% url 'detail' 'prises-de-fonction' e.prise.pk %}">{{ e.prise.salarie.nom }}</a></td><td>{{ e.prise.contrat.poste.intitule }}</td><td>{{ e.prise.date_prise_fonction|date:'d/m/Y' }}</td><td>{% lien e.prise.contrat %}</td>
+<td>{% if e.complete %}<span class="badge ok">Complet</span>{% else %}<span class="badge ko">Incomplet</span> {{ e.manquants|join:', ' }}{% endif %}</td><td>{{ e.alertes|join:' · '|default:'—' }}</td></tr>
+{% empty %}<tr><td colspan="6" class="vide">Aucune embauche enregistrée.</td></tr>{% endfor %}</table></div>
+<h2>Périodes d'essai en cours</h2>
+<div class="tableau"><table><thead><tr><th>Collaborateur</th><th>Poste</th><th>Fin de l'essai</th><th class="num">Jours restants</th><th>Visite médicale</th></tr></thead>
+{% for e in essais %}<tr><td>{{ e.contrat.salarie.nom }}</td><td>{{ e.contrat.poste.intitule }}</td><td>{{ e.fin|date:'d/m/Y' }}</td><td class="num">{{ e.jours_restants }}</td><td>{% if e.visite %}<span class="badge ok">Apte</span>{% else %}<span class="badge ko">À passer</span>{% endif %}</td></tr>
+{% empty %}<tr><td colspan="5" class="vide">Aucune période d'essai en cours.</td></tr>{% endfor %}</table></div>
+{% endblock %}

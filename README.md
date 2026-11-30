@@ -12,13 +12,13 @@ planteur au conteneur embarqué et à sa traduction comptable :
 | Module 4 — Production et qualité | OF de mélange, de production et d'essai, paniers, colis sérialisés de 1 260 kg, consommation au DRC de référence et magasin « Écart DRC », laboratoire et classement TSR10 / TSR20 / OFFSPECS, déclassement, reconditionnement, clôture et coût de revient, contrôles qualité |
 | Module 5 — Logistique et vente | Contrats Spot / Long terme, sous-contrats, ordres de voyage et conteneurs, empotage, contrôle à libération, bon d'expédition, transfert au port, départ navire, DUS et parafiscalité, facture export, clôture documentaire |
 | Module 6 — Notes de frais | Fiches des collaborateurs avec leur hiérarchie, catégories de dépenses rattachées à un compte de charge, saisie de la note et de ses justificatifs, soumission, approbation par le responsable hiérarchique, refus motivé, comptabilisation de la charge, de la TVA récupérable et de la dette envers le salarié, imputation analytique par centre de coûts, zone ou campagne, correction d'imputation propagée, remboursement groupé par collaborateur, confidentialité des données RH |
-| Module 7 — Ressources humaines (personnel, temps, paie et missions) | Fiche employé et contrats de travail avec avenants (poste, site, compte analytique, horaire théorique, rémunération, période d'essai), pointage dans KODE, à une borne en mode kiosque ou reçu d'un logiciel de pointage par une interface (API), feuilles de pointage rapprochées de l'horaire théorique (retards, départs anticipés, heures supplémentaires, oublis), arbitrage des anomalies, contrôle puis validation avant la paie, types de congé, de permission et d'absence paramétrables, acquisition mensuelle et soldes de congés, demandes avec leur circuit de validation (responsable hiérarchique puis service RH), barème de maintien du salaire en maladie, calendrier des jours fériés, calendrier de présence, registre des absences, espace personnel du collaborateur ; **paie** : rubriques de gain, de retenue et de charge patronale dont le calcul (montant fixe, pourcentage d'une base plafonnée, formule) vit dans des versions datées, structures de paie au mois et à l'heure, cotisations CNPS et barème de l'ITS paramétrables, éléments individuels et acomptes, paie du mois calculée par le service RH, soumise puis validée par la direction, comptabilisée avec son imputation analytique et payée, bulletin imprimable, journal de paie, déclarations sociales et fiscale, masse salariale ; **missions** : ordre de mission, barème des indemnités, approbation hiérarchique, avance, décompte au retour avec les notes de frais rattachées, régularisation par la trésorerie ou par la paie, suivi des avances et coût des missions |
+| Module 7 — Ressources humaines | Fiche employé et contrats de travail avec avenants (poste, site, compte analytique, horaire théorique, rémunération, période d'essai), pointage dans KODE, à une borne en mode kiosque ou reçu d'un logiciel de pointage par une interface (API), feuilles de pointage rapprochées de l'horaire théorique (retards, départs anticipés, heures supplémentaires, oublis), arbitrage des anomalies, contrôle puis validation avant la paie, types de congé, de permission et d'absence paramétrables, acquisition mensuelle et soldes de congés, demandes avec leur circuit de validation (responsable hiérarchique puis service RH), barème de maintien du salaire en maladie, calendrier des jours fériés, calendrier de présence, registre des absences, espace personnel du collaborateur ; **paie** : rubriques de gain, de retenue et de charge patronale dont le calcul (montant fixe, pourcentage d'une base plafonnée, formule) vit dans des versions datées, structures de paie au mois et à l'heure, cotisations CNPS et barème de l'ITS paramétrables, éléments individuels et acomptes, paie du mois calculée par le service RH, soumise puis validée par la direction, comptabilisée avec son imputation analytique et payée, bulletin imprimable, journal de paie, déclarations sociales et fiscale, masse salariale ; **missions** : ordre de mission, barème des indemnités, approbation hiérarchique, avance, décompte au retour avec les notes de frais rattachées, régularisation par la trésorerie ou par la paie, suivi des avances et coût des missions ; **recrutement** : demande de personnel et son circuit d'approbation, ouverture du poste, pipeline des candidatures par étapes paramétrables avec évaluations partagées, proposition et décision d'embauche bornée par la période d'essai de la catégorie, création de la fiche employé et du contrat sans ressaisie, suivi de la prise de fonction (déclaration CNPS, visite médicale, certificat d'aptitude) ; **formation et carrière** : plan de formation, sessions, séances et présences, résultats et mise à jour des compétences, référentiel et matrice des compétences, entretiens de carrière et leur calendrier, contributions et financements du FDFP |
 | Module 8 — Comptabilité et finance | Écritures automatiques dont le journal et les comptes se paramètrent tous (règles de comptabilisation, positions fiscales, compte de tiers par fiche), compte d'attente « biens reçus non facturés », facture fournisseur sur réception avec rapprochement à trois niveaux, factures clients de vente locale avec TVA collectée, règlements et encaissements avec écarts de change, comptes de caisse et de banque, rapprochement bancaire avec un format de relevé par banque, planning de trésorerie mensuel et hebdomadaire, position de change, régularisations avec extourne automatique, abonnements, charges à répartir, provisions, verrou de période, balance générale, grand livre, balance âgée clients |
 | Module 9 — Contrôle de gestion | Journal analytique alimenté par tous les modules (activité, grade, campagne, site, zone de collecte), routine d'import et réconciliation avec la comptabilité générale, correction des affectations, unités d'œuvre et répartition mensuelle des charges indirectes par compte général, cascade du coût de revient FOB et du coût complet, compte de résultat de gestion (mois, cumul, budget, exercice précédent), reporting des coûts par grade, site et zone, coûts standards et écarts, budget en deux couches (maquette depuis les réalisés, import Excel, validation en deux temps, verrouillage, révisions), suivi budget / réalisé avec écarts sur quantité et sur prix, bons à budgétiser CAPEX, indicateurs clés et alertes, tableau de trésorerie glissant sur treize semaines, business plan et scénarios |
 
-Restent à développer : la fin du module 7 (recrutement, formation et carrière) et les modules 10 et 11. Dans le
-module 9, la paie et les missions alimentent désormais le journal analytique ; la maintenance et le parc automobile
-le feront à leur arrivée, par le même mécanisme que les modules existants.
+Restent à développer : les modules 10 et 11. Dans le module 9, la paie et les missions alimentent désormais le journal
+analytique ; la maintenance et le parc automobile le feront à leur arrivée, par le même mécanisme que les modules
+existants.
 
 ## Démarrage
 
@@ -67,6 +67,13 @@ acompte reste à verser. Côté missions : une tournée de collecte est clôtur�
 complément versé), une autre est terminée et attend son décompte par `compta`, l'avance d'une mission de `rh` reste à
 verser, la demande saisie pour le chauffeur attend l'accord de `collecte`. Les montants du barème des missions sont
 des exemples.
+
+Pour le recrutement, `compta` a fait remplacer l'assistant comptable parti : Christelle Yapo a pris ses fonctions le
+1er du mois, sa déclaration CNPS est faite mais sa visite médicale reste à passer ; `production` cherche un opérateur
+de séchoir — cinq candidatures, dont une proposition en attente de l'embauche ; la création de deux postes d'agent de
+pesée, demandée par `collecte`, attend la direction (`dg`). Pour la formation, la session « Sécurité incendie » du mois
+dernier est validée (une participante acquise, un résultat en attente), une conduite défensive est programmée ;
+l'entretien de carrière de la responsable de la collecte est réalisé, deux premiers entretiens à six mois sont échus.
 
 Sans `--demo`, seule la base de paramétrage est créée (souches, articles, comptes, grille des grades…).
 En production : définir `KODE_SECRET_KEY`, `KODE_DEBUG=0`, `KODE_HOSTS` et les variables `KODE_DB_*` (PostgreSQL).
@@ -118,6 +125,11 @@ l'impôt). Reste à saisir : le barème des indemnités de mission (livré vide)
 salarié (indemnité de logement, saisie-arrêt…), la situation de famille et le numéro CNPS sur les fiches. Une feuille
 de pointage ne se valide désormais qu'une fois son mois terminé.
 
+À l'arrivée du recrutement et de la formation (troisième livraison), `initialiser` crée les cinq étapes du pipeline
+des candidatures et l'échelle des niveaux de compétence ; le référentiel de compétences se saisit dans le paramétrage.
+Les entretiens de carrière se préparent depuis le registre des entretiens (bouton du service RH) : sans historique, un
+collaborateur reçoit l'entretien de son échéance la plus proche, sans rattrapage des années passées.
+
 ```bash
 python manage.py test
 ```
@@ -133,7 +145,8 @@ python manage.py test
 - `core/hierarchie.py` — la hiérarchie des salariés, qui alimente les circuits de validation (notes de frais, congés,
   pointages, missions) et la confidentialité des données RH.
 - `rh/paie.py`, `rh/missions.py` — règles de la paie et des missions ; `rh/formules.py` — le langage des formules de
-  paie : une formule est analysée puis calculée, jamais exécutée comme du code.
+  paie : une formule est analysée puis calculée, jamais exécutée comme du code ; `rh/recrutement.py`,
+  `rh/carriere.py` — recrutement, formation et suivi de carrière.
 - `core/fabrique.py` — fabriques de données réservées aux tests.
 
 ### Interface de pointage
@@ -377,8 +390,7 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
 - **Limites connues** : pas de demi-journée ; le solde s'apprécie au jour de la demande, sans anticiper les droits à
   venir ; une absence approuvée après coup ne recalcule pas une acquisition déjà créditée (ajustement manuel) ; les
   fêtes mobiles se saisissent chaque année au calendrier ; pas de planning d'équipes tournantes (un horaire par
-  contrat, modifiable par avenant) ; pas de notification par courriel (les décisions à prendre s'affichent à l'accueil) ;
-  le recrutement et la formation suivent.
+  contrat, modifiable par avenant) ; pas de notification par courriel (les décisions à prendre s'affichent à l'accueil).
 
 ### Module 7 — Ressources humaines (deuxième livraison : paie et missions)
 
@@ -463,6 +475,62 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   borné dans le temps en tient lieu) ; pas de provision pour congés payés ; pas de fichier de virement ni de
   télédéclaration : les états se lisent à l'écran et s'impriment ; pas d'état annuel (DISA, état 301) ; une seule
   avance par mission, en FCFA ; le véhicule de mission est une immatriculation libre en attendant le module 11.
+
+### Module 7 — Ressources humaines (troisième livraison : recrutement, formation et carrière)
+
+- **Demande de personnel** (§ 7.5.1, RG-7.6) : tout collaborateur exprime un besoin pour son service (le service RH
+  peut la saisir pour lui) : poste, motif, effectif, rémunération prévue, ligne budgétaire (le compte analytique qui
+  portera la masse salariale), horaire, type de contrat, date souhaitée, profil recherché. Elle est validée par la
+  hiérarchie du demandeur, puis par le service RH, puis par la direction pour une création de poste — toujours — ou
+  au-delà d'une masse salariale annuelle de 6 000 000 F (paramètre général). Sans hiérarchie joignable, elle va
+  directement au service RH. Personne ne valide sa propre demande. Un refus se motive.
+- **Ouverture du poste** : seule une demande approuvée s'ouvre, et seule une demande ouverte reçoit des candidatures
+  (RG-7.6). Une création de poste s'ouvre sur le poste créé entre-temps au paramétrage, de la catégorie approuvée.
+- **Pipeline des candidatures** (§ 7.5.2) : les étapes se paramètrent (livrées : nouvelle candidature, présélection,
+  entretien, test ou mise en situation, proposition) et se franchissent dans l'ordre ; le service RH tient le
+  pipeline. Les évaluateurs — le service RH, le demandeur et sa hiérarchie, qui voient les candidatures de leurs
+  demandes — notent sur 20 et motivent leur avis. CV et lettre se joignent à la candidature. Un refus se motive (motif
+  conservé pour les statistiques) ; un désistement se trace.
+- **Proposition et embauche** (§ 7.5.3, RG-7.7) : l'offre fixe le contrat (CDI, ou CDD avec son terme), la rémunération
+  — mensuelle ou horaire —, la période d'essai, au plus celle de la catégorie du poste (1 mois pour les employés,
+  2 pour les agents de maîtrise, 6 pour les cadres, paramètres modifiables), et la prise de fonction. « Recruter » crée
+  la fiche employé à partir de la candidature, sans ressaisie (identité, coordonnées, situation de famille, badge), sous
+  la responsabilité du demandeur, et son contrat à mettre en vigueur, avec la fin de la période d'essai. Le poste
+  pourvu, les autres candidatures sont closes au motif « poste pourvu ».
+- **Prise de fonction** (§ 7.5.4) : déclaration à la CNPS (due dans les huit jours), visite médicale d'embauche (avant
+  la fin de la période d'essai), certificat d'aptitude joint au dossier, matériel, accès, référent et plan
+  d'intégration. Elle reste **incomplète** tant que le certificat d'aptitude n'est pas joint (RG-7.7) ; une déclaration
+  CNPS en retard ou une visite médicale non passée à l'approche de la fin de l'essai sont signalées.
+- **États du recrutement** (§ 7.5.6) : demandes par statut, pipeline par poste et par étape, délai moyen (de la
+  soumission de la demande à la prise de fonction), registre des embauches, périodes d'essai en cours.
+- **Plan de formation** (§ 7.6.1) : chaque action dit son origine (entretien, demande du responsable, obligation
+  réglementaire ou de sécurité), son type, ses bénéficiaires — désignés, ou tous les titulaires d'un poste —, la
+  compétence développée et le niveau visé, son coût prévu, son compte analytique, son éligibilité au FDFP et le suivi
+  du dossier (financement demandé et obtenu).
+- **Sessions** (§ 7.6.2, RG-7.8) : organisme, dates, séances, participants ; les présences se relèvent séance par
+  séance ; chaque participant reçoit une évaluation à chaud, un résultat (validé, en attente, non acquis) et la
+  référence de son attestation, jointe à la session. La validation d'une session **achevée** porte la compétence de
+  chaque participant validé au niveau visé — jamais en dessous de son niveau actuel ; un résultat en attente se
+  constate plus tard ; « non acquis » ne change rien.
+- **Compétences et entretiens** (§ 7.6.3, RG-7.9) : référentiel par famille de métiers, échelle de niveaux
+  paramétrable ; la fiche de compétences garde l'historique (formation, entretien, saisie du service RH), le plus
+  récent fait foi. L'entretien de carrière vient six mois après la prise de fonction, six mois plus tard, puis chaque
+  année ; il se prépare trente jours avant son échéance. Le collaborateur y rédige son auto-évaluation ; son
+  responsable (ou le service RH) rédige l'évaluation, donne la note globale (sur 5, paramètre), évalue les compétences
+  et fixe les objectifs — jamais l'intéressé. Réalisé, l'entretien met à jour la fiche de compétences ; une action de
+  formation peut y être rattachée. Un entretien échu est signalé au responsable et au service RH.
+- **États de la formation et de la carrière** (§ 7.6.5) : bilan du plan annuel et taux de réalisation (actions dont
+  une session est validée), coûts prévus et réels, heures de formation ; suivi des présences et des certificats par
+  collaborateur ; matrice des compétences par service ou par atelier (site d'affectation) ; registre des entretiens
+  réalisés, à venir et échus ; contributions au FDFP (taxes des paies validées de l'année) et formations éligibles.
+- **Confidentialité** : la prise de fonction, le plan de formation et ses sessions relèvent du service RH (la direction
+  les consulte) ; chacun voit ses entretiens, ses formations et ses compétences dans son espace ; un responsable voit
+  ceux de son équipe et la matrice de son équipe.
+- **Limites connues** : pas de publication sur un site carrière ni de candidature en ligne (le recruteur saisit les
+  candidatures reçues) ; une personne qui postule à deux postes a deux candidatures ; la grille d'entretien d'embauche
+  se résume à une note et un avis par évaluateur ; le formulaire D1 et le contrat ne s'impriment pas encore ; le coût
+  des formations n'est pas comptabilisé par KODE (la facture de l'organisme passe par la comptabilité fournisseurs,
+  sur le compte analytique de l'action) ; pas de dossier FDFP généré.
 
 ### Module 9 — Contrôle de gestion
 

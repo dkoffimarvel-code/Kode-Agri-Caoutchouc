@@ -1,0 +1,10 @@
+{% load kode %}<div class="deux">
+<div class="carte"><h2>Fiche de compétences actuelle</h2>
+<table class="serre"><thead><tr><th>Compétence</th><th>Niveau</th></tr></thead>
+{% for competence, niveau in actuelles %}<tr><td>{{ competence.libelle }}</td><td>{{ niveau }}</td></tr>
+{% empty %}<tr><td colspan="2" class="vide">Aucune compétence évaluée.</td></tr>{% endfor %}</table>
+<p class="note">Les niveaux évalués ci-dessous remplaceront ceux-ci à la réalisation de l'entretien.</p></div>
+<div class="carte"><h2>Parcours</h2><dl class="fiche">
+<div><dt>Entretien précédent</dt><dd>{% if precedent %}{% lien precedent %} — {{ precedent.date_realisation|date:'d/m/Y' }}, note {{ precedent.note_globale|num }}{% else %}Aucun{% endif %}</dd></div>
+<div><dt>Formations suivies</dt><dd>{% for p in formations %}{{ p.session.action.intitule }} ({{ p.get_resultat_display|lower }}){% if not forloop.last %}, {% endif %}{% empty %}Aucune{% endfor %}</dd></div></dl>
+{% if proposer %}<p class="note"><a href="{{ proposer }}">Inscrire une action de formation au plan</a> pour le plan de développement.</p>{% endif %}</div></div>

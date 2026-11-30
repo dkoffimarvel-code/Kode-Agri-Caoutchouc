@@ -5,14 +5,18 @@ from django.urls import reverse
 from core.crud import Action, Choix, Lignes, Ressource, a_role, enregistrer, page
 from core.ecrans import ADMIN, BORNE, COMPTA, DG, P, RessourceTiers
 from core.hierarchie import approbateurs, approuve_pour, fiche, gestionnaire
-from core.models import CompteTresorerie, Tiers
+from core.models import CompteTresorerie, Tiers, param
 from frais import services as fs
+from . import carriere
 from . import missions as ms
 from . import paie
+from . import recrutement as rc
 from . import services as s
 from .formules import AGREGATS, DONNEES_PAIE, FONCTIONS_PAIE
-from .models import (Acompte, BaremeImpot, BaremeMaladie, BaremeMission, Bulletin, CategoriePro, Contrat, DemandeAbsence,
-                     ElementPaie, FeuillePointage, Horaire, JourFerie, OrdreMission, PeriodePaie, Pointage, Poste, RubriquePaie,
+from .models import (Acompte, ActionFormation, BaremeImpot, BaremeMaladie, BaremeMission, Bulletin, Candidature, CategoriePro,
+                     Competence, Contrat, DemandeAbsence, DemandePersonnel, ElementPaie, EntretienCarriere, EtapeRecrutement,
+                     FeuillePointage, Horaire, JourFerie, NiveauCompetence, OrdreMission, PeriodePaie, Pointage, Poste,
+                     PriseDeFonction, RubriquePaie, SessionFormation,
                      StructurePaie, TerminalPointage, TypeAbsence, ajouter_mois, avec_totaux, avec_totaux_de_paie,
                      mois_en_lettres)
 
@@ -61,7 +65,13 @@ class Employes(RessourceTiers):
                                                                 'statut')),
               Lignes('Bulletins de paie', 'bulletins', ('numero', 'periode', 'brut', 'net_a_payer', 'statut')),
               Lignes('Missions', 'missions', ('numero', 'objet', 'date_debut', 'date_fin', 'avance_versee', 'statut')),
-              Lignes('Notes de frais', 'notes_frais', ('numero', 'date', 'objet', 'total', 'statut'))]
+              Lignes('Notes de frais', 'notes_frais', ('numero', 'date', 'objet', 'total', 'statut')),
+              Lignes('Fiche de compétences', 'competences', ('competence', 'niveau', 'date', 'origine', 'session', 'entretien'),
+                     champs=['competence', 'niveau', 'date'], supprimable=False),
+              Lignes('Formations suivies', 'formations_suivies', ('session', 'session__date_debut', 'session__duree_heures',
+                                                                  'presence', 'resultat', 'attestation')),
+              Lignes('Entretiens de carrière', 'entretiens', ('numero', 'type', 'echeance', 'responsable', 'note_globale',
+                                                              'statut'))]
     actions = [
         Action('pin', 'Code PIN de pointage', s.definir_pin, champs=[('pin', 'Nouveau code — 4 à 8 chiffres', 'password', True)]),
         Action('solde', 'Ajuster un solde de congé', s.ajuster_solde,
@@ -95,6 +105,10 @@ class Employes(RessourceTiers):
 
     def contexte(self, obj, request):
         return {**fs.compte_collaborateur(obj), **s.situation(obj)}
+
+    def formulaire_ligne(self, lignes, form, request, obj):
+        if lignes.attr == 'competences':
+            form.fields['competence'].queryset = Competence.objects.filter(actif=True)
 
 
 def _avenant(contrat, user=None, data=None):
@@ -612,6 +626,354 @@ class Missions(Ressource):
                 'paie_prevue': mois_en_lettres(obj.element.mois_debut) if obj.element_id else ''}
 
 
+# ---------------------------------------------------------------- Recrutement (§ 7.5)
+
+GR = 'Recrutement et carrière'
+
+
+def _postes():
+    return [(p.pk, str(p)) for p in Poste.objects.filter(actif=True)]
+
+
+@enregistrer
+class DemandesPersonnel(Ressource):
+    """Écran 7.5.1 — demande de personnel : le besoin, son budget, son circuit de validation (RG-7.6), l'ouverture du poste."""
+    modele = DemandePersonnel
+    slug = 'demandes-personnel'
+    groupe = GR
+    colonnes = ('numero', 'intitule_poste', 'demandeur', 'motif', 'effectif', 'date_souhaitee', 'statut')
+    recherche = ('numero', 'intitule', 'poste__intitule', 'demandeur__nom')
+    filtres = ('statut', 'motif')
+    champs = ['demandeur', 'motif', 'remplace', 'poste', 'intitule', 'categorie', 'service', 'usine', 'centre_cout', 'horaire',
+              'effectif', 'salaire_mensuel', 'type_contrat', 'duree_cdd_mois', 'date_souhaitee', 'justification', 'profil']
+    sections = [('Demande', ['numero', 'demandeur', 'motif', 'remplace', 'justification', 'statut', 'motif_refus']),
+                ('Poste et affectation', ['intitule_poste', 'categorie', 'service', 'usine', 'centre_cout', 'horaire']),
+                ('Effectif et budget', ['effectif', 'salaire_mensuel', 'masse_salariale', 'type_contrat', 'duree_cdd_mois',
+                                        'date_souhaitee']),
+                ('Offre d\'emploi', ['profil', 'ouverte_le', 'recrutes', 'pourvue_le']),
+                ('Circuit de validation', ['saisie_par', 'date_soumission', 'approbateur', 'valideur_rh', 'valideur_dg'])]
+    lignes = [Lignes('Candidatures', 'candidatures', ('numero', 'nom', 'etape', 'note_moyenne', 'statut'))]
+    actions = [
+        Action('soumettre', 'Soumettre la demande', rc.soumettre, lambda d: d.statut == 'BROUILLON', style='primaire'),
+        Action('approuver', 'Valider', rc.approuver, lambda d: d.statut in DemandePersonnel.EN_ATTENTE, style='primaire'),
+        Action('refuser', 'Refuser', rc.refuser, lambda d: d.statut in DemandePersonnel.EN_ATTENTE, style='danger',
+               champs=[('motif', 'Motif du refus', 'text', True)]),
+        Action('ouvrir', 'Ouvrir le poste', rc.ouvrir, lambda d: d.statut == 'APPROUVEE', style='primaire',
+               champs=[('poste', 'Poste ouvert (pour une création : le poste créé au paramétrage)', Choix(_postes), False)]),
+        Action('annuler', 'Annuler la demande', rc.annuler, lambda d: d.statut not in ('POURVUE', 'REFUSEE', 'ANNULEE'),
+               champs=[('motif', 'Motif de l\'annulation', 'text', False)]),
+    ]
+    suppression = True
+    gabarit = 'rh/_demande_personnel.html'
+
+    def peut_agir(self, user):                      # tout collaborateur exprime un besoin ; le service RH saisit pour lui
+        return fiche(user) is not None or gestionnaire(user)
+
+    def peut_voir(self, user):
+        return self.peut_agir(user) or a_role(user, DIRECTION)
+
+    def queryset(self, request):
+        return rc.demandes_visibles(request.user).select_related('demandeur', 'poste')
+
+    def modifiable(self, obj):
+        return obj.statut == 'BROUILLON'
+
+    def autorise(self, action, obj, user):
+        if action.code in ('approuver', 'refuser'):
+            return rc.decide(obj, user)
+        if action.code == 'ouvrir':
+            return gestionnaire(user)
+        return obj.demandeur.utilisateur_id == user.pk or gestionnaire(user)
+
+    def initial(self, request):
+        moi = fiche(request.user)
+        return {**({'demandeur': moi.pk} if moi else {}), **super().initial(request)}
+
+    def formulaire(self, form, request, obj):
+        salaries = Tiers.objects.filter(type='SALARIE', actif=True)
+        form.fields['demandeur'].queryset = salaries if gestionnaire(request.user) else salaries.filter(utilisateur=request.user)
+        form.fields['remplace'].queryset = Tiers.objects.filter(type='SALARIE')
+        form.fields['poste'].queryset = Poste.objects.filter(actif=True)
+        form.fields['centre_cout'].queryset = form.fields['centre_cout'].queryset.filter(actif=True)    # l'horaire : par le modèle
+
+    def liens(self, obj):
+        return [('Saisir une candidature', reverse('creer', args=['candidatures']) + f'?demande={obj.pk}')] if obj.statut == 'OUVERTE' else []
+
+    def contexte(self, obj, request):
+        attendus = None
+        if obj.statut == 'SOUMISE':
+            attendus = ', '.join(u.get_full_name() or u.username for u in approbateurs(obj.demandeur))
+        elif obj.statut in ('VALIDATION_RH', 'VALIDATION_DG'):
+            attendus = 'le service RH' if obj.statut == 'VALIDATION_RH' else 'la direction'
+        return {'attendus': attendus, 'direction': rc.direction_requise(obj), 'seuil': param('RECRUTEMENT_SEUIL_DIRECTION')}
+
+
+def _motifs_refus():
+    return [m for m in Candidature.MOTIFS_REFUS if m[0] != 'POSTE_POURVU']
+
+
+@enregistrer
+class Candidatures(Ressource):
+    """Écran 7.5.2 — candidature : le pipeline du recrutement, les évaluations partagées, l'offre et l'embauche."""
+    modele = Candidature
+    slug = 'candidatures'
+    groupe = GR
+    colonnes = ('numero', 'nom', 'demande', 'etape', 'origine', 'date_reception', 'note_moyenne', 'statut')
+    recherche = ('numero', 'nom', 'telephone', 'email')
+    filtres = ('statut', 'etape', 'origine', 'demande')
+    periode = 'date_reception'
+    champs = ['demande', 'nom', 'sexe', 'date_naissance', 'telephone', 'email', 'localite', 'situation_matrimoniale',
+              'enfants_a_charge', 'origine', 'coopte_par', 'date_reception']
+    sections = [('Candidat', ['numero', 'nom', 'sexe', 'date_naissance', 'telephone', 'email', 'localite', 'situation_matrimoniale',
+                              'enfants_a_charge']),
+                ('Candidature', ['demande', 'origine', 'coopte_par', 'date_reception', 'etape', 'statut', 'motif_refus',
+                                 'motif_precision', 'note_moyenne']),
+                ('Proposition et décision d\'embauche', ['type_contrat', 'mode_remuneration', 'salaire_propose', 'essai_mois',
+                                                         'date_prise_fonction', 'date_fin_cdd', 'salarie'])]
+    lignes = [Lignes('Évaluations', 'evaluations', ('date', 'type', 'evaluateur', 'note', 'avis'),
+                     champs=['date', 'type', 'evaluateur', 'note', 'avis'], editable=lambda c: c.statut == 'EN_COURS')]
+    actions = [
+        Action('avancer', 'Étape suivante', rc.avancer, lambda c: c.statut == 'EN_COURS' and not c.etape.proposition, style='primaire'),
+        Action('proposer', 'Faire une proposition', rc.proposer, lambda c: c.statut == 'EN_COURS',
+               champs=[('type_contrat', 'Contrat', Contrat.TYPES, True), ('mode', 'Rémunération', Contrat.MODES, True),
+                       ('salaire', 'Salaire proposé — mensuel, ou de l\'heure', 'number', True),
+                       ('essai_mois', 'Période d\'essai (mois)', 'number', False),
+                       ('date_prise_fonction', 'Prise de fonction', 'date', True), ('date_fin', 'Terme d\'un CDD', 'date', False)]),
+        Action('recruter', 'Recruter', rc.recruter, lambda c: c.statut == 'EN_COURS' and c.etape.proposition, style='primaire',
+               champs=[('badge', 'Badge ou identifiant de pointage', 'text', False)]),
+        Action('refuser', 'Refuser', rc.refuser_candidature, lambda c: c.statut == 'EN_COURS', style='danger',
+               champs=[('motif', 'Motif', Choix(_motifs_refus), True), ('precision', 'Précision', 'text', False)]),
+        Action('desister', 'Désistement du candidat', rc.desister, lambda c: c.statut == 'EN_COURS',
+               champs=[('precision', 'Précision', 'text', False)]),
+    ]
+    pieces = True
+    gabarit = 'rh/_candidature.html'
+
+    def peut_agir(self, user):                      # le service RH tient le pipeline ; l'encadrement évalue ses candidats
+        return gestionnaire(user) or s.encadre(user)
+
+    def peut_voir(self, user):
+        return self.peut_agir(user) or a_role(user, DIRECTION)
+
+    def queryset(self, request):                    # les candidatures des demandes qu'il voit
+        return Candidature.objects.select_related('demande__poste', 'etape').filter(demande__in=rc.demandes_visibles(request.user))
+
+    def modifiable(self, obj):
+        return obj.statut == 'EN_COURS'
+
+    def autorise(self, action, obj, user):
+        return gestionnaire(user)
+
+    def initial(self, request):
+        return {'date_reception': s.aujourd_hui(), **super().initial(request)}
+
+    def formulaire(self, form, request, obj):
+        form.fields['demande'].queryset = rc.demandes_visibles(request.user).filter(statut='OUVERTE')
+        form.fields['coopte_par'].queryset = Tiers.objects.filter(type='SALARIE', actif=True)
+
+    def contexte(self, obj, request):
+        categorie = obj.demande.poste.categorie          # celle qui borne la période d'essai (RG-7.7)
+        prise = PriseDeFonction.objects.filter(candidature=obj).first()
+        return {'essai_max': categorie.essai_max_mois, 'categorie': categorie, 'prise': prise}
+
+
+@enregistrer
+class PrisesDeFonction(RessourceRH):
+    """§ 7.5.4 — prise de fonction : déclaration CNPS, visite médicale et certificat d'aptitude (RG-7.7), équipements et accès,
+    plan d'intégration."""
+    modele = PriseDeFonction
+    slug = 'prises-de-fonction'
+    groupe = GR
+    colonnes = ('date_prise_fonction', 'salarie', 'contrat', 'declaration_cnps', 'visite_medicale', 'complete')
+    recherche = ('salarie__nom', 'salarie__code')
+    creation = False
+    champs = ['declaration_cnps', 'visite_medicale', 'materiel', 'acces', 'referent', 'plan_integration']
+    sections = [('Prise de fonction', ['salarie', 'candidature', 'contrat', 'date_prise_fonction', 'complete']),
+                ('Démarches d\'embauche', ['declaration_cnps', 'echeance_cnps', 'visite_medicale', 'certificat']),
+                ('Équipements et intégration', ['salarie__badge', 'materiel', 'acces', 'referent', 'plan_integration'])]
+    pieces = True
+    gabarit = 'rh/_prise_de_fonction.html'
+
+    def queryset(self, request):
+        return PriseDeFonction.objects.select_related('salarie', 'contrat', 'candidature')
+
+    def formulaire(self, form, request, obj):
+        form.fields['referent'].queryset = Tiers.objects.filter(type='SALARIE', actif=True)
+
+    def liens(self, obj):
+        return [('Fiche de l\'employé', reverse('detail', args=['collaborateurs', obj.salarie_id])),
+                ('Contrat', reverse('detail', args=['contrats-travail', obj.contrat_id]))]
+
+    def contexte(self, obj, request):
+        prochain = carriere.echeance(obj.date_prise_fonction, 1)
+        return {'manquants': obj.manquants(), 'alertes': obj.alertes(), 'premier_entretien': prochain}
+
+
+# ---------------------------------------------------------------- Formation et suivi de carrière (§ 7.6)
+
+class RessourceFormation(Ressource):
+    """La formation : tenue par le service RH, consultée par la direction."""
+    groupe = GR
+
+    def peut_agir(self, user):
+        return gestionnaire(user)
+
+    def peut_voir(self, user):
+        return gestionnaire(user) or a_role(user, DIRECTION)
+
+    def autorise(self, action, obj, user):
+        return gestionnaire(user)
+
+
+@enregistrer
+class PlanFormation(RessourceFormation):
+    """§ 7.6.1 — action du plan de formation : origine, bénéficiaires, coût, période, éligibilité au FDFP."""
+    modele = ActionFormation
+    slug = 'plan-formation'
+    colonnes = ('annee', 'trimestre', 'intitule', 'origine', 'type', 'cout_prevu', 'eligible_fdfp', 'realisee')
+    recherche = ('intitule',)
+    filtres = ('origine', 'type', 'eligible_fdfp', 'annulee')
+    champs = ['annee', 'intitule', 'origine', 'type', 'competence', 'niveau_vise', 'beneficiaires', 'postes', 'entretien', 'trimestre',
+              'cout_prevu', 'centre_cout', 'eligible_fdfp', 'dossier_fdfp', 'financement_demande', 'financement_obtenu', 'annulee']
+    sections = [('Action de formation', ['annee', 'trimestre', 'intitule', 'origine', 'type', 'entretien', 'annulee']),
+                ('Compétence développée', ['competence', 'niveau_vise']),
+                ('Coût et financement', ['cout_prevu', 'cout_reel', 'centre_cout', 'eligible_fdfp', 'dossier_fdfp',
+                                         'financement_demande', 'financement_obtenu'])]
+    lignes = [Lignes('Sessions', 'sessions', ('numero', 'organisme', 'date_debut', 'date_fin', 'duree_heures', 'cout', 'statut'))]
+    gabarit = 'rh/_action_formation.html'
+
+    def initial(self, request):
+        return {'annee': s.aujourd_hui().year, **super().initial(request)}
+
+    def formulaire(self, form, request, obj):
+        form.fields['beneficiaires'].queryset = Tiers.objects.filter(type='SALARIE', actif=True)
+        form.fields['competence'].queryset = Competence.objects.filter(actif=True)
+        form.fields['postes'].queryset = Poste.objects.filter(actif=True)
+        for champ in ('beneficiaires', 'postes'):
+            form.fields[champ].widget.attrs['size'] = 8
+
+    def liens(self, obj):
+        return [] if obj.annulee else [('Programmer une session', reverse('creer', args=['sessions-formation']) + f'?action={obj.pk}')]
+
+    def contexte(self, obj, request):
+        return {'concernes': Tiers.objects.filter(pk__in=carriere.beneficiaires(obj)).order_by('nom')}
+
+
+def _constater_visible(participant):
+    return participant.session.statut == 'VALIDEE' and participant.resultat == 'ATTENTE'
+
+
+@enregistrer
+class SessionsFormation(RessourceFormation):
+    """Écran 7.6.2 — session de formation : séances, participants et présences, évaluation à chaud, résultat (RG-7.8)."""
+    modele = SessionFormation
+    slug = 'sessions-formation'
+    colonnes = ('numero', 'action', 'organisme', 'date_debut', 'date_fin', 'duree_heures', 'cout', 'statut')
+    recherche = ('numero', 'action__intitule', 'organisme')
+    filtres = ('statut',)
+    periode = 'date_debut'
+    champs = ['action', 'organisme', 'formateur', 'lieu', 'date_debut', 'date_fin', 'duree_heures', 'cout']   # action : non annulée
+    sections = [('Session', ['numero', 'action', 'action__competence', 'action__niveau_vise', 'organisme', 'formateur', 'lieu',
+                             'statut', 'validee_par']),
+                ('Dates et coût', ['date_debut', 'date_fin', 'duree_heures', 'cout'])]
+    lignes = [Lignes('Séances', 'seances', ('date', 'heures'), champs=['date', 'heures'], editable=lambda x: x.statut == 'PLANIFIEE'),
+              Lignes('Participants', 'participants', ('salarie', 'presence', 'resultat', 'satisfaction', 'quiz', 'attestation'),
+                     champs=['salarie', 'resultat', 'satisfaction', 'quiz', 'attestation'], editable=lambda x: x.statut == 'PLANIFIEE',
+                     actions=[Action('constater', 'Constater le résultat', carriere.constater, _constater_visible,
+                                     champs=[('resultat', 'Résultat', [('VALIDE', 'Validé'), ('NON_ACQUIS', 'Non acquis')], True)])])]
+    actions = [
+        Action('valider', 'Valider la session', carriere.valider_session, lambda x: x.statut == 'PLANIFIEE', style='primaire',
+               confirmer='Valider la session ? Les participants dont l\'acquis est validé verront leur fiche de compétences mise à jour.'),
+        Action('annuler', 'Annuler la session', carriere.annuler_session, lambda x: x.statut == 'PLANIFIEE', style='danger',
+               confirmer='Annuler cette session ?'),
+    ]
+    suppression = True
+    pieces = True
+    gabarit = 'rh/_session.html'
+
+    def queryset(self, request):
+        return SessionFormation.objects.select_related('action')
+
+    def modifiable(self, obj):
+        return obj.statut == 'PLANIFIEE'
+
+    def initial(self, request):
+        initial = super().initial(request)
+        action = ActionFormation.objects.filter(pk=initial.get('action') or 0).first() if str(initial.get('action', '')).isdigit() else None
+        return {'organisme': 'Interne' if action and action.type == 'INTERNE' else '', **initial}
+
+    def formulaire_ligne(self, lignes, form, request, obj):
+        if lignes.attr == 'participants':
+            form.fields['salarie'].queryset = Tiers.objects.filter(type='SALARIE', actif=True)
+
+    def liens(self, obj):
+        return [('Relever les présences', reverse('rh-presences', args=[obj.pk]))] if obj.statut == 'PLANIFIEE' else []
+
+
+@enregistrer
+class Entretiens(Ressource):
+    """Écran 7.6.3 — entretien de carrière : auto-évaluation, évaluation du responsable, compétences, objectifs (RG-7.9)."""
+    modele = EntretienCarriere
+    slug = 'entretiens'
+    groupe = GR
+    titre = 'Entretiens de carrière'
+    colonnes = ('numero', 'salarie', 'type', 'echeance', 'responsable', 'statut', 'date_realisation', 'note_globale')
+    recherche = ('numero', 'salarie__nom', 'salarie__code')
+    filtres = ('statut', 'type')
+    periode = 'echeance'
+    creation = False
+    champs = ['responsable', 'evaluation', 'note_globale', 'objectifs']
+    sections = [('Entretien', ['numero', 'salarie', 'type', 'echeance', 'responsable', 'statut', 'date_realisation']),
+                ('Bilan', ['auto_evaluation', 'evaluation', 'note_globale', 'objectifs'])]
+    lignes = [Lignes('Compétences évaluées', 'competences', ('competence', 'niveau', 'commentaire'),
+                     champs=['competence', 'niveau', 'commentaire'], editable=lambda e: e.statut == 'A_REALISER'),
+              Lignes('Actions de formation associées', 'formations', ('annee', 'intitule', 'type', 'realisee'))]
+    actions = [
+        Action('auto_evaluer', 'Auto-évaluation', carriere.auto_evaluer, lambda e: e.statut == 'A_REALISER',
+               champs=[('texte', 'Votre bilan de la période écoulée', 'text', True)]),
+        Action('realiser', 'Réaliser l\'entretien', carriere.realiser, lambda e: e.statut == 'A_REALISER', style='primaire',
+               confirmer='Clore l\'entretien ? Les niveaux évalués seront portés à la fiche de compétences.'),
+        Action('annuler', 'Annuler', carriere.annuler_entretien, lambda e: e.statut == 'A_REALISER', style='danger'),
+    ]
+    gabarit = 'rh/_entretien.html'
+
+    def peut_agir(self, user):
+        return fiche(user) is not None or gestionnaire(user)
+
+    def peut_voir(self, user):
+        return self.peut_agir(user) or a_role(user, DIRECTION)
+
+    def queryset(self, request):
+        return carriere.entretiens_visibles(request.user).select_related('salarie', 'responsable')
+
+    def modifiable(self, obj):
+        return obj.statut == 'A_REALISER'
+
+    def peut_modifier(self, obj, user):             # l'évaluation revient au responsable, jamais à l'intéressé
+        return carriere.conduit(obj, user)
+
+    def lignes_modifiables(self, lignes, obj, user):
+        return carriere.conduit(obj, user)
+
+    def autorise(self, action, obj, user):
+        if action.code == 'auto_evaluer':
+            return obj.salarie.utilisateur_id == user.pk
+        if action.code == 'realiser':
+            return carriere.conduit(obj, user)
+        return gestionnaire(user)
+
+    def formulaire(self, form, request, obj):     # les compétences évaluées : actives, par le modèle
+        form.fields['responsable'].queryset = Tiers.objects.filter(type='SALARIE', actif=True)
+
+    def contexte(self, obj, request):
+        niveaux = carriere.niveaux_actuels([obj.salarie])
+        actuelles = sorted(((Competence.objects.get(pk=c), n) for (_, c), n in niveaux.items()), key=lambda x: (x[0].famille, x[0].code))
+        precedent = obj.salarie.entretiens.filter(rang__lt=obj.rang, statut='REALISE').order_by('-rang').first()
+        return {'actuelles': actuelles, 'precedent': precedent, 'formations': obj.salarie.formations_suivies.select_related('session__action'),
+                'proposer': reverse('creer', args=['plan-formation']) + f'?entretien={obj.pk}&origine=ENTRETIEN'
+                if gestionnaire(request.user) else None}
+
+
 # ---------------------------------------------------------------- Paramétrage
 
 class ParametragePaie(Ressource):
@@ -703,6 +1065,37 @@ class BaremeMissions(ParametragePaie):
     filtres = ('destination', 'categorie')
     champs = ['destination', 'categorie', 'duree_min', 'per_diem', 'hebergement']
     suppression = True
+
+
+@enregistrer
+class EtapesRecrutement(RessourceRH):
+    """§ 7.5.2 — étapes du pipeline des candidatures, dans leur ordre."""
+    modele = EtapeRecrutement
+    slug = 'etapes-recrutement'
+    groupe = P
+    colonnes = ('ordre', 'libelle', 'proposition', 'actif')
+    champs = ['ordre', 'libelle', 'proposition', 'actif']
+
+
+@enregistrer
+class Competences(RessourceRH):
+    """§ 7.6.3 — référentiel de compétences, par famille de métiers."""
+    modele = Competence
+    slug = 'competences'
+    groupe = P
+    colonnes = ('famille', 'code', 'libelle', 'type', 'actif')
+    recherche = ('code', 'libelle', 'famille')
+    filtres = ('type', 'actif')
+    champs = ['code', 'libelle', 'famille', 'type', 'actif']
+
+
+@enregistrer
+class NiveauxCompetence(RessourceRH):
+    modele = NiveauCompetence
+    slug = 'niveaux-competence'
+    groupe = P
+    colonnes = ('rang', 'libelle')
+    champs = ['rang', 'libelle']
 
 
 @enregistrer
@@ -806,3 +1199,8 @@ page(GP, 'Déclarations sociales et fiscale', 'rh-declarations', paie.voit_la_pa
 page(GP, 'Masse salariale', 'rh-masse-salariale', paie.voit_les_couts)
 page(GP, 'Suivi des avances de mission', 'rh-avances-missions', ms.voit_les_avances)
 page(GP, 'Coût des missions', 'rh-cout-missions', paie.voit_les_couts)
+page(GR, 'Tableau du recrutement', 'rh-recrutement', lambda u: gestionnaire(u) or a_role(u, DIRECTION))
+page(GR, 'Bilan du plan de formation', 'rh-plan-formation', lambda u: gestionnaire(u) or a_role(u, DIRECTION))
+page(GR, 'Suivi des formations', 'rh-suivi-formations', lambda u: gestionnaire(u) or a_role(u, DIRECTION))
+page(GR, 'Matrice des compétences', 'rh-competences', lambda u: gestionnaire(u) or s.encadre(u) or a_role(u, DIRECTION))
+page(GR, 'Registre des entretiens', 'rh-entretiens', lambda u: gestionnaire(u) or s.encadre(u) or a_role(u, DIRECTION))

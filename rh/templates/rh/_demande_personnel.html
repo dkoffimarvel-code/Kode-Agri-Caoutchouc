@@ -1,0 +1,3 @@
+{% load kode %}{% if attendus %}<p class="note"><span class="badge attente">En attente</span> Décision attendue : {{ attendus }}.</p>{% endif %}
+<p class="note">{% if direction %}<span class="badge attente">RG-7.6</span> {% if objet.motif == 'CREATION' %}Création de poste : la demande va à la direction, quel que soit son montant.{% else %}Masse salariale annuelle d'au moins {{ seuil|fcfa }} FCFA : la demande va aussi à la direction.{% endif %}{% else %}Remplacement sous le seuil de {{ seuil|fcfa }} FCFA par an : la hiérarchie et le service RH décident.{% endif %}
+Aucune offre n'est publiée, aucune candidature examinée, sans demande approuvée (RG-7.6).</p>

@@ -19,7 +19,7 @@ REGISTRE = {}        # slug -> Ressource
 PAR_MODELE = {}      # modèle -> Ressource
 PAGES = []           # pages hors ressources : (groupe, titre, nom d'URL, rôles)
 GROUPES = ['Planteurs et coopératives', 'Achats et stock', 'Immobilisations', 'Production', 'Qualité', 'Logistique et vente',
-           'Notes de frais', 'Ressources humaines', 'Paie et missions', 'Comptabilité et trésorerie', 'Contrôle de gestion', 'Stock et comptabilité',
+           'Notes de frais', 'Ressources humaines', 'Paie et missions', 'Recrutement et carrière', 'Comptabilité et trésorerie', 'Contrôle de gestion', 'Stock et comptabilité',
            'Paramétrage']
 
 
@@ -92,6 +92,17 @@ class Ressource:
     def autorise(self, action, obj, user):
         """Droit de cet utilisateur sur cette action pour cet objet, au-delà de son rôle (approbation hiérarchique…)."""
         return True
+
+    def peut_modifier(self, obj, user):
+        """Droit de cet utilisateur de modifier ce document, au-delà de son état (`modifiable`)."""
+        return True
+
+    def lignes_modifiables(self, lignes, obj, user):
+        """Droit de cet utilisateur d'ajouter, de modifier ou de retirer ces lignes, au-delà de leur état."""
+        return True
+
+    def formulaire_ligne(self, lignes, form, request, obj):
+        """Ajuste le formulaire d'une ligne (choix proposés…)."""
 
     def apres_enregistrement(self, obj, request):
         pass
@@ -377,6 +388,8 @@ def creer(request, slug):
 def modifier(request, slug, pk):
     r = _trouver(slug, request, agir=True)
     obj = get_object_or_404(r.queryset(request), pk=pk)
+    if not r.peut_modifier(obj, request.user):
+        raise PermissionDenied('La modification de ce document ne vous revient pas.')
     if not r.champs_pour(obj) or not r.modifiable(obj):
         messages.error(request, 'Ce document n\'est plus modifiable.')
         return redirect(r.url(obj))
@@ -391,20 +404,22 @@ def detail(request, slug, pk):
     sections = r.sections or [('', r.champs or [])]
     tableaux = []
     for l in r.lignes:
-        editable = peut and l.editable(obj) and l.champs
+        editable = peut and l.editable(obj) and l.champs and r.lignes_modifiables(l, obj, request.user)
+        formulaire = None
+        if editable and l.ajout:
+            formulaire = cloisonner(fabrique(getattr(obj, l.attr).model, l.champs)(prefix=l.attr), request.user)
+            r.formulaire_ligne(l, formulaire, request, obj)
         tableaux.append({
             'l': l, 'entetes': [libelle_colonne(getattr(obj, l.attr).model, c) for c in l.colonnes],
             'objets': [(o, [a for a in l.actions if a_role(request.user, a.roles if a.roles is not None else r.roles)
                             and (a.visible is None or a.visible(o))]) for o in getattr(obj, l.attr).all()],
-            'editable': editable,
-            'form': cloisonner(fabrique(getattr(obj, l.attr).model, l.champs)(prefix=l.attr), request.user)
-            if editable and l.ajout else None})
+            'editable': editable, 'form': formulaire})
     actions = [a for a in r.actions if a_role(request.user, a.roles if a.roles is not None else r.roles)
                and (a.visible is None or a.visible(obj)) and r.autorise(a, obj, request.user)]
     ctx = {'r': r, 'objet': obj, 'tableaux': tableaux, 'actions': actions, 'liens': r.liens(obj),
            'sections': [(t, [(libelle_colonne(r.modele, c), c) for c in cs]) for t, cs in sections],
            'peut_agir': peut,
-           'peut_modifier': peut and r.champs_pour(obj) and r.modifiable(obj),
+           'peut_modifier': peut and r.champs_pour(obj) and r.modifiable(obj) and r.peut_modifier(obj, request.user),
            'peut_supprimer': peut and r.suppression and r.modifiable(obj),
            'historique': Historique.objects.filter(objet_type=obj._meta.verbose_name.capitalize(), objet_id=str(obj.pk))[:15]}
     if r.pieces:
@@ -461,7 +476,7 @@ def _ligne(request, slug, pk, attr):
     r = _trouver(slug, request, agir=True)
     obj = get_object_or_404(r.queryset(request), pk=pk)
     l = next((l for l in r.lignes if l.attr == attr), None)
-    if not l or not l.champs or not l.editable(obj):
+    if not l or not l.champs or not l.editable(obj) or not r.lignes_modifiables(l, obj, request.user):
         raise PermissionDenied('Ces lignes ne sont plus modifiables.')
     return r, obj, l, getattr(obj, attr)
 
@@ -472,6 +487,7 @@ def ligne_ajouter(request, slug, pk, attr):
     if request.method == 'POST':
         instance = gestionnaire.model(**{gestionnaire.field.name: obj})
         form = fabrique(gestionnaire.model, l.champs)(request.POST, instance=instance, prefix=attr)
+        r.formulaire_ligne(l, form, request, obj)
         if form.is_valid():
             try:
                 form.save()
@@ -490,6 +506,7 @@ def ligne_modifier(request, slug, pk, attr, ligne_pk):
     r, obj, l, gestionnaire = _ligne(request, slug, pk, attr)
     ligne = get_object_or_404(gestionnaire, pk=ligne_pk)
     form = fabrique(gestionnaire.model, l.champs)(request.POST or None, instance=ligne)
+    r.formulaire_ligne(l, form, request, obj)
     if request.method == 'POST' and form.is_valid():
         form.save()
         messages.success(request, 'Ligne modifiée.')

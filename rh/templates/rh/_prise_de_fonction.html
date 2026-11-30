@@ -1,0 +1,4 @@
+{% load kode %}<div class="carte"><h2>Dossier d'embauche</h2>
+{% if manquants %}<p class="note"><span class="badge ko">Prise de fonction incomplète</span> Reste à faire : {{ manquants|join:', ' }}.</p>{% else %}<p class="note"><span class="badge ok">Prise de fonction complète</span> Toutes les démarches sont au dossier.</p>{% endif %}
+{% for a in alertes %}<p class="note"><span class="badge ko">Alerte</span> {{ a }}.</p>{% endfor %}
+<p class="note">Le certificat d'aptitude se joint ci-dessous, en pièce de type « Certificat » : sans lui, la prise de fonction reste incomplète (RG-7.7). La déclaration à la CNPS (formulaire D1) est due au plus tard le {{ objet.echeance_cnps|date:'d/m/Y' }}. Premier entretien de carrière : le {{ premier_entretien|date:'d/m/Y' }}.</p></div>
