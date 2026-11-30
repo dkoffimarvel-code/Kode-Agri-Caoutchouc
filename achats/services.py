@@ -216,8 +216,12 @@ def valider_reception(rec, user=None, data=None):
         # Analytique : un achat stocké attend au centre des achats stockés, les autres vont à leur centre de coûts.
         axes = {'centre_cout': l.centre_cout, 'article': art, 'usine': _site(l.centre_cout, rec.entrepot),
                 'taux_tva': cmd.fournisseur.position().taux_tva_achats}
-        if cmd.bon_capex_id:          # investissement : immobilisé au compte du bon, hors charges et hors analytique
-            debit, axes = cmd.bon_capex.compte, None
+        if cmd.bon_capex_id:          # investissement : immobilisé au compte du bon à budgétiser
+            debit = cmd.bon_capex.compte
+        if debit is not None and debit.immobilisation():
+            axes = None               # à l'actif : ni charge ni imputation analytique ; la facture en fera une fiche
+        lr.compte_debit = debit
+        lr.save()
         comptabiliser('RECEPTION_ACHAT', rec.date, libelle, valeur - frais, cmd.fournisseur, rec.numero, compte_debit=debit,
                       analytique_debit=axes and {**axes, 'quantite': q})
         if frais:

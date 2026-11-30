@@ -8,14 +8,15 @@ planteur au conteneur embarqué et à sa traduction comptable :
 | Données de référence | Tiers (planteurs, coopératives, clients, transitaires), parcelles géolocalisées, articles, entrepôts, souches de numérotation, centres de gestion, paramètres |
 | Module 1 — Planteurs et coopératives | Import des tickets de pesée (CSV / Excel), commandes, réceptions par lot, prix Apromac mensuel, avances et récupérations, primes, retenues, décomptes, ordres de paiement, lettrage, encours et risque crédit, traçabilité EUDR |
 | Module 2 — Achats et stock | Articles et catégories de frais généraux, centres de coûts, demandes d'achat, appels d'offres avec tableau comparatif, commandes, réceptions partielles et bons de réception de travaux, dossiers d'import avec ventilation des frais d'approche, transferts, bons de sortie magasin, inventaires, pièces jointes, inventaire permanent ou intermittent |
+| Module 3 — Immobilisations | Catégories portant les règles par défaut (méthode, durée, comptes, compte analytique), fiche créée à la main ou par une ligne de facture fournisseur marquée immobilisable, immobilisations en cours, tableau d'amortissement linéaire ou dégressif sur toute la durée d'utilité, reprise d'un parc existant, comptabilisation mensuelle des dotations avec leur rattachement analytique, cession et mise au rebut (valeur nette comptable, plus ou moins-value, facture de cession), vue d'ensemble du parc et indicateurs |
 | Module 4 — Production et qualité | OF de mélange, de production et d'essai, paniers, colis sérialisés de 1 260 kg, consommation au DRC de référence et magasin « Écart DRC », laboratoire et classement TSR10 / TSR20 / OFFSPECS, déclassement, reconditionnement, clôture et coût de revient, contrôles qualité |
 | Module 5 — Logistique et vente | Contrats Spot / Long terme, sous-contrats, ordres de voyage et conteneurs, empotage, contrôle à libération, bon d'expédition, transfert au port, départ navire, DUS et parafiscalité, facture export, clôture documentaire |
 | Module 8 — Comptabilité et finance | Écritures automatiques dont le journal et les comptes se paramètrent tous (règles de comptabilisation, positions fiscales, compte de tiers par fiche), compte d'attente « biens reçus non facturés », facture fournisseur sur réception avec rapprochement à trois niveaux, factures clients de vente locale avec TVA collectée, règlements et encaissements avec écarts de change, comptes de caisse et de banque, rapprochement bancaire avec un format de relevé par banque, planning de trésorerie mensuel et hebdomadaire, position de change, régularisations avec extourne automatique, abonnements, charges à répartir, provisions, verrou de période, balance générale, grand livre, balance âgée clients |
 | Module 9 — Contrôle de gestion | Journal analytique alimenté par tous les modules (activité, grade, campagne, site, zone de collecte), routine d'import et réconciliation avec la comptabilité générale, correction des affectations, unités d'œuvre et répartition mensuelle des charges indirectes par compte général, cascade du coût de revient FOB et du coût complet, compte de résultat de gestion (mois, cumul, budget, exercice précédent), reporting des coûts par grade, site et zone, coûts standards et écarts, budget en deux couches (maquette depuis les réalisés, import Excel, validation en deux temps, verrouillage, révisions), suivi budget / réalisé avec écarts sur quantité et sur prix, bons à budgétiser CAPEX, indicateurs clés et alertes, tableau de trésorerie glissant sur treize semaines, business plan et scénarios |
 
-Restent à développer : modules 3, 6, 7, 10 et 11. Dans le module 8, les immobilisations (§ 8.4) et les notes de frais
-(§ 8.5.2) attendent les modules 3 et 6 ; dans le module 9, les notes de frais, la paie, la maintenance et le parc
-automobile alimenteront le journal analytique à leur arrivée, par le même mécanisme que les modules existants.
+Restent à développer : modules 6, 7, 10 et 11. Dans le module 8, les notes de frais (§ 8.5.2) attendent le module 6 ;
+dans le module 9, les notes de frais, la paie, la maintenance et le parc automobile alimenteront le journal analytique
+à leur arrivée, par le même mécanisme que les modules existants.
 
 ## Démarrage
 
@@ -37,6 +38,11 @@ d'attente, sans toucher aux comptes de tiers ni à la banque), un camion dont le
 budget validé et sa révision en préparation, un bon CAPEX et un business plan. L'ordre de fabrication du mois en cours
 n'est pas clôturé : sa production n'est valorisée, et n'entre dans les coûts au kilo, qu'à sa clôture.
 
+Pour les immobilisations, il contient un parc de huit biens repris en cours de vie ou mis en service récemment (dont
+un groupe électrogène en dégressif et un camion rattaché à une charge indirecte), leurs dotations comptabilisées mois
+par mois sauf celles du mois dernier, un investissement commandé sur le bon CAPEX, reçu et facturé, dont la fiche
+attend sa mise en service, et la cession d'un vieux chariot à valider.
+
 Sans `--demo`, seule la base de paramétrage est créée (souches, articles, comptes, grille des grades…).
 En production : définir `KODE_SECRET_KEY`, `KODE_DEBUG=0`, `KODE_HOSTS` et les variables `KODE_DB_*` (PostgreSQL).
 
@@ -48,7 +54,7 @@ python manage.py initialiser
 ```
 
 `initialiser` (sans `--demo`) ajoute le paramétrage manquant — nouvelles règles de comptabilisation, positions
-fiscales, formats de relevé, centres de stock, indicateurs — sans toucher à ce qui existe déjà. Les deux commandes
+fiscales, formats de relevé, centres de stock, indicateurs, catégories d'immobilisations — sans toucher à ce qui existe déjà. Les deux commandes
 sont nécessaires après une mise à jour : sans la seconde, les opérations dont la règle manque sont refusées avec un
 message qui le dit.
 
@@ -57,6 +63,12 @@ du module 2 est conservé. Lancer ensuite, une fois, **Contrôle de gestion → 
 comptables** : les charges et produits déjà comptabilisés entrent dans le journal analytique (par activité, sans les
 axes croisés ni les quantités, qui n'existaient pas) et les anciennes lignes du module 2 retrouvent leur centre de coûts.
 
+À l'arrivée du module 3, `initialiser` crée quatre catégories d'immobilisations, leurs comptes et les cinq règles de
+comptabilisation du domaine, à adapter au plan de comptes de l'entreprise avant la première mise en service. Les
+réceptions d'investissement déjà validées sur un bon CAPEX et pas encore facturées sont reprises : leur facture
+proposera la catégorie et créera la fiche. Les immobilisations déjà au bilan se saisissent une à une, avec leurs
+amortissements antérieurs et la date de reprise.
+
 ```bash
 python manage.py test
 ```
@@ -64,7 +76,7 @@ python manage.py test
 ## Organisation du code
 
 - `core/` — socle : numérotation, tiers, stock, comptabilité, et `crud.py`, le cadre générique des écrans.
-- `planteurs/`, `achats/`, `production/`, `ventes/`, `compta/`, `gestion/` — un dossier par module : `models.py` (données),
+- `planteurs/`, `achats/`, `immobilisations/`, `production/`, `ventes/`, `compta/`, `gestion/` — un dossier par module : `models.py` (données),
   `services.py` (règles de gestion, référencées par leur numéro RG-x.y), `ecrans.py` (écrans), `views.py` (pages spécifiques).
 - Le journal analytique vit dans le socle : `core.models.ecrire` impute chaque ligne de charge ou de produit au moment
   où elle est comptabilisée ; un module précise ses axes (centre, grade, site, zone, quantité) sur la ligne elle-même.
@@ -108,8 +120,9 @@ python manage.py test
   colonnes débit et crédit, séparateur décimal. Fichiers CSV ou Excel `.xlsx` ; l'ancien format `.xls` n'est pas lu.
   Les lignes sans date ou sans montant (soldes, sous-totaux) sont ignorées et comptées.
 - **Planning de trésorerie** : décomptes fond de tasse, factures fournisseurs, réceptions non facturées, factures
-  export et sous-contrats non facturés sont projetés automatiquement ; investissements, emprunts, crédits spots et
-  impôts se saisissent en échéances.
+  export et sous-contrats non facturés sont projetés automatiquement, de même que les investissements reçus ou
+  facturés et les cessions à encaisser (module 3) ; emprunts, crédits spots, impôts et investissements seulement
+  projetés se saisissent en échéances.
 - **Ventes locales** (non décrites par le cahier, qui ne détaille que l'export) : une facture client en FCFA porte des
   colis vendus entiers à un prix au kilogramme et des lignes libres sur un compte de produit ; la TVA collectée vient de
   la position fiscale du client. La validation de la facture sort les colis du stock et constate le coût des ventes
@@ -119,6 +132,56 @@ python manage.py test
 - **Avoirs** : aucun avoir n'est géré, ni pour les factures locales ni pour les factures export.
 - **Documents imprimés** : leur en-tête (raison sociale, identifiants fiscaux) n'est pas encore paramétrable, et la
   facture locale n'est pas une facture normalisée.
+
+### Module 3 — Immobilisations
+
+- **Règles héritées** : la fiche reprend la méthode, la durée, les comptes et le compte analytique de sa catégorie ;
+  ils restent modifiables jusqu'à la mise en service. Ensuite la valeur, les dates et les règles sont figées : seul le
+  rattachement (compte analytique, site, emplacement) évolue, par une action tracée qui vaut pour les dotations à venir.
+  Modifier une catégorie ne change pas les fiches déjà en service.
+- **Tableau d'amortissement** : une échéance par mois, datée du dernier jour du mois, au franc près et sans perte
+  d'arrondi (la dernière solde les centimes d'une valeur convertie d'une devise). Il se valide à la mise en service
+  (écran 3.2), qui le fige ; avant, la fiche montre le tableau prévu.
+  - *Linéaire* : au prorata des jours depuis la mise en service, sur une année de 360 jours (mois de 30 jours).
+  - *Dégressif* : par exercice civil, taux linéaire × coefficient appliqué à la valeur nette (1,5 jusqu'à 4 ans, 2 pour
+    5 ou 6 ans, 2,5 au-delà ; modifiable sur la catégorie ou la fiche) ; le mois de mise en service compte en entier
+    et le linéaire sur les années restantes prend le relais dès qu'il est plus fort. Un seul plan est tenu : l'écart entre
+    amortissement fiscal et amortissement économique (amortissement dérogatoire) n'est pas géré.
+- **Reprise du parc existant** : la fiche créée à la main porte ses amortissements antérieurs et la date de reprise ;
+  le reste s'amortit sur la durée d'utilité qui reste à courir. Elle ne génère aucune écriture d'acquisition : le bien
+  est réputé déjà à l'actif (bilan d'ouverture ou apport comptabilisé par ailleurs).
+- **Création depuis une facture fournisseur** (§ 8.4.1) : une ligne est immobilisable quand elle porte une catégorie.
+  C'est une ligne libre — elle débite alors le compte d'immobilisation de la catégorie, ou son compte d'immobilisation
+  en cours — ou la réception d'une commande passée sur un bon CAPEX, déjà entrée à l'actif à la réception : l'écart de
+  prix avec la commande et les frais d'approche font partie du coût d'acquisition. Une ligne reçue en charge ou en stock
+  ne s'immobilise pas après coup, et une réception d'investissement ne se facture pas sans sa catégorie (proposée
+  d'office quand une seule catégorie utilise son compte). Chaque ligne crée une fiche, quelle que soit sa quantité ; la
+  valeur de la fiche est celle que la facture a portée à l'actif et ne se ressaisit pas. La TVA de ces lignes va au
+  compte de TVA récupérable sur immobilisations de la position fiscale, et la facture entière est due au compte des
+  fournisseurs d'investissements dès qu'elle porte une ligne immobilisable. Si la catégorie désactive la création
+  automatique, la ligne entre à l'actif sans fiche.
+- **Immobilisation en cours** : acquise sur le compte d'en-cours de sa catégorie, elle passe au compte d'immobilisation
+  en service à sa mise en service, par une écriture de transfert.
+- **Dotations** (§ 3.4, § 8.4.2) : l'écran « Dotations aux amortissements » montre ce qui est à comptabiliser, génère
+  en un clic la pièce du mois — une ligne de débit et une de crédit par immobilisation — et affiche le contrôle
+  d'équilibre. La routine n'est pas planifiée : tant qu'un mois écoulé n'est pas passé, la page d'accueil le rappelle
+  au comptable, et une alerte au contrôle de gestion et à la direction. Une échéance en retard est comptabilisée à sa
+  propre date, ou sur le mois de la routine si sa période est verrouillée ; un mois à venir ne se comptabilise pas
+  d'avance. La pièce garde le rattachement analytique du jour où elle a été passée.
+- **Rattachement analytique** : la dotation va au compte analytique de la fiche — un centre principal l'intègre au coût
+  de revient de son activité, une charge indirecte (un véhicule) la fait répartir avec le reste de la charge — et au
+  site de la fiche. Sans compte analytique, elle suit l'activité par défaut du compte de dotation.
+- **Sorties** (§ 3.3) : cession ou mise au rebut. La validation comptabilise la dotation complémentaire jusqu'au jour
+  de la sortie (les jours courus du mois ; un mois déjà comptabilisé reste acquis), solde l'immobilisation et ses
+  amortissements, porte la valeur nette comptable en charge et facture le prix de cession à l'acquéreur, avec la TVA
+  de sa position fiscale, par une facture client que l'on encaisse aussitôt ou plus tard. La plus ou moins-value est
+  la différence entre le produit de cession et la valeur nette : elle ne fait pas l'objet d'une écriture distincte.
+  Une sortie ne se date pas dans le futur.
+- **Trésorerie** : le paiement d'une facture d'investissement et l'encaissement d'une cession sont classés en flux
+  d'investissement, hors charges fournisseurs et hors ventes locales.
+- **Limites connues** : pas de dépréciation ni de réévaluation, pas d'amortissement par unités d'œuvre, pas de
+  regroupement de plusieurs factures dans une même fiche, pas d'inventaire physique des immobilisations ni d'import en
+  masse du parc existant. Une mise en service ou une dotation comptabilisée ne s'annule pas depuis le module.
 
 ### Module 9 — Contrôle de gestion
 
@@ -158,7 +221,8 @@ python manage.py test
   pour les comptes et grades budgétés en quantité ; le seuil d'alerte (2 % par défaut) se règle sur l'indicateur
   « Écart budgétaire global ».
 - **CAPEX** : un bon à budgétiser par investissement du budget validé. Une commande d'achat rattachée à un bon approuvé
-  l'engage, sa réception est immobilisée au compte du bon (hors charges), sa facture en fait le réalisé. Une commande
+  l'engage, sa réception est immobilisée au compte du bon (hors charges), sa facture en fait le réalisé et crée la
+  fiche d'immobilisation (module 3), que le bon liste. Une commande
   qui dépasse le disponible est bloquée, ou seulement signalée, selon le paramètre « CAPEX ».
 - **Coûts standards** : un jeu par campagne (prix du fond de tasse, rendement, usinage, mise à FOB, frais de vente,
   structure). L'écart matière se décompose en prix d'achat et en rendement, par période et par ordre de fabrication.

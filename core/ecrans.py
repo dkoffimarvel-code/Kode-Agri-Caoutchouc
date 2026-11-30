@@ -212,10 +212,10 @@ class Positions(Ressource):
     modele = PositionFiscale
     slug = 'positions-fiscales'
     groupe = P
-    colonnes = ('code', 'libelle', 'etranger', 'par_defaut', 'taux_tva_achats', 'compte_tva_deductible', 'taux_tva_ventes',
-                'compte_tva_collectee')
-    champs = ['code', 'libelle', 'etranger', 'par_defaut', 'taux_tva_achats', 'compte_tva_deductible', 'taux_tva_ventes',
-              'compte_tva_collectee']
+    colonnes = ('code', 'libelle', 'etranger', 'par_defaut', 'taux_tva_achats', 'compte_tva_deductible',
+                'compte_tva_immobilisations', 'taux_tva_ventes', 'compte_tva_collectee')
+    champs = ['code', 'libelle', 'etranger', 'par_defaut', 'taux_tva_achats', 'compte_tva_deductible',
+              'compte_tva_immobilisations', 'taux_tva_ventes', 'compte_tva_collectee']
     roles = [COMPTA, ADMIN]
 
 

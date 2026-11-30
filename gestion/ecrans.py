@@ -235,7 +235,8 @@ class BonsCapex(Ressource):
     champs = ['budget', 'libelle', 'nature', 'compte', 'usine', 'dotation', 'periode']
     sections = [('Investissement', ['numero', 'budget', 'libelle', 'nature', 'compte', 'usine', 'periode', 'statut']),
                 ('Suivi', ['dotation', 'engage', 'realise', 'disponible'])]
-    lignes = [Lignes('Commandes rattachées (engagement)', 'commandes', ('numero', 'date', 'fournisseur', 'total_fcfa', 'statut'))]
+    lignes = [Lignes('Commandes rattachées (engagement)', 'commandes', ('numero', 'date', 'fournisseur', 'total_fcfa', 'statut')),
+              Lignes('Immobilisations créées', 'immobilisations', ('numero', 'designation', 'categorie', 'valeur', 'statut'))]
     actions = [Action('approuver', 'Approuver', s.approuver_capex, lambda b: b.statut == 'BROUILLON', style='primaire',
                       roles=[DG, ADMIN]),
                Action('cloturer', 'Clôturer', s.cloturer_capex, _disponible,

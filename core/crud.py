@@ -18,7 +18,7 @@ from .models import Historique, PieceJointe, journaliser, param_texte
 REGISTRE = {}        # slug -> Ressource
 PAR_MODELE = {}      # modèle -> Ressource
 PAGES = []           # pages hors ressources : (groupe, titre, nom d'URL, rôles)
-GROUPES = ['Planteurs et coopératives', 'Achats et stock', 'Production', 'Qualité', 'Logistique et vente',
+GROUPES = ['Planteurs et coopératives', 'Achats et stock', 'Immobilisations', 'Production', 'Qualité', 'Logistique et vente',
            'Comptabilité et trésorerie', 'Contrôle de gestion', 'Stock et comptabilité', 'Paramétrage']
 
 

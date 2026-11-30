@@ -241,9 +241,15 @@ class LigneReception(models.Model):
     ligne = models.ForeignKey(LigneCommande, on_delete=models.PROTECT, related_name='receptions', verbose_name='Ligne de commande')
     quantite_attendue = models.DecimalField('Attendu', max_digits=12, decimal_places=2)
     quantite_recue = models.DecimalField('Quantité reçue', max_digits=12, decimal_places=2)
+    compte_debit = models.ForeignKey('core.Compte', null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                     editable=False, verbose_name='Compte débité à la réception')
 
     class Meta:
         ordering = ['id']
+
+    def immobilisable(self):
+        """Reçue sur un compte d'immobilisation (commande d'investissement) : sa facture peut créer une fiche."""
+        return self.compte_debit is not None and self.compte_debit.immobilisation()
 
     def clean(self):
         if self.quantite_recue < 0 or self.quantite_recue > self.quantite_attendue:

@@ -44,6 +44,7 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('INV', 'Commande d\'inventaire', 'INV-', 'AAAA', 4, 'ANNUELLE'),
     ('REP', 'Répartition de charges indirectes', 'REP-', 'AAAA', 4, 'ANNUELLE'),
     ('BUD', 'Budget', 'BUD-', 'AAAA', 2, 'ANNUELLE'), ('CPX', 'Bon à budgétiser CAPEX', 'CPX-', 'AAAA', 4, 'ANNUELLE'),
+    ('IMM', 'Fiche immobilisation', 'IMM-', '', 5, 'JAMAIS'), ('SOR', 'Sortie d\'immobilisation', 'SOR-', 'AAAA', 4, 'ANNUELLE'),
 ]
 ARTICLES = [('FDT', 'Fond de tasse', 'MP', 'LOT'), ('TSR', 'TSR — en attente de spécification', 'ENCOURS', 'SERIE'),
             ('TSR10', 'Caoutchouc de première qualité', 'PF', 'SERIE'), ('TSR20', 'Caoutchouc de seconde qualité', 'PF', 'SERIE'),
@@ -68,10 +69,23 @@ COMPTES = [('321', 'Stock de fond de tasse'), ('322', 'Stock d\'intrants'), ('36
            ('6811', 'Dotations aux charges à répartir'), ('6911', 'Dotations aux provisions'),
            ('776', 'Gains de change'), ('791', 'Reprises de provisions'),
            ('7078', 'Retenues coopératives'), ('736', 'Variation des stocks de produits finis'),
-           ('2411', 'Matériel et outillage industriel')]
+           ('2411', 'Matériel et outillage industriel'), ('231', 'Bâtiments et installations'),
+           ('239', 'Bâtiments et installations en cours'), ('2441', 'Matériel de bureau et informatique'),
+           ('245', 'Matériel de transport'), ('2831', 'Amortissements des bâtiments et installations'),
+           ('2841', 'Amortissements du matériel et outillage industriel'),
+           ('2844', 'Amortissements du matériel de bureau et informatique'), ('2845', 'Amortissements du matériel de transport'),
+           ('4451', 'TVA récupérable sur immobilisations'), ('481', 'Fournisseurs d\'investissements'),
+           ('6813', 'Dotations aux amortissements des immobilisations corporelles'),
+           ('812', 'Valeurs comptables des cessions d\'immobilisations'), ('822', 'Produits des cessions d\'immobilisations')]
+CATEGORIES_IMMOBILISATIONS = [  # code, libellé, durée, immobilisation, en cours, amortissement, dotation, compte analytique
+    ('BATIMENTS', 'Bâtiments et installations', 20, '231', '239', '2831', '6813', None),
+    ('MATERIEL', 'Matériel et outillage industriel', 10, '2411', None, '2841', '6813', 'PROD-U01'),
+    ('TRANSPORT', 'Matériel de transport', 5, '245', None, '2845', '6813', None),
+    ('BUREAU', 'Matériel de bureau et informatique', 3, '2441', None, '2844', '6813', 'ADMIN'),
+]
 # Rubrique du compte de résultat de gestion de chaque compte de charge ou de produit (à défaut : frais administratifs).
 ACTIVITES_COMPTES = {'6032': 'ACHAT_FDT', '7078': 'ACHAT_FDT', '6033': 'USINAGE', '6041': 'USINAGE', '6042': 'USINAGE',
-                     '6043': 'USINAGE', '605': 'USINAGE', '624': 'USINAGE', '6181': 'MISE_A_FOB', '676': 'FRAIS_VENTE',
+                     '6043': 'USINAGE', '605': 'USINAGE', '624': 'USINAGE', '6813': 'USINAGE', '6181': 'MISE_A_FOB', '676': 'FRAIS_VENTE',
                      '776': 'FRAIS_VENTE', '7021': 'CA', '7022': 'CA', '736': 'STOCK_PF'}
 CENTRES_COUT = [  # code, libellé, type, activité, centre de gestion, usine
     ('ACHSTK', 'Achats stockés', 'STOCK', '', None, None), ('STK-FDT', 'Stock de fond de tasse', 'STOCK', '', None, None),
@@ -103,7 +117,11 @@ REGLES = [  # événement, journal, compte débité, compte crédité — None :
     ('PROVISION_RISQUES', 'OD', '6911', '191'), ('PROVISION_STOCKS', 'OD', '6911', '391'),
     ('PROVISION_CREANCES', 'OD', '6911', '491'), ('REPRISE_RISQUES', 'OD', None, '791'),
     ('REPRISE_STOCKS', 'OD', None, '791'), ('REPRISE_CREANCES', 'OD', None, '791'),
+    ('ACQUISITION_IMMOBILISATION', None, None, '481'), ('MISE_EN_SERVICE', 'OD', None, None),
+    ('DOTATION_AMORTISSEMENT', 'OD', None, None), ('SORTIE_IMMOBILISATION', 'OD', '812', None),
+    ('CESSION_IMMOBILISATION', None, None, '822'),
 ]
+TVA_IMMOBILISATIONS = {'LOCAL': '4451'}          # compte de TVA récupérable sur immobilisations, par position fiscale
 POSITIONS = [  # code, libellé, étranger, par défaut, taux achats, compte de TVA déductible, taux ventes, compte de TVA collectée
     ('LOCAL', 'Local — assujetti à la TVA', False, True, 18, '4452', 18, '4431'),
     ('LOCAL-EXO', 'Local — non assujetti ou exonéré', False, False, 0, None, 0, None),
@@ -228,6 +246,15 @@ class Command(BaseCommand):
                 compte_tva_collectee=c(collectee) if collectee else None))
         if ancien_taux:
             ancien_taux.delete()
+        for code, numero in TVA_IMMOBILISATIONS.items():         # sans écraser un compte choisi par l'entreprise
+            PositionFiscale.objects.filter(code=code, compte_tva_immobilisations__isnull=True).update(
+                compte_tva_immobilisations=c(numero))
+        from immobilisations.models import CategorieImmobilisation
+        for code, lib, duree, immobilisation, en_cours, amortissement, dotation, centre in CATEGORIES_IMMOBILISATIONS:
+            CategorieImmobilisation.objects.get_or_create(code=code, defaults=dict(
+                libelle=lib, methode='LINEAIRE', duree=duree, compte_immobilisation=c(immobilisation),
+                compte_en_cours=c(en_cours) if en_cours else None, compte_amortissement=c(amortissement),
+                compte_dotation=c(dotation), centre_cout=CentreCout.objects.filter(code=centre).first()))
         for code, (ordre, seuils) in GRILLE.items():
             for test, (mini, maxi) in seuils.items():
                 SeuilGrade.objects.get_or_create(article=Article.objects.get(code=code), test=test,
@@ -549,6 +576,7 @@ class Command(BaseCommand):
         from gestion import services as gs
         from gestion.models import (AnalyseEcart, AnneePlan, BonCapex, Budget, BusinessPlan, CoutStandard, LigneBudgetDetail,
                                     UniteOeuvre, VolumePlan)
+        from immobilisations import services as ims
         dg = User.objects.get(username='dg')
         u1, an = Usine.objects.get(code='U01'), auj.year
         article = lambda code: Article.objects.get(code=code)          # noqa: E731
@@ -566,8 +594,9 @@ class Command(BaseCommand):
         for annee, prix, rendement in ((an - 1, 330, 60), (an, 340, 60)):
             campagne = Campagne.objects.create(code=str(annee), libelle=f'Campagne {annee}', date_debut=date(annee, 1, 1),
                                                date_fin=date(annee, 12, 31))
-            CoutStandard.objects.create(campagne=campagne, prix_fdt=prix, rendement=rendement, usinage=60, mise_a_fob=34,
+            CoutStandard.objects.create(campagne=campagne, prix_fdt=prix, rendement=rendement, usinage=82, mise_a_fob=34,
                                         frais_vente=8, administratif=42)
+        self.demo_immobilisations(admin, an, camion)
 
         def charge(d, piece, libelle, compte, montant, axes=None):
             ecrire('OD', d, f'Historique — {libelle}', [(compte, None, montant, 0, axes), ('4711', None, 0, montant)], piece)
@@ -623,7 +652,8 @@ class Command(BaseCommand):
                 else:
                     historique(annee, mois, volume, 345, 1128, D('60.4') - D(mois % 3) / 2, 2700000)
                 gs.calculer_cles(date(annee, mois, 1))
-                if (annee, mois) != (precedent.year, precedent.month):
+                if (annee, mois) != (precedent.year, precedent.month):      # clôture du mois : dotations, puis répartition
+                    ims.comptabiliser_dotations(date(annee, mois, 1), admin)
                     gs.repartir(date(annee, mois, 1), admin)
 
         # Budget de l'exercice : maquette des réalisés précédents + 6 %, un investissement, puis le circuit de validation.
@@ -639,6 +669,7 @@ class Command(BaseCommand):
             etape(budget, acteur)
         gs.planifier_capex(budget, admin)
         gs.approuver_capex(BonCapex.objects.get(), dg)
+        self.demo_investissement(admin, auj, BonCapex.objects.get())
         gs.reviser_budget(budget, admin)                       # une révision reste en préparation
         if auj.month > 1:
             AnalyseEcart.objects.create(
@@ -658,3 +689,54 @@ class Command(BaseCommand):
                 investissements=investissement, financement_campagne=350000000 + 40000000 * i)
             VolumePlan.objects.create(annee_plan=annee, grade=tsr10, part=80, prix_vente=1720)
             VolumePlan.objects.create(annee_plan=annee, grade=tsr20, part=20, prix_vente=1615)
+
+    def demo_immobilisations(self, admin, an, camion):
+        """Module 3 : un parc repris en cours de vie, des mises en service récentes, un amortissement dégressif et une
+        cession en préparation. Les dotations sont comptabilisées avec l'historique, le dernier mois restant à passer."""
+        from immobilisations import services as ims
+        from immobilisations.models import CategorieImmobilisation, Immobilisation, SortieImmobilisation
+        u1, reprise = Usine.objects.get(code='U01'), date(an - 1, 1, 1)
+        categorie = lambda code: CategorieImmobilisation.objects.get(code=code)          # noqa: E731
+
+        def parc(designation, code, valeur, service, anciennete=0, **champs):
+            """Immobilisation mise en service ; `anciennete` : années déjà amorties à la reprise, au 1er janvier dernier."""
+            cat = categorie(code)
+            if anciennete:
+                champs.update(amortissements_anterieurs=D(valeur) * anciennete / cat.duree, date_reprise=reprise)
+            champs.setdefault('usine', u1)
+            immo = Immobilisation.objects.create(designation=designation, categorie=cat, valeur=valeur,
+                                                 date_acquisition=service, date_mise_en_service=service, **champs)
+            ims.mettre_en_service(immo, admin)
+            return immo
+
+        parc('Séchoir 1', 'MATERIEL', 96000000, date(an - 6, 1, 1), 5, localisation='Zone sèche — ligne 1')
+        parc('Séchoir 2', 'MATERIEL', 120000000, date(an - 1, 7, 1), localisation='Zone sèche — ligne 2')
+        parc('Presse à balles', 'MATERIEL', 36000000, date(an - 5, 1, 1), 4, localisation='Zone sèche — pressage')
+        parc('Magasin de produits finis', 'BATIMENTS', 240000000, date(an - 11, 1, 1), 10)
+        parc('Camion de collecte VH0001', 'TRANSPORT', 30000000, reprise, centre_cout=camion, numero_serie='4521 JK 01')
+        parc('Groupe électrogène 250 kVA', 'MATERIEL', 20000000, date(an - 1, 1, 15), methode='DEGRESSIF', duree=5,
+             localisation='Local technique')
+        parc('Parc informatique du siège', 'BUREAU', 9000000, date(an - 1, 4, 1), usine=None)
+        chariot = parc('Chariot élévateur — ancien modèle', 'MATERIEL', 8400000, date(an - 9, 1, 1), 8, localisation='Magasin')
+        SortieImmobilisation.objects.create(
+            immobilisation=chariot, date=timezone.localdate(), type='CESSION', prix_cession=1500000,
+            acquereur=Tiers.objects.get(nom='Plastiques et Semelles du Sud'), motif='Remplacé par un chariot neuf')
+
+    def demo_investissement(self, admin, auj, bon):
+        """De la commande d'investissement à la fiche : la réception entre à l'actif, la facture crée l'immobilisation."""
+        from achats import services as acs
+        from achats.models import CommandeAchat, LigneCommande
+        from compta import services as cs
+        from core.models import CategorieArticle
+        genie_civil = Article.objects.create(code='GC-SECHOIR', designation='Génie civil et raccordements du second séchoir',
+                                             categorie='FG', unite='u', famille=CategorieArticle.objects.get(code='TRAVAUX'))
+        entreprise = Tiers.objects.get(nom='Technibat Industrie')
+        commande = CommandeAchat.objects.create(fournisseur=entreprise, date=auj - timedelta(days=12), bon_capex=bon,
+                                                entrepot=Entrepot.objects.get(code='U01-MAGA'), conditions='30 jours fin de mois')
+        LigneCommande.objects.create(commande=commande, article=genie_civil, quantite=1, prix_unitaire=12000000)
+        acs.soumettre_commande(commande)
+        acs.valider_commande(commande, admin)
+        acs.valider_reception(commande.receptions.get(), admin)
+        lignes, _ = cs.a_facturer(entreprise)
+        facture = cs.creer_facture(entreprise, 'TBI-2611-031', auj - timedelta(days=6), [l['lr'].pk for l in lignes], user=admin)
+        cs.valider_facture(facture, admin)

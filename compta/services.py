@@ -4,6 +4,7 @@ import io
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q, Sum
 from django.utils import timezone
@@ -34,8 +35,10 @@ def comptes_attente():
     return {compte_regle(e, 'credit') for e in ('RECEPTION_ACHAT', 'RECEPTION_FDT', 'CHARGE_LOGISTIQUE')}
 
 
-def compte_fournisseur(tiers):
-    return tiers.compte_tiers or compte_regle('FACTURE_FOURNISSEUR', 'credit')
+def compte_fournisseur(tiers, investissement=False):
+    """Compte de la dette : celui de la fiche du tiers, sinon le compte des fournisseurs — d'investissements pour une
+    facture qui porte une immobilisation (§ 8.4.1)."""
+    return tiers.compte_tiers or compte_regle('ACQUISITION_IMMOBILISATION' if investissement else 'FACTURE_FOURNISSEUR', 'credit')
 
 
 # ---------------------------------------------------------------- Facture sur réception (RG-8.1)
@@ -74,7 +77,8 @@ def creer_facture(fournisseur, reference, d, ligne_ids=(), charge_ids=(), user=N
         lr = l['lr']
         LigneFacture.objects.create(facture=f, ligne_reception=lr, libelle=str(lr.ligne.article), centre_cout=lr.ligne.centre_cout,
                                     quantite=l['reste'], prix_unitaire=lr.ligne.prix_unitaire,
-                                    quantite_attendue=l['reste'], prix_attendu=lr.ligne.prix_unitaire)
+                                    quantite_attendue=l['reste'], prix_attendu=lr.ligne.prix_unitaire,
+                                    categorie_immobilisation=_categorie_proposee(lr))
     for c in charges:
         LigneFacture.objects.create(facture=f, charge=c, libelle=f'{c.get_type_display()} — {c.libelle}'[:200], quantite=1,
                                     prix_unitaire=c.montant, quantite_attendue=1, prix_attendu=c.montant)
@@ -82,14 +86,45 @@ def creer_facture(fournisseur, reference, d, ligne_ids=(), charge_ids=(), user=N
     return f
 
 
+def _categorie_proposee(ligne_reception):
+    """Réception d'un investissement : la catégorie d'immobilisations qui utilise le compte où elle est entrée à l'actif."""
+    from immobilisations.models import CategorieImmobilisation
+    if not ligne_reception.immobilisable():
+        return None
+    compte = ligne_reception.compte_debit
+    categories = CategorieImmobilisation.objects.filter(actif=True).filter(
+        Q(compte_immobilisation=compte) | Q(compte_en_cours=compte))
+    return categories.first() if categories.count() == 1 else None
+
+
 def _comptabiliser_facture(f):
-    """Solde le compte d'attente ligne à ligne, constate l'écart, la TVA déductible et la dette."""
+    """Solde le compte d'attente ligne à ligne, constate l'écart, la TVA déductible et la dette.
+
+    Une ligne immobilisable entre à l'actif (§ 8.4.1) : son écart de prix fait partie du coût d'acquisition, sa TVA va au
+    compte de TVA récupérable sur immobilisations, et la fiche est créée une fois la facture comptabilisée.
+    """
+    from immobilisations.services import creer_depuis_facture
     t, tiers = f.taux_change, f.fournisseur
     attentes = comptes_attente()
-    lignes, ht = [], ZERO
-    for l in f.lignes.select_related('compte', 'charge', 'ligne_reception__reception__commande'):
+    lignes, ht, ht_immobilise, immobilisees = [], ZERO, ZERO, []
+    toutes = list(f.lignes.select_related('compte', 'charge', 'categorie_immobilisation',
+                                          'ligne_reception__reception__commande', 'ligne_reception__compte_debit'))
+    for l in toutes:
+        try:
+            l.controler_immobilisable()
+        except ValidationError as e:
+            raise ErreurMetier(' '.join(e.messages))
+    for l in toutes:
         montant = (l.montant() * t).quantize(CENT)
         ht += montant
+        categorie = l.categorie_immobilisation
+        if categorie is not None:
+            ht_immobilise += montant
+        if categorie is not None and l.quantite_attendue is None:           # acquisition en ligne libre
+            actif = categorie.compte_en_cours or categorie.compte_immobilisation
+            lignes.append((actif, None, montant, 0))
+            immobilisees.append((l, actif, montant))
+            continue
         if l.quantite_attendue is None:                       # ligne libre : charge directe
             # Sur un compte d'attente, elle solde des frais d'approche reçus (dossier d'import).
             axes = {'centre_cout': l.centre_cout, 'quantite': l.quantite, 'taux_tva': f.taux_tva}
@@ -107,6 +142,11 @@ def _comptabiliser_facture(f):
         attendu = (l.attendu() * taux_reception).quantize(CENT)
         lignes.append((attente, tiers, attendu, 0))
         ecart = montant - attendu                             # charge si défavorable, produit si favorable
+        if categorie is not None:                             # investissement reçu : l'écart fait partie du coût d'acquisition
+            actif, recu = l.ligne_reception.compte_debit, l.ligne_reception.ligne
+            lignes.append((actif, None, max(ecart, ZERO), max(-ecart, ZERO)))
+            immobilisees.append((l, actif, montant + (recu.frais_ventiles * l.quantite / recu.quantite).quantize(CENT)))
+            continue
         # Analytique : l'écart suit l'imputation de la réception (centre, activité), sauf achat resté en stock.
         if ecart > 0:
             lignes.append((compte_regle('ECART_ACHATS', 'debit'), None, ecart, 0, origine))
@@ -117,10 +157,14 @@ def _comptabiliser_facture(f):
         position = tiers.position()
         if position.compte_tva_deductible is None:
             raise ErreurMetier(f'La position fiscale « {position.libelle} » n\'a pas de compte de TVA déductible.')
-        lignes.append((position.compte_tva_deductible, None, tva, 0))
-    lignes.append((compte_fournisseur(tiers), tiers, 0, ht + tva))
+        tva_immobilisee = (ht_immobilise * f.taux_tva / 100).quantize(CENT)
+        lignes.append((position.compte_tva_immobilisations or position.compte_tva_deductible, None, tva_immobilisee, 0))
+        lignes.append((position.compte_tva_deductible, None, tva - tva_immobilisee, 0))
+    lignes.append((compte_fournisseur(tiers, investissement=bool(ht_immobilise)), tiers, 0, ht + tva))
     ecrire(journal_regle('FACTURE_FOURNISSEUR'), f.date, f'Facture {f.reference} — {tiers.nom}', lignes, f.numero,
            'FACTURE_FOURNISSEUR')
+    for l, actif, valeur in immobilisees:
+        creer_depuis_facture(l, actif, valeur)
     for l in f.lignes.filter(charge__isnull=False).select_related('charge'):
         l.charge.statut = 'FACTUREE'
         l.charge.save()
@@ -283,7 +327,13 @@ def valider_reglement(r, user=None, data=None):
     elif ecart < 0:
         lignes.append((compte_regle('ECART_CHANGE', 'debit'), None, -ecart, 0))
     ecrire(journal_regle(evenement), r.date, lib, lignes, f.numero, evenement)
-    nature = 'FOURNISSEURS' if r.facture_fournisseur_id else 'VENTES_LOCALES' if r.facture_client_id else 'VENTES_EXPORT'
+    # Acquisition ou cession d'immobilisation : un flux d'investissement, ni une charge courante ni une vente.
+    if r.facture_fournisseur_id:
+        nature = 'AUTRE' if f.investissement() else 'FOURNISSEURS'
+    elif r.facture_client_id:
+        nature = 'AUTRE' if f.sortie_immobilisation_id else 'VENTES_LOCALES'
+    else:
+        nature = 'VENTES_EXPORT'
     mouvement_tresorerie(ct, r.date, lib, reference, signe * (r.montant if ct.devise == f.devise else au_cours_du_jour),
                          signe * au_cours_du_jour, nature)
     r.ecart_change, r.statut = ecart, 'VALIDE'
@@ -473,6 +523,8 @@ ENTREES = {'PRODUITS'}
 # Natures des flux prévus que le tableau de trésorerie du contrôle de gestion (§ 9.4.2) regroupe par ligne.
 FLUX_FDT, FLUX_EXPORT, FLUX_EXPOSITION, FLUX_LOCAL = ('Achats fond de tasse', 'Ventes export', 'Exposition export à convertir',
                                                        'Ventes locales')
+FLUX_IMMOBILISATIONS = 'Acquisitions d\'immobilisations'             # engagées ou facturées (§ 8.6)
+FLUX_CESSIONS = 'Cessions d\'immobilisations'                         # prix de cession restant à encaisser
 
 
 def flux_prevus(aujourdhui):
@@ -486,19 +538,24 @@ def flux_prevus(aujourdhui):
         flux.append((f.date, 'CHARGES', FLUX_FDT, f.net_a_payer, 'XOF', f.net_a_payer))
     for f in FactureFournisseur.objects.filter(statut='VALIDEE').select_related('fournisseur'):
         nature = 'Transport et services extérieurs' if f.fournisseur.type == 'TRANSITAIRE' else 'Achats et frais généraux'
-        flux.append((f.echeance, 'CHARGES', nature, f.reste() * f.taux_change, f.devise, f.reste()))
+        rubrique = 'CHARGES'
+        if f.investissement():
+            rubrique, nature = 'INVESTISSEMENT', FLUX_IMMOBILISATIONS
+        flux.append((f.echeance, rubrique, nature, f.reste() * f.taux_change, f.devise, f.reste()))
     for c in ChargeLogistique.objects.filter(statut='A_FACTURER', factures__isnull=True):
         flux.append((c.date + delai, 'CHARGES', 'Transport et services extérieurs', c.montant, 'XOF', c.montant))
     for lr in LigneReception.objects.filter(reception__statut='VALIDEE', factures__isnull=True, quantite_recue__gt=0) \
             .select_related('reception__commande', 'ligne'):
         cmd = lr.reception.commande
         devise = (lr.quantite_recue * lr.ligne.prix_unitaire).quantize(CENT)
-        flux.append((lr.reception.date + delai, 'CHARGES', 'Achats et frais généraux', devise * cmd.taux_change, cmd.devise, devise))
+        rubrique, nature = ('INVESTISSEMENT', FLUX_IMMOBILISATIONS) if lr.immobilisable() else ('CHARGES', 'Achats et frais généraux')
+        flux.append((lr.reception.date + delai, rubrique, nature, devise * cmd.taux_change, cmd.devise, devise))
     for f in FactureVente.objects.all():
         if f.reste() > 0:
             flux.append((f.echeance or f.date + delai, 'PRODUITS', FLUX_EXPORT, f.reste() * f.taux_change, f.devise, f.reste()))
     for f in FactureClient.objects.filter(statut='VALIDEE'):
-        flux.append((f.echeance, 'PRODUITS', FLUX_LOCAL, f.reste(), 'XOF', f.reste()))
+        flux.append((f.echeance, 'PRODUITS', FLUX_CESSIONS if f.sortie_immobilisation_id else FLUX_LOCAL, f.reste(), 'XOF',
+                     f.reste()))
     for sc in SousContrat.objects.filter(statut__in=('VALIDE', 'EXPEDIE')):
         flux.append((sc.date_embarquement() + delai, 'PRODUITS', FLUX_EXPOSITION,
                      sc.montant() * sc.taux_change, sc.devise(), sc.montant()))

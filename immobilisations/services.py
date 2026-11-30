@@ -1,0 +1,305 @@
+"""Règles de gestion du module 3 : immobilisations."""
+from django.core.exceptions import ValidationError
+from django.db import transaction
+
+from datetime import date
+
+from django.db.models import Q, Sum
+
+from core.models import ZERO, ErreurMetier, compte_regle, date_saisie, ecrire, journal_regle, journaliser, param_texte
+from .models import EcheanceAmortissement, Immobilisation
+from .plan import fin_de_mois
+
+
+def _valider(objet):
+    """Contrôles de la fiche, rendus comme une erreur de gestion lisible."""
+    try:
+        objet.full_clean()
+    except ValidationError as e:
+        raise ErreurMetier(' '.join(e.messages))
+
+
+def creer_depuis_facture(ligne, compte_acquisition, valeur):
+    """Écran 3.1b — la ligne immobilisable d'une facture validée génère sa fiche, rattachée à sa catégorie.
+
+    La fiche garde le lien vers la facture et, pour une commande d'investissement, vers son bon à budgétiser. Si la
+    catégorie n'active pas la création automatique, la ligne entre à l'actif sans fiche.
+    """
+    categorie, facture = ligne.categorie_immobilisation, ligne.facture
+    if not categorie.creation_automatique:
+        return None
+    commande = ligne.ligne_reception.reception.commande if ligne.ligne_reception_id else None
+    bon = commande.bon_capex if commande else None
+    immo = Immobilisation.objects.create(
+        designation=ligne.libelle[:150], categorie=categorie, valeur=valeur, date_acquisition=facture.date,
+        fournisseur=facture.fournisseur, compte_acquisition=compte_acquisition, bon_capex=bon,
+        usine=(bon.usine if bon else None) or (commande.entrepot.usine if commande else None))
+    ligne.immobilisation = immo
+    ligne.save()
+    journaliser(None, immo, 'Création depuis la facture fournisseur', f'{facture.numero} — {facture.reference}')
+    return immo
+
+
+def generer_tableau(immo):
+    """Écrit le tableau d'amortissement de la fiche : une échéance par mois, avec son cumul et sa valeur nette."""
+    immo.echeances.all().delete()
+    cumul, echeances = immo.amortissements_anterieurs, []
+    for jour, montant in immo.plan():
+        cumul += montant
+        echeances.append(EcheanceAmortissement(immobilisation=immo, date=jour, montant=montant, cumul=cumul,
+                                               vnc=immo.valeur - cumul))
+    EcheanceAmortissement.objects.bulk_create(echeances)
+    return len(echeances)
+
+
+@transaction.atomic
+def mettre_en_service(immo, user=None, data=None):
+    """Écran 3.2 — la mise en service valide le tableau d'amortissement et, s'il y a lieu, passe l'immobilisation en
+    cours au compte d'immobilisation en service (§ 8.4.1)."""
+    if immo.statut != 'BROUILLON':
+        raise ErreurMetier('Cette immobilisation est déjà en service ou sortie du parc.')
+    if (data or {}).get('date'):
+        immo.date_mise_en_service = date_saisie(data)
+    if not immo.date_mise_en_service:
+        raise ErreurMetier('Indiquez la date de mise en service : elle fait courir l\'amortissement.')
+    _valider(immo)
+    if immo.compte_acquisition_id and immo.compte_acquisition_id != immo.compte_immobilisation_id:
+        ecrire(journal_regle('MISE_EN_SERVICE'), immo.date_mise_en_service, f'Mise en service — {immo.designation}',
+               [(immo.compte_immobilisation, None, immo.valeur, 0), (immo.compte_acquisition, None, 0, immo.valeur)],
+               immo.numero, 'MISE_EN_SERVICE')
+    immo.statut = 'EN_SERVICE'
+    immo.save()
+    n = generer_tableau(immo)
+    journaliser(user, immo, 'Mise en service', f'{immo.date_mise_en_service:%d/%m/%Y} — tableau de {n} échéances validé')
+    return f'{immo.numero} en service : tableau d\'amortissement de {n} échéances validé.'
+
+
+# ---------------------------------------------------------------- Dotations aux amortissements (§ 3.4, § 8.4.2)
+
+def _dues(mois, immobilisation=None):
+    """Échéances à comptabiliser jusqu'à la fin du mois, par immobilisation en service : le mois et ses retards."""
+    fin = fin_de_mois(mois.year, mois.month)
+    dues = EcheanceAmortissement.objects.filter(statut='PREVUE', date__lte=fin, immobilisation__statut='EN_SERVICE')
+    if immobilisation is not None:
+        dues = dues.filter(immobilisation=immobilisation)
+    dues = dues \
+        .select_related('immobilisation__compte_dotation', 'immobilisation__compte_amortissement',
+                        'immobilisation__centre_cout', 'immobilisation__usine').order_by('immobilisation__numero', 'date')
+    return fin, list(dues)
+
+
+def apercu_dotations(mois):
+    """Ce que la routine comptabiliserait pour ce mois : une ligne par immobilisation."""
+    lignes = {}
+    for e in _dues(mois)[1]:
+        ligne = lignes.setdefault(e.immobilisation_id, {'immobilisation': e.immobilisation, 'montant': 0, 'echeances': 0})
+        ligne['montant'] += e.montant
+        ligne['echeances'] += 1
+    return list(lignes.values())
+
+
+@transaction.atomic
+def comptabiliser_dotations(mois, user=None, immobilisation=None, report=None):
+    """Routine d'échéance : une pièce équilibrée par date, avec les lignes débit / crédit de chaque immobilisation.
+
+    Les échéances en retard sont rattrapées chacune à sa date ; celles d'une période verrouillée passent à la date de
+    `report` — à défaut, la fin du mois de la routine. La dotation porte le compte analytique et le site de la fiche :
+    elle alimente le coût de revient.
+    """
+    fin, dues = _dues(mois, immobilisation)
+    verrou = param_texte('DATE_VERROU')
+    verrou = date.fromisoformat(verrou) if verrou else None
+    par_date = {}
+    for e in dues:
+        jour = (report or fin) if verrou and e.date <= verrou else e.date
+        par_date.setdefault(jour, {}).setdefault(e.immobilisation, []).append(e)
+    bilan = {'pieces': [], 'montant': 0, 'immobilisations': len({e.immobilisation_id for e in dues})}
+    for jour, par_immobilisation in sorted(par_date.items()):
+        lignes = []
+        for immo, echeances in par_immobilisation.items():
+            montant = sum(e.montant for e in echeances)
+            axes = {'centre_cout': immo.centre_cout, 'usine': immo.usine, 'libelle': f'Dotation {immo.numero} — {immo.designation}'}
+            lignes += [(immo.compte_dotation, None, montant, 0, axes), (immo.compte_amortissement, None, 0, montant)]
+            bilan['montant'] += montant
+        piece = ecrire(journal_regle('DOTATION_AMORTISSEMENT'), jour, f'Dotations aux amortissements — {jour:%m/%Y}', lignes,
+                       f'DOT-{jour:%Y-%m}', 'DOTATION_AMORTISSEMENT')
+        EcheanceAmortissement.objects.filter(pk__in=[e.pk for es in par_immobilisation.values() for e in es]) \
+            .update(statut='COMPTABILISEE', ecriture=piece)
+        bilan['pieces'].append(piece)
+    return bilan
+
+
+# ---------------------------------------------------------------- Sorties : cession et mise au rebut (§ 3.3)
+
+@transaction.atomic
+def valider_sortie(sortie, user=None, data=None):
+    """Sort le bien du parc : dotation complémentaire jusqu'à la date de sortie, valeur nette comptable en charge,
+    plus ou moins-value, et facture du prix de cession à l'acquéreur. L'amortissement s'arrête."""
+    from compta import services as cs
+    from compta.models import FactureClient, LigneFactureClient, Reglement
+    if sortie.statut != 'BROUILLON':
+        raise ErreurMetier('Cette sortie est déjà validée.')
+    try:
+        sortie.controler()
+    except ValidationError as e:
+        raise ErreurMetier(' '.join(e.messages))
+    immo, jour = sortie.immobilisation, sortie.date
+    # Dotation complémentaire : les mois en retard, puis le mois de la sortie arrêté à sa date ; le reste du tableau tombe.
+    for echeance, montant in immo.dotations_jusqu_au(jour):
+        if (echeance.date.year, echeance.date.month) != (jour.year, jour.month):
+            continue
+        if not montant:                                   # rien de couru ce mois-là : pas d'échéance à comptabiliser
+            echeance.delete()
+            continue
+        echeance.cumul, echeance.vnc = echeance.cumul - echeance.montant + montant, echeance.vnc + echeance.montant - montant
+        echeance.montant, echeance.date = montant, jour
+        echeance.save()
+    immo.echeances.filter(statut='PREVUE', date__gt=jour).delete()
+    comptabiliser_dotations(jour, user, immo, report=jour)
+    sortie.amortissements = immo.amortissements_cumules()
+    sortie.vnc = immo.valeur - sortie.amortissements
+    sortie.resultat = sortie.prix_cession - sortie.vnc
+    libelle = f'{sortie.get_type_display()} — {immo.numero} {immo.designation}'
+    ecrire(journal_regle('SORTIE_IMMOBILISATION'), jour, libelle, [
+        (immo.compte_amortissement, None, sortie.amortissements, 0),
+        (compte_regle('SORTIE_IMMOBILISATION', 'debit'), None, sortie.vnc, 0, {'usine': immo.usine}),
+        (immo.compte_immobilisation, None, 0, immo.valeur)], sortie.numero, 'SORTIE_IMMOBILISATION')
+    if sortie.prix_cession:
+        facture = FactureClient.objects.create(client=sortie.acquereur, date=jour, objet=libelle[:150], sortie_immobilisation=sortie)
+        LigneFactureClient.objects.create(facture=facture, libelle=libelle[:200], quantite=1, prix_unitaire=sortie.prix_cession,
+                                          compte=compte_regle('CESSION_IMMOBILISATION', 'credit'))
+        cs.valider_facture_client(facture, user)
+        if sortie.compte_tresorerie_id:
+            cs.valider_reglement(Reglement.objects.create(facture_client=facture, date=jour, montant=facture.reste(),
+                                                          compte_tresorerie=sortie.compte_tresorerie), user)
+    immo.statut = 'CEDEE' if sortie.type == 'CESSION' else 'REBUT'
+    immo.save()
+    sortie.statut = 'VALIDEE'
+    sortie.save()
+    journaliser(user, immo, sortie.get_type_display(), f'{sortie.numero} — valeur nette {sortie.vnc:.0f}, résultat {sortie.resultat:.0f}')
+    return (f'{immo.numero} sortie du parc : valeur nette comptable {sortie.vnc:,.0f} FCFA, '
+            f'{"plus" if sortie.resultat >= 0 else "moins"}-value {abs(sortie.resultat):,.0f} FCFA.').replace(',', '\u202f')
+
+
+# ---------------------------------------------------------------- Parc et tableau d'amortissement (écrans 3.1d et 3.2)
+
+def tableau_annuel(immo):
+    """Tableau d'amortissement par exercice : dotation, cumul et valeur nette en fin d'exercice, part déjà comptabilisée."""
+    lignes = {}
+    for e in immo.echeances.all():
+        ligne = lignes.setdefault(e.date.year, {'exercice': e.date.year, 'dotation': ZERO, 'comptabilise': ZERO})
+        ligne['dotation'] += e.montant
+        ligne['comptabilise'] += e.montant if e.statut == 'COMPTABILISEE' else ZERO
+        ligne['cumul'], ligne['vnc'] = e.cumul, e.vnc            # la dernière échéance de l'exercice donne sa clôture
+    return list(lignes.values())
+
+
+def tableau_previsionnel(immo):
+    """Tableau par exercice d'une fiche pas encore en service, tel qu'il serait validé avec ses règles actuelles."""
+    lignes, cumul = {}, immo.amortissements_anterieurs
+    for jour, montant in immo.plan():
+        cumul += montant
+        ligne = lignes.setdefault(jour.year, {'exercice': jour.year, 'dotation': ZERO, 'comptabilise': ZERO})
+        ligne['dotation'] += montant
+        ligne['cumul'], ligne['vnc'] = cumul, immo.valeur - cumul
+    return list(lignes.values())
+
+
+def parc(statut=None, categorie=None, usine=None, recherche=''):
+    """Vue d'ensemble du parc : indicateurs de pilotage et regroupements par catégorie et par site.
+
+    `recherche` porte sur le numéro, la désignation ou le numéro de série."""
+    immobilisations = Immobilisation.objects.select_related('categorie', 'usine')
+    for champ, valeur in (('statut', statut), ('categorie', categorie), ('usine', usine)):
+        if valeur:
+            immobilisations = immobilisations.filter(**{champ: valeur})
+    if recherche:
+        immobilisations = immobilisations.filter(Q(numero__icontains=recherche) | Q(designation__icontains=recherche)
+                                                 | Q(numero_serie__icontains=recherche))
+    dotes = dict(EcheanceAmortissement.objects.filter(statut='COMPTABILISEE', immobilisation__in=immobilisations)
+                 .values_list('immobilisation').annotate(t=Sum('montant')).order_by())
+    p = {'valeur_brute': ZERO, 'amortissements': ZERO, 'vnc': ZERO, 'en_service': 0, 'a_mettre_en_service': 0, 'sorties': 0,
+         'valeur_sortie': ZERO, 'valeur_en_attente': ZERO, 'lignes': []}
+    groupes = {'par_categorie': {}, 'par_site': {}}
+    for i in immobilisations:
+        cumul = i.valeur if i.statut in ('CEDEE', 'REBUT') else i.amortissements_anterieurs + (dotes.get(i.pk) or ZERO)
+        p['lignes'].append({'immobilisation': i, 'amortissements': cumul, 'vnc': i.valeur - cumul})
+        if i.statut == 'BROUILLON':
+            p['a_mettre_en_service'] += 1
+            p['valeur_en_attente'] += i.valeur
+            continue
+        if i.statut != 'EN_SERVICE':
+            p['sorties'] += 1
+            p['valeur_sortie'] += i.valeur
+            continue
+        p['en_service'] += 1
+        p['valeur_brute'] += i.valeur
+        p['amortissements'] += cumul
+        for regroupement, cle in (('par_categorie', str(i.categorie)), ('par_site', str(i.usine) if i.usine else 'Sans site')):
+            g = groupes[regroupement].setdefault(cle, {'libelle': cle, 'nombre': 0, 'valeur_brute': ZERO, 'amortissements': ZERO})
+            g['nombre'] += 1
+            g['valeur_brute'] += i.valeur
+            g['amortissements'] += cumul
+    p['vnc'] = p['valeur_brute'] - p['amortissements']
+    for regroupement, contenu in groupes.items():
+        p[regroupement] = sorted(contenu.values(), key=lambda g: g['libelle'])
+        for g in p[regroupement]:
+            g['vnc'] = g['valeur_brute'] - g['amortissements']
+    return p
+
+
+def rattacher(immo, user=None, data=None):
+    """Le rattachement d'une immobilisation en service peut évoluer : les prochaines dotations le suivent."""
+    from core.models import CentreCout, Usine
+    if immo.statut != 'EN_SERVICE':
+        raise ErreurMetier('Seule une immobilisation en service change de rattachement ; un brouillon se modifie directement.')
+    data = data or {}
+    avant = (immo.centre_cout, immo.usine, immo.localisation)
+    if data.get('centre_cout'):
+        immo.centre_cout = CentreCout.objects.get(pk=data['centre_cout'])
+    if data.get('usine'):
+        immo.usine = Usine.objects.get(pk=data['usine'])
+    if data.get('localisation'):
+        immo.localisation = data['localisation'].strip()[:100]
+    if (immo.centre_cout, immo.usine, immo.localisation) == avant:
+        raise ErreurMetier('Indiquez au moins un élément de rattachement à changer.')
+    immo.save()
+    journaliser(user, immo, 'Changement de rattachement',
+                f'{avant[0] or "—"} / {avant[1] or "—"} → {immo.centre_cout or "—"} / {immo.usine or "—"}')
+    return 'Rattachement modifié : il s\'applique aux dotations à venir.'
+
+
+def mois_a_doter():
+    """Mois proposé à l'ouverture de l'écran des dotations : le plus ancien qui reste à comptabiliser, sinon le mois en cours."""
+    from django.utils import timezone
+    en_retard = EcheanceAmortissement.objects.filter(statut='PREVUE', immobilisation__statut='EN_SERVICE').order_by('date').first()
+    aujourdhui = timezone.localdate()
+    if en_retard and en_retard.date <= fin_de_mois(aujourdhui.year, aujourdhui.month):
+        return en_retard.date.replace(day=1)
+    return aujourdhui.replace(day=1)
+
+
+def pieces_du_mois(mois):
+    """Pièces de dotation datées de ce mois : pour chacune, la ligne débit / crédit de chaque immobilisation (écran 3.4).
+
+    Le rattachement analytique affiché est celui de la pièce, lu dans le journal analytique : il ne suit pas un
+    changement de rattachement postérieur.
+    """
+    from core.models import Ecriture, EcritureAnalytique
+    pieces = []
+    for ecriture in Ecriture.objects.filter(piece=f'DOT-{mois:%Y-%m}').select_related('journal').order_by('date', 'id'):
+        imputations = {a.libelle.split(' — ')[0]: a for a in EcritureAnalytique.objects.filter(
+            ligne__ecriture=ecriture).select_related('centre_cout', 'usine')}
+        lignes = {}
+        for e in EcheanceAmortissement.objects.filter(ecriture=ecriture).select_related(
+                'immobilisation__compte_dotation', 'immobilisation__compte_amortissement').order_by('immobilisation__numero'):
+            imputation = imputations.get(f'Dotation {e.immobilisation.numero}')
+            ligne = lignes.setdefault(e.immobilisation_id, {
+                'immobilisation': e.immobilisation, 'montant': ZERO, 'centre_cout': imputation and imputation.centre_cout,
+                'usine': imputation and imputation.usine})
+            ligne['montant'] += e.montant
+        debit = sum((l.debit for l in ecriture.lignes.all()), ZERO)
+        credit = sum((l.credit for l in ecriture.lignes.all()), ZERO)
+        pieces.append({'ecriture': ecriture, 'lignes': list(lignes.values()), 'debit': debit, 'credit': credit,
+                       'equilibree': debit == credit})
+    return pieces

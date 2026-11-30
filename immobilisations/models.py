@@ -1,0 +1,288 @@
+"""Module 3 — Gestion des immobilisations : catégories, parc, tableaux d'amortissement, sorties."""
+from decimal import Decimal
+
+from django.core.exceptions import ValidationError
+from django.db import models
+from django.db.models import Sum
+from django.utils import timezone
+
+from core.models import ZERO, CentreCout, Compte, CompteTresorerie, Document, Ecriture, ErreurMetier, Tiers, Usine
+from .plan import coefficient_degressif, echeancier, fin_de_mois
+
+METHODES = [('LINEAIRE', 'Linéaire'), ('DEGRESSIF', 'Dégressif')]
+
+
+class Regles(models.Model):
+    """Règles d'amortissement et comptes : portés par la catégorie, hérités puis modifiables sur chaque fiche (§ 3.1)."""
+    methode = models.CharField('Méthode d\'amortissement', max_length=9, choices=METHODES, blank=True)
+    duree = models.PositiveSmallIntegerField('Durée d\'utilité (années)', null=True, blank=True)
+    coefficient = models.DecimalField('Coefficient dégressif', max_digits=4, decimal_places=2, null=True, blank=True,
+                                      help_text='Vide : 1,5 jusqu\'à 4 ans, 2 pour 5 ou 6 ans, 2,5 au-delà.')
+    compte_immobilisation = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                              limit_choices_to={'numero__startswith': '2'},
+                                              verbose_name='Compte d\'immobilisation')
+    compte_en_cours = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                        limit_choices_to={'numero__startswith': '2'},
+                                        verbose_name='Compte d\'immobilisation en cours',
+                                        help_text='S\'il est renseigné, l\'acquisition y attend la mise en service.')
+    compte_amortissement = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                             limit_choices_to={'nature': 'BILAN'},
+                                             verbose_name='Compte d\'amortissement cumulé')
+    compte_dotation = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                        limit_choices_to={'nature': 'CHARGE'}, verbose_name='Compte de dotation')
+    centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                    verbose_name='Compte analytique',
+                                    help_text='Centre de coûts qui reçoit la dotation : il la rattache à une activité, '
+                                              'ou la fait répartir s\'il s\'agit d\'une charge indirecte.')
+
+    class Meta:
+        abstract = True
+
+    REGLES = ('methode', 'duree', 'coefficient', 'compte_immobilisation', 'compte_en_cours', 'compte_amortissement',
+              'compte_dotation', 'centre_cout')
+
+    def controler_regles(self):
+        erreurs = {}
+        if not self.methode:
+            erreurs['methode'] = 'Choisissez la méthode d\'amortissement.'
+        if not self.duree:
+            erreurs['duree'] = 'La durée d\'utilité est d\'au moins un an.'
+        for champ in ('compte_immobilisation', 'compte_amortissement', 'compte_dotation'):
+            if getattr(self, f'{champ}_id') is None:
+                erreurs[champ] = 'Ce compte est obligatoire.'
+        if self.coefficient is not None and self.coefficient < 1:
+            erreurs['coefficient'] = 'Le coefficient dégressif est au moins égal à 1.'
+        if erreurs:
+            raise ValidationError(erreurs)
+
+    def taux(self):
+        """Taux annuel appliqué, en % : linéaire, ou linéaire × coefficient en dégressif."""
+        if not self.duree:
+            return None
+        coefficient = (self.coefficient or coefficient_degressif(self.duree)) if self.methode == 'DEGRESSIF' else 1
+        return (Decimal(100) * coefficient / self.duree).quantize(Decimal('0.01'))
+    taux.short_description = 'Taux annuel (%)'
+
+
+class CategorieImmobilisation(Regles):
+    """Écran 3.1c — la catégorie porte les règles par défaut des immobilisations qui lui sont rattachées."""
+    code = models.CharField('Code', max_length=20, unique=True)
+    libelle = models.CharField('Libellé', max_length=100)
+    creation_automatique = models.BooleanField(
+        'Création automatique depuis la facture fournisseur', default=True,
+        help_text='Une ligne de facture marquée immobilisable dans cette catégorie crée sa fiche à la validation.')
+    actif = models.BooleanField('Active', default=True)
+
+    class Meta:
+        verbose_name = 'Catégorie d\'immobilisations'
+        verbose_name_plural = 'Catégories d\'immobilisations'
+        ordering = ['code']
+
+    def __str__(self):
+        return f'{self.code} — {self.libelle}'
+
+    def clean(self):
+        self.controler_regles()
+
+
+class Immobilisation(Regles, Document):
+    """Écran 3.1 — fiche d'une immobilisation, de l'acquisition à la sortie."""
+    SOUCHE = 'IMM'
+    STATUTS = [('BROUILLON', 'À mettre en service'), ('EN_SERVICE', 'En service'), ('CEDEE', 'Cédée'),
+               ('REBUT', 'Mise au rebut')]
+    FIGES = ('categorie', 'valeur', 'date_mise_en_service', 'amortissements_anterieurs', 'date_reprise', 'methode', 'duree',
+             'coefficient', 'compte_immobilisation', 'compte_en_cours', 'compte_amortissement', 'compte_dotation')
+    designation = models.CharField('Désignation', max_length=150)
+    categorie = models.ForeignKey(CategorieImmobilisation, on_delete=models.PROTECT, related_name='immobilisations',
+                                  verbose_name='Catégorie')
+    usine = models.ForeignKey(Usine, null=True, blank=True, on_delete=models.PROTECT, verbose_name='Site')
+    localisation = models.CharField('Atelier, ligne ou emplacement', max_length=100, blank=True)
+    numero_serie = models.CharField('N° de série constructeur', max_length=60, blank=True)
+    fournisseur = models.ForeignKey(Tiers, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                    verbose_name='Fournisseur')
+    bon_capex = models.ForeignKey('gestion.BonCapex', null=True, blank=True, on_delete=models.PROTECT,
+                                  related_name='immobilisations', verbose_name='Bon à budgétiser (CAPEX)')
+    date_acquisition = models.DateField('Date d\'acquisition')
+    valeur = models.DecimalField('Valeur d\'acquisition (hors taxes)', max_digits=18, decimal_places=2)
+    date_mise_en_service = models.DateField('Date de mise en service', null=True, blank=True)
+    amortissements_anterieurs = models.DecimalField(
+        'Amortissements antérieurs', max_digits=18, decimal_places=2, default=ZERO,
+        help_text='Immobilisation existante reprise en cours de vie : cumul déjà amorti à la date de reprise.')
+    date_reprise = models.DateField('Date de reprise', null=True, blank=True,
+                                    help_text='Date à partir de laquelle l\'ERP calcule et comptabilise les dotations.')
+    compte_acquisition = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                           editable=False, verbose_name='Compte débité à l\'acquisition')
+    statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
+
+    class Meta:
+        verbose_name = 'Immobilisation'
+        verbose_name_plural = 'Immobilisations'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f'{self.numero} — {self.designation}'
+
+    def heriter(self):
+        """Règles laissées vides : celles de la catégorie, tant que la fiche n'est pas en service."""
+        if self.statut != 'BROUILLON':
+            return
+        for regle in self.REGLES:
+            if getattr(self, regle) in (None, ''):
+                setattr(self, regle, getattr(self.categorie, regle))
+
+    def clean(self):
+        if not self.categorie_id:
+            return
+        self.heriter()
+        self.controler_regles()
+        erreurs = {}
+        if self.valeur is not None and self.valeur <= 0:
+            erreurs['valeur'] = 'La valeur d\'acquisition doit être positive.'
+        anterieurs = self.amortissements_anterieurs or ZERO
+        if anterieurs < 0 or (self.valeur is not None and anterieurs > self.valeur):
+            erreurs['amortissements_anterieurs'] = 'Les amortissements antérieurs sont compris entre zéro et la valeur d\'acquisition.'
+        if anterieurs and not self.date_reprise:
+            erreurs['date_reprise'] = 'Indiquez la date de reprise à laquelle ce cumul est arrêté.'
+        if self.date_reprise and self.date_mise_en_service and self.date_reprise < self.date_mise_en_service:
+            erreurs['date_reprise'] = 'La reprise ne peut pas précéder la mise en service.'
+        if erreurs:
+            raise ValidationError(erreurs)
+
+    def save(self, *args, **kwargs):
+        self.heriter()
+        ancienne = Immobilisation.objects.filter(pk=self.pk).first() if self.pk else None
+        if ancienne and ancienne.compte_acquisition_id and ancienne.valeur != self.valeur:
+            raise ErreurMetier(f'{self.numero} vient d\'une facture fournisseur : sa valeur d\'acquisition est celle que la '
+                               'facture a portée à l\'actif.')
+        if ancienne and ancienne.statut != 'BROUILLON' and any(getattr(ancienne, c) != getattr(self, c) for c in self.FIGES):
+            raise ErreurMetier(f'{self.numero} est {self.get_statut_display().lower()} : sa valeur, ses dates et ses règles '
+                               'd\'amortissement sont figées. Seul son rattachement (site, compte analytique, '
+                               'emplacement) reste modifiable.')
+        super().save(*args, **kwargs)
+
+    def plan(self, arret=None):
+        """Échéancier calculé d'après la fiche (§ 3.2) ; `arret` l'interrompt à une date de sortie."""
+        return echeancier(self.valeur, self.duree, self.methode, self.date_mise_en_service, self.coefficient,
+                          self.amortissements_anterieurs, self.date_reprise, arret)
+
+    def amortissements_cumules(self):
+        """Cumul comptabilisé : amortissements antérieurs et dotations passées en comptabilité."""
+        if self.statut in ('CEDEE', 'REBUT'):
+            return self.valeur
+        passees = self.echeances.filter(statut='COMPTABILISEE').aggregate(t=Sum('montant'))['t'] or ZERO
+        return self.amortissements_anterieurs + passees
+    amortissements_cumules.short_description = 'Amortissements cumulés'
+
+    def vnc(self):
+        return self.valeur - self.amortissements_cumules()
+    vnc.short_description = 'Valeur nette comptable'
+
+    def dotations_jusqu_au(self, jour):
+        """Dotations qui resteraient à passer si l'immobilisation sortait ce jour-là : [(échéance, montant)].
+
+        Les mois en retard sont dus en entier ; celui de la sortie compte les jours courus jusqu'à sa date, d'après le
+        plan d'amortissement arrêté ce jour-là (le dernier jour du mois vaut le mois entier).
+        """
+        fin, mois_de_sortie = fin_de_mois(jour.year, jour.month), (jour.year, jour.month)
+        arrete = {(d.year, d.month): montant for d, montant in self.plan(arret=jour)}
+        return [(e, arrete.get(mois_de_sortie, ZERO) if (e.date.year, e.date.month) == mois_de_sortie else e.montant)
+                for e in self.echeances.filter(statut='PREVUE', date__lte=fin)]
+
+    def fin_amortissement(self):
+        derniere = self.echeances.order_by('-date').first()
+        return derniere.date if derniere else None
+    fin_amortissement.short_description = 'Fin d\'amortissement'
+
+    def facture(self):
+        """Facture fournisseur d'origine, quand la fiche en est issue (écran 3.1b)."""
+        ligne = getattr(self, 'ligne_facture', None)
+        return ligne.facture if ligne else None
+    facture.short_description = 'Facture d\'origine'
+
+
+class EcheanceAmortissement(models.Model):
+    """Une ligne du tableau d'amortissement : la dotation d'un mois."""
+    STATUTS = [('PREVUE', 'À comptabiliser'), ('COMPTABILISEE', 'Comptabilisée')]
+    immobilisation = models.ForeignKey(Immobilisation, on_delete=models.CASCADE, related_name='echeances')
+    date = models.DateField('Échéance')
+    montant = models.DecimalField('Dotation', max_digits=18, decimal_places=2)
+    cumul = models.DecimalField('Amortissements cumulés', max_digits=18, decimal_places=2)
+    vnc = models.DecimalField('Valeur nette comptable', max_digits=18, decimal_places=2)
+    statut = models.CharField('Statut', max_length=13, choices=STATUTS, default='PREVUE')
+    ecriture = models.ForeignKey(Ecriture, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                 verbose_name='Pièce comptable')
+
+    class Meta:
+        verbose_name = 'Échéance d\'amortissement'
+        verbose_name_plural = 'Échéances d\'amortissement'
+        ordering = ['date', 'id']
+
+    def __str__(self):
+        return f'{self.immobilisation.numero} — {self.date:%m/%Y}'
+
+    def exercice(self):
+        return self.date.year
+    exercice.short_description = 'Exercice'
+
+
+class SortieImmobilisation(Document):
+    """Écran 3.3 — cession ou mise au rebut : la valeur nette comptable résiduelle et la plus ou moins-value."""
+    SOUCHE = 'SOR'
+    TYPES = [('CESSION', 'Cession'), ('REBUT', 'Mise au rebut')]
+    STATUTS = [('BROUILLON', 'À valider'), ('VALIDEE', 'Validée')]
+    immobilisation = models.ForeignKey(Immobilisation, on_delete=models.PROTECT, related_name='sorties',
+                                       limit_choices_to={'statut': 'EN_SERVICE'}, verbose_name='Immobilisation')
+    date = models.DateField('Date de sortie')
+    type = models.CharField('Nature', max_length=7, choices=TYPES, default='CESSION')
+    prix_cession = models.DecimalField('Prix de cession (hors taxes)', max_digits=18, decimal_places=2, default=ZERO)
+    acquereur = models.ForeignKey(Tiers, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                  limit_choices_to={'type': 'CLIENT'}, verbose_name='Acquéreur',
+                                  help_text='Le prix de cession lui est facturé, avec la TVA de sa position fiscale.')
+    compte_tresorerie = models.ForeignKey(CompteTresorerie, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                          verbose_name='Encaissé sur', help_text='Vide : la facture de cession reste à encaisser.')
+    motif = models.CharField('Motif', max_length=200, blank=True)
+    amortissements = models.DecimalField('Amortissements cumulés à la sortie', max_digits=18, decimal_places=2, null=True,
+                                         editable=False)
+    vnc = models.DecimalField('Valeur nette comptable', max_digits=18, decimal_places=2, null=True, editable=False)
+    resultat = models.DecimalField('Plus ou moins-value', max_digits=18, decimal_places=2, null=True, editable=False)
+    statut = models.CharField('Statut', max_length=9, choices=STATUTS, default='BROUILLON', editable=False)
+
+    class Meta:
+        verbose_name = 'Sortie d\'immobilisation'
+        verbose_name_plural = 'Sorties d\'immobilisations'
+        ordering = ['-date', '-id']
+
+    def controler(self):
+        """Contrôles communs à la saisie et à la validation ; lève ValidationError."""
+        immo, erreurs = self.immobilisation, {}
+        if immo.statut != 'EN_SERVICE':
+            raise ValidationError(f'{immo.numero} n\'est pas en service : {immo.get_statut_display().lower()}.')
+        debut = immo.date_reprise or immo.date_mise_en_service
+        if self.date > timezone.localdate():
+            erreurs['date'] = 'Une sortie se valide à sa date ou après : elle ne peut pas être datée dans le futur.'
+        elif self.date < debut:
+            erreurs['date'] = f'La sortie ne peut pas précéder la mise en service ({debut:%d/%m/%Y}).'
+        derniere = immo.echeances.filter(statut='COMPTABILISEE').order_by('-date').first()
+        if derniere and self.date < derniere.date.replace(day=1):
+            erreurs['date'] = (f'Des dotations sont comptabilisées jusqu\'au {derniere.date:%d/%m/%Y} : la sortie ne peut pas '
+                               'être antérieure à ce mois.')
+        if self.prix_cession < 0 or (self.type == 'REBUT' and self.prix_cession):
+            erreurs['prix_cession'] = 'Une mise au rebut n\'a pas de prix de cession ; un prix de cession est positif.'
+        elif self.prix_cession and not self.acquereur_id:
+            erreurs['acquereur'] = 'Indiquez l\'acquéreur : le prix de cession lui est facturé.'
+        if erreurs:
+            raise ValidationError(erreurs)
+
+    def clean(self):
+        if self.immobilisation_id and self.date and self.statut == 'BROUILLON':
+            self.controler()
+
+    def apercu(self):
+        """Valeurs de la sortie si elle était validée aujourd'hui telle quelle (avant validation), ou valeurs figées."""
+        if self.statut == 'VALIDEE':
+            return {'complement': None, 'amortissements': self.amortissements, 'vnc': self.vnc, 'resultat': self.resultat}
+        immo = self.immobilisation
+        complement = sum((montant for _, montant in immo.dotations_jusqu_au(self.date)), ZERO)
+        amortissements = immo.amortissements_cumules() + complement
+        vnc = immo.valeur - amortissements
+        return {'complement': complement, 'amortissements': amortissements, 'vnc': vnc, 'resultat': self.prix_cession - vnc}

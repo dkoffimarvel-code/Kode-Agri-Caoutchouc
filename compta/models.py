@@ -45,6 +45,10 @@ class FactureFournisseur(Document):
             self.echeance = self.date + timedelta(days=int(param('DELAI_PAIEMENT')))
         super().save(*args, **kwargs)
 
+    def investissement(self):
+        """Porte au moins une ligne immobilisable : sa dette et son paiement relèvent de l'investissement (§ 8.4.1)."""
+        return self.lignes.filter(categorie_immobilisation__isnull=False).exists()
+
     def total_ht(self):
         return sum((l.montant() for l in self.lignes.all()), ZERO)
     total_ht.short_description = 'Total HT (devise)'
@@ -85,13 +89,36 @@ class LigneFacture(models.Model):
     prix_unitaire = models.DecimalField('Prix unitaire facturé', max_digits=16, decimal_places=2)
     quantite_attendue = models.DecimalField('Reçu à facturer', max_digits=12, decimal_places=2, null=True, editable=False)
     prix_attendu = models.DecimalField('Prix commandé', max_digits=16, decimal_places=2, null=True, editable=False)
+    categorie_immobilisation = models.ForeignKey(
+        'immobilisations.CategorieImmobilisation', null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+        limit_choices_to={'actif': True}, verbose_name='Immobilisable — catégorie',
+        help_text='Marque la ligne comme immobilisable : elle entre à l\'actif et crée sa fiche à la validation.')
+    immobilisation = models.OneToOneField('immobilisations.Immobilisation', null=True, blank=True, on_delete=models.PROTECT,
+                                          related_name='ligne_facture', editable=False, verbose_name='Immobilisation créée')
 
     class Meta:
         ordering = ['id']
 
+    def controler_immobilisable(self):
+        """Une ligne immobilisable est une ligne libre, ou la réception d'un investissement déjà portée à l'actif — et
+        celle-ci doit porter sa catégorie, sans quoi le bien resterait à l'actif sans fiche."""
+        if not self.categorie_immobilisation_id:
+            if self.ligne_reception_id and self.ligne_reception.immobilisable():
+                raise ValidationError({'categorie_immobilisation': (
+                    f'« {self.libelle} » a été reçu à l\'actif, au compte {self.ligne_reception.compte_debit.numero} : '
+                    'indiquez sa catégorie d\'immobilisations.')})
+            return
+        if self.charge_id:
+            raise ValidationError({'categorie_immobilisation': 'Des frais logistiques ne s\'immobilisent pas.'})
+        if self.ligne_reception_id and not self.ligne_reception.immobilisable():
+            raise ValidationError({'categorie_immobilisation': (
+                f'« {self.libelle} » a été reçu en charge ou en stock, pas à l\'actif : pour l\'immobiliser, rattachez la '
+                'commande à un bon à budgétiser (CAPEX) avant sa réception, ou saisissez l\'acquisition en ligne libre.')})
+
     def clean(self):
-        if not (self.ligne_reception_id or self.charge_id or self.compte_id):
-            raise ValidationError('Une ligne libre exige un compte de charge.')
+        if not (self.ligne_reception_id or self.charge_id or self.compte_id or self.categorie_immobilisation_id):
+            raise ValidationError('Une ligne libre exige un compte de charge, ou une catégorie d\'immobilisations.')
+        self.controler_immobilisable()
 
     def origine(self):
         if self.ligne_reception_id:
@@ -137,6 +164,9 @@ class FactureClient(Document):
     date = models.DateField('Date de facture')
     echeance = models.DateField('Échéance', null=True, blank=True, help_text='Vide : délai de paiement par défaut.')
     objet = models.CharField('Objet', max_length=150, blank=True)
+    sortie_immobilisation = models.OneToOneField('immobilisations.SortieImmobilisation', null=True, blank=True,
+                                                 on_delete=models.PROTECT, related_name='facture_client', editable=False,
+                                                 verbose_name='Cession d\'immobilisation')
     taux_tva = models.DecimalField('Taux de TVA (%)', max_digits=5, decimal_places=2, null=True, blank=True,
                                    help_text='Vide : déterminé par la position fiscale du client.')
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)

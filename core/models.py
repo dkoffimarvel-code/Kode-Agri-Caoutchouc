@@ -723,6 +723,9 @@ class PositionFiscale(models.Model):
     taux_tva_achats = models.DecimalField('TVA achats (%)', max_digits=5, decimal_places=2, default=ZERO)
     compte_tva_deductible = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
                                               verbose_name='Compte de TVA déductible')
+    compte_tva_immobilisations = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                                   verbose_name='Compte de TVA récupérable sur immobilisations',
+                                                   help_text='Vide : le compte de TVA déductible des achats.')
     taux_tva_ventes = models.DecimalField('TVA ventes (%)', max_digits=5, decimal_places=2, default=ZERO)
     compte_tva_collectee = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
                                              verbose_name='Compte de TVA collectée')
@@ -805,10 +808,22 @@ SCHEMAS = {s.code: s for s in (
              ('PROVISION_CREANCES', 'Dotation — dépréciation des créances clients', '', '', 'C'),
              ('REPRISE_RISQUES', 'Reprise — provision pour risques et charges', 'compte de la provision reprise', '', 'D'),
              ('REPRISE_STOCKS', 'Reprise — dépréciation des stocks', 'compte de la provision reprise', '', 'D'),
-             ('REPRISE_CREANCES', 'Reprise — dépréciation des créances clients', 'compte de la provision reprise', '', 'D'))
+             ('REPRISE_CREANCES', 'Reprise — dépréciation des créances clients', 'compte de la provision reprise', '', 'D')) +
+    _schemas('Immobilisations',
+             ('ACQUISITION_IMMOBILISATION', 'Acquisition d\'immobilisation (facture fournisseur)',
+              'compte d\'immobilisation de la catégorie', '', 'C'),
+             ('MISE_EN_SERVICE', 'Mise en service d\'une immobilisation en cours', 'compte d\'immobilisation de la fiche',
+              'compte d\'immobilisation en cours de la fiche', ''),
+             ('DOTATION_AMORTISSEMENT', 'Dotation aux amortissements', 'compte de dotation de la fiche',
+              'compte d\'amortissement de la fiche', ''),
+             ('SORTIE_IMMOBILISATION', 'Sortie d\'immobilisation (débit : valeur nette comptable)', '',
+              'compte d\'immobilisation de la fiche', ''),
+             ('CESSION_IMMOBILISATION', 'Cession d\'immobilisation (crédit : produit de cession)',
+              'compte du client porté par la facture de cession', '', ''))
 )}
-# Les écarts s'ajoutent à l'écriture de la facture ou du règlement : ces règles n'ont pas de journal propre.
-SANS_JOURNAL = {'ECART_ACHATS', 'ECART_CHANGE'}
+# Les écarts s'ajoutent à l'écriture de la facture ou du règlement, l'acquisition et le produit de cession à celle de
+# leur facture : ces règles n'ont pas de journal propre.
+SANS_JOURNAL = {'ECART_ACHATS', 'ECART_CHANGE', 'ACQUISITION_IMMOBILISATION', 'CESSION_IMMOBILISATION'}
 
 
 class RegleComptable(models.Model):
@@ -988,7 +1003,7 @@ class EcritureAnalytique(models.Model):
 # Origines sans événement comptable : routines et déversements directs du contrôle de gestion.
 ORIGINES_DIRECTES = {'TRANSFERT': 'Transfert de stock entre sites', 'REPARTITION': 'Répartition des charges indirectes',
                      'REPRISE': 'Écriture antérieure au contrôle de gestion', 'IMPORT_COMPTA': 'Import des écritures comptables'}
-AXES = ('centre_cout', 'activite', 'usine', 'zone', 'grade', 'article', 'quantite', 'campagne', 'taux_tva', 'part')
+AXES = ('centre_cout', 'activite', 'usine', 'zone', 'grade', 'article', 'quantite', 'campagne', 'taux_tva', 'part', 'libelle')
 
 
 def activite_de(compte_, centre=None, choisie=''):
@@ -1016,7 +1031,8 @@ def deverser(d, compte_, montant, axes=None, origine='', piece='', libelle='', l
         date=d, activite=activite, centre_cout=centre, compte=c, campagne=axes.get('campagne') or campagne_du(d),
         usine=axes.get('usine') or (centre.usine if centre is not None else None),
         zone=axes.get('zone') or (centre.zone if centre is not None else None),
-        grade=axes.get('grade'), article=axes.get('article'), origine=origine, piece=piece, libelle=libelle[:200],
+        grade=axes.get('grade'), article=axes.get('article'), origine=origine, piece=piece,
+        libelle=(axes.get('libelle') or libelle)[:200],          # une pièce collective détaille chaque ligne
         quantite=axes.get('quantite') or ZERO, montant=montant,
         montant_ttc=(montant * (1 + Decimal(axes.get('taux_tva') or 0) / 100)).quantize(Decimal('0.01')),
         ligne=ligne, deversement_direct=ligne is None)

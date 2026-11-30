@@ -8,10 +8,11 @@ register = template.Library()
 
 TONS = {
     'ok': {'VALIDE', 'APPROUVE', 'APPROUVEE', 'PAYE', 'PAYEE', 'EXECUTE', 'LIBERE', 'CONFORME', 'SAISI', 'CLOTURE',
-           'SOLDE', 'SOLDEE', 'FACTUREE', 'EMBARQUE', 'FACTURE', 'EXPEDIE', 'REPARTIE', 'CLOS'},
+           'SOLDE', 'SOLDEE', 'FACTUREE', 'EMBARQUE', 'FACTURE', 'EXPEDIE', 'REPARTIE', 'CLOS', 'EN_SERVICE',
+           'COMPTABILISEE'},
     'attente': {'SOUMIS', 'SOUMISE', 'CONTROLE', 'DEMANDE', 'ATTENTE', 'EN_PAIEMENT', 'A_CLOTURER', 'A_FACTURER',
                 'LANCE', 'RECEPTIONNE', 'VALIDEE', 'DOTEE', 'EN_CONTROLE', 'A_RECEVOIR', 'EN_COURS', 'AFFECTE', 'EMPOTAGE', 'EMPOTE', 'TERRE_PLEIN', 'PORT', 'VIDE',
-                'VALIDE_CODIR', 'CLES', 'OUVERT'},
+                'VALIDE_CODIR', 'CLES', 'OUVERT', 'PREVUE'},
     'ko': {'REFUSE', 'REFUSEE', 'BLOQUE', 'ANNULE'},
 }
 

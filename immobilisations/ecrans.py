@@ -1,0 +1,147 @@
+"""Écrans du module 3 : immobilisations."""
+from django.urls import reverse
+
+from core.crud import Action, Choix, Lignes, Ressource, enregistrer, page
+from core.ecrans import ADMIN, CDG, COMPTA, DG
+from core.models import CentreCout, Usine
+from . import services as s
+from .models import CategorieImmobilisation, EcheanceAmortissement, Immobilisation, SortieImmobilisation
+
+G = 'Immobilisations'
+EQUIPE = [COMPTA, ADMIN]                 # saisie, mise en service, dotations, sorties
+LECTURE = [COMPTA, ADMIN, CDG, DG]
+REGLES = ['methode', 'duree', 'coefficient', 'compte_immobilisation', 'compte_en_cours', 'compte_amortissement',
+          'compte_dotation', 'centre_cout']
+
+
+@enregistrer
+class Categories(Ressource):
+    """Écran 3.1c — règles par défaut héritées par les immobilisations de la catégorie."""
+    modele = CategorieImmobilisation
+    slug = 'categories-immobilisations'
+    groupe = G
+    colonnes = ('code', 'libelle', 'methode', 'duree', 'taux', 'compte_immobilisation', 'compte_amortissement',
+                'compte_dotation', 'centre_cout', 'creation_automatique')
+    champs = ['code', 'libelle'] + REGLES + ['creation_automatique', 'actif']
+    sections = [('Catégorie', ['code', 'libelle', 'creation_automatique', 'actif']),
+                ('Amortissement', ['methode', 'duree', 'coefficient', 'taux']),
+                ('Comptes et rattachement analytique', ['compte_immobilisation', 'compte_en_cours', 'compte_amortissement',
+                                                        'compte_dotation', 'centre_cout'])]
+    lignes = [Lignes('Immobilisations de la catégorie', 'immobilisations',
+                     ('numero', 'designation', 'usine', 'date_mise_en_service', 'valeur', 'vnc', 'statut'))]
+    roles = EQUIPE
+    lecteurs = [CDG]
+
+
+@enregistrer
+class Parc(Ressource):
+    """Écrans 3.1 et 3.1a — fiche immobilisation ; les règles viennent de la catégorie et restent modifiables."""
+    modele = Immobilisation
+    slug = 'immobilisations'
+    groupe = G
+    titre = 'Fiches immobilisations'
+    colonnes = ('numero', 'designation', 'categorie', 'usine', 'date_mise_en_service', 'valeur', 'amortissements_cumules', 'vnc',
+                'statut')
+    recherche = ('numero', 'designation', 'numero_serie')
+    filtres = ('statut', 'categorie', 'usine')
+    totaux = ('valeur',)
+    champs = ['designation', 'categorie', 'valeur', 'date_acquisition', 'date_mise_en_service', 'usine', 'localisation',
+              'numero_serie', 'fournisseur', 'amortissements_anterieurs', 'date_reprise']
+    sections = [('Immobilisation', ['numero', 'designation', 'categorie', 'statut', 'usine', 'localisation', 'numero_serie']),
+                ('Acquisition', ['date_acquisition', 'valeur', 'fournisseur', 'facture', 'bon_capex', 'compte_acquisition']),
+                ('Amortissement', ['date_mise_en_service', 'methode', 'duree', 'coefficient', 'taux', 'amortissements_anterieurs',
+                                   'date_reprise', 'amortissements_cumules', 'vnc', 'fin_amortissement']),
+                ('Comptes et rattachement analytique', ['compte_immobilisation', 'compte_en_cours', 'compte_amortissement',
+                                                        'compte_dotation', 'centre_cout'])]
+    lignes = [Lignes('Sorties', 'sorties', ('numero', 'date', 'type', 'prix_cession', 'vnc', 'resultat', 'statut'))]
+    actions = [
+        Action('service', 'Mettre en service', s.mettre_en_service, lambda i: i.statut == 'BROUILLON', style='primaire',
+               champs=[('date', 'Date de mise en service (vide : celle de la fiche)', 'date', False)]),
+        Action('rattacher', 'Changer le rattachement', s.rattacher, lambda i: i.statut == 'EN_SERVICE', champs=[
+            ('centre_cout', 'Compte analytique', Choix(lambda: [(c.pk, str(c)) for c in CentreCout.objects.filter(actif=True)
+                                                                 .exclude(type='STOCK')]), False),
+            ('usine', 'Site', Choix(lambda: [(u.pk, str(u)) for u in Usine.objects.all()]), False),
+            ('localisation', 'Atelier, ligne ou emplacement', 'text', False)]),
+    ]
+    suppression = True
+    gabarit = 'immobilisations/_tableau.html'
+    roles = EQUIPE
+    lecteurs = [CDG]
+
+    def champs_pour(self, obj):
+        if obj is None:
+            return self.champs
+        # Issue d'une facture, la fiche garde la valeur portée à l'actif et n'a pas d'amortissements antérieurs à reprendre.
+        figes = ('valeur', 'amortissements_anterieurs', 'date_reprise') if obj.compte_acquisition_id else ()
+        return [c for c in self.champs + REGLES if c not in figes]
+
+    def modifiable(self, obj):
+        return obj.statut == 'BROUILLON'
+
+    def liens(self, obj):
+        liens = []
+        if obj.echeances.exists():
+            liens.append(('Échéances mensuelles', reverse('liste', args=['echeances-amortissement']) + f'?immobilisation={obj.pk}'))
+        if obj.statut == 'EN_SERVICE' and not obj.sorties.filter(statut='BROUILLON').exists():
+            liens.append(('Céder ou mettre au rebut', reverse('creer', args=['sorties-immobilisations'])
+                          + f'?immobilisation={obj.pk}'))
+        return liens
+
+    def contexte(self, obj, request):
+        tableau = s.tableau_annuel(obj)
+        return {'tableau': tableau, 'previsionnel': not tableau and bool(obj.date_mise_en_service) and s.tableau_previsionnel(obj)}
+
+
+@enregistrer
+class Echeances(Ressource):
+    """Écran 3.2 — tableau d'amortissement détaillé, mois par mois."""
+    modele = EcheanceAmortissement
+    slug = 'echeances-amortissement'
+    groupe = G
+    au_menu = False
+    titre = 'Échéances d\'amortissement'
+    colonnes = ('date', 'immobilisation', 'montant', 'cumul', 'vnc', 'statut', 'ecriture')
+    filtres = ('statut',)
+    periode = 'date'
+    totaux = ('montant',)
+    sections = [('', ['immobilisation', 'date', 'montant', 'cumul', 'vnc', 'statut', 'ecriture'])]
+    creation = False
+    roles = EQUIPE
+    lecteurs = [CDG]
+
+    def queryset(self, request):
+        echeances = EcheanceAmortissement.objects.select_related('immobilisation', 'ecriture')
+        if request.GET.get('immobilisation', '').isdigit():
+            echeances = echeances.filter(immobilisation_id=request.GET['immobilisation'])
+        return echeances
+
+
+@enregistrer
+class Sorties(Ressource):
+    """Écran 3.3 — cession ou mise au rebut."""
+    modele = SortieImmobilisation
+    slug = 'sorties-immobilisations'
+    groupe = G
+    colonnes = ('numero', 'date', 'immobilisation', 'type', 'prix_cession', 'vnc', 'resultat', 'statut')
+    recherche = ('numero', 'immobilisation__numero', 'immobilisation__designation')
+    filtres = ('type', 'statut')
+    champs = ['immobilisation', 'date', 'type', 'prix_cession', 'acquereur', 'compte_tresorerie', 'motif']
+    sections = [('Sortie', ['numero', 'immobilisation', 'date', 'type', 'motif', 'statut']),
+                ('Cession', ['prix_cession', 'acquereur', 'compte_tresorerie', 'facture_client'])]
+    actions = [Action('valider', 'Valider la sortie', s.valider_sortie, lambda x: x.statut == 'BROUILLON', style='primaire',
+                      confirmer='Valider cette sortie ? Le bien quitte le parc, son amortissement s\'arrête et les écritures '
+                                'de sortie sont comptabilisées.')]
+    suppression = True
+    gabarit = 'immobilisations/_sortie.html'
+    roles = EQUIPE
+    lecteurs = [CDG]
+
+    def modifiable(self, obj):
+        return obj.statut == 'BROUILLON'
+
+    def contexte(self, obj, request):
+        return {'apercu': obj.apercu()}
+
+
+page(G, 'Parc des immobilisations', 'immobilisations-parc', LECTURE)
+page(G, 'Dotations aux amortissements', 'immobilisations-dotations', LECTURE)

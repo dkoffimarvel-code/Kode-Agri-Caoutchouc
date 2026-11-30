@@ -37,8 +37,8 @@ class Factures(_Compta):
     lignes = [
         Lignes('Lignes rapprochées', 'lignes',
                ('origine', 'libelle', 'quantite_attendue', 'prix_attendu', 'quantite', 'prix_unitaire', 'montant', 'attendu',
-                'ecart', 'hors_tolerance'),
-               champs=['libelle', 'compte', 'centre_cout', 'quantite', 'prix_unitaire'],
+                'ecart', 'hors_tolerance', 'categorie_immobilisation', 'immobilisation'),
+               champs=['libelle', 'compte', 'centre_cout', 'categorie_immobilisation', 'quantite', 'prix_unitaire'],
                editable=lambda f: f.statut == 'BROUILLON'),
         Lignes('Règlements', 'reglements', ('numero', 'date', 'compte_tresorerie', 'mode', 'montant', 'ecart_change', 'statut')),
     ]

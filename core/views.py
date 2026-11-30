@@ -10,7 +10,7 @@ from production.services import notifications_production
 from ventes.models import ContratVente, EquivalentConteneur, SousContrat
 from ventes.services import alertes_detention
 from .crud import a_role
-from .ecrans import ADMIN, CDG, DG, PROD
+from .ecrans import ADMIN, CDG, COMPTA, DG, PROD
 from .models import ZERO, stock
 
 
@@ -34,6 +34,16 @@ def accueil(request):
         ('Contrats en attente d\'approbation', ContratVente.objects.filter(statut='SOUMIS').count(), '/e/contrats/?statut=SOUMIS'),
         ('Sous-contrats en attente de validation', SousContrat.objects.filter(statut='SOUMIS').count(), '/e/sous-contrats/?statut=SOUMIS'),
     ]
+    if a_role(request.user, [COMPTA, ADMIN]):
+        from immobilisations.models import EcheanceAmortissement, Immobilisation, SortieImmobilisation
+        en_retard = EcheanceAmortissement.objects.filter(statut='PREVUE', immobilisation__statut='EN_SERVICE',
+                                                         date__lt=timezone.localdate().replace(day=1))
+        taches += [('Immobilisations à mettre en service', Immobilisation.objects.filter(statut='BROUILLON').count(),
+                    '/e/immobilisations/?statut=BROUILLON'),
+                   ('Mois écoulés dont les dotations aux amortissements restent à comptabiliser',
+                    en_retard.dates('date', 'month').count(), '/immobilisations/dotations/'),
+                   ('Sorties d\'immobilisations à valider', SortieImmobilisation.objects.filter(statut='BROUILLON').count(),
+                    '/e/sorties-immobilisations/?statut=BROUILLON')]
     q_fdt, v_fdt = stock(article__code='FDT', entrepot__type='FDT')
     # § 9.5.3 : les alertes de gestion sont notifiées aux responsables dès leur page d'accueil.
     alertes_gestion = []
