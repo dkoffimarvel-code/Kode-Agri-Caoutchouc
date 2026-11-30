@@ -453,7 +453,7 @@ def payer(periode, user=None, data=None):
     _exiger(tresorerie is not None, 'Choisissez le compte de caisse ou de banque en FCFA qui paie les salaires.')
     jour, piece, total = date_saisie(data), piece_de(periode), ZERO
     libelle = f'Paiement des salaires — {periode}'
-    for bulletin in periode.bulletins.filter(net_a_payer__gt=0).select_related('salarie'):
+    for bulletin in periode.bulletins.select_related('salarie'):       # un net nul ne s'écrit pas : rien n'est dû
         dette = compte_porteur(piece, bulletin.salarie, 'credit')
         ecrire_selon_regle('PAIEMENT_SALAIRES', jour, libelle, bulletin.net_a_payer, bulletin.salarie, piece, compte_debit=dette,
                            compte_credit=tresorerie.compte)

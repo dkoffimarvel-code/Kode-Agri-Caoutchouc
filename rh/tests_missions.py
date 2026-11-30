@@ -118,10 +118,14 @@ class Ordres(Base):
                 m.approuver(mission, intrus)
         with self.assertRaisesMessage(ErreurMetier, 'motif'):
             m.refuser(mission, self.chef.utilisateur, {})
+        for intrus in (self.awa.utilisateur, self.rh):
+            with self.assertRaisesMessage(ErreurMetier, 'responsable hiérarchique'):
+                m.refuser(mission, intrus, {'motif': 'Non'})
         m.approuver(mission, self.chef.utilisateur)
         self.assertEqual((mission.statut, mission.approbateur), ('APPROUVE', self.chef.utilisateur))
-        with self.assertRaises(ErreurMetier):
-            m.approuver(mission, self.chef.utilisateur)                  # déjà approuvé
+        for deja in (m.approuver, m.refuser):
+            with self.assertRaisesMessage(ErreurMetier, 'n\'attend pas'):
+                deja(mission, self.chef.utilisateur, {'motif': 'Trop tard'})                 # déjà approuvé
         # Un refus est motivé ; le service RH saisit pour un salarié sans compte.
         autre = self.mission(debut=date(2026, 4, 7), fin=date(2026, 4, 8), avance_demandee=50000)
         m.soumettre(autre, self.rh)
@@ -149,6 +153,13 @@ class Ordres(Base):
         payee = self.avancee(debut=date(2026, 3, 17), fin=date(2026, 3, 19))
         with self.assertRaisesMessage(ErreurMetier, 'avance'):
             m.annuler(payee, self.rh)                                    # l'avance versée se régularise par un décompte
+        self.horloge.return_value = date(2026, 3, 20)
+        m.decompter(payee, self.comptable, {})
+        with self.assertRaisesMessage(ErreurMetier, 'ne peut plus être annulé'):
+            m.annuler(payee, self.comptable, {'compte_tresorerie': self.caisse.pk})
+        sans_avance = self.approuvee(debut=date(2026, 3, 24), fin=date(2026, 3, 24), avance_demandee=0)
+        with self.assertRaisesMessage(ErreurMetier, 'Aucune avance'):
+            m.verser_avance(sans_avance, self.comptable, {'compte_tresorerie': self.caisse.pk})
 
     def test_une_mission_ne_chevauche_ni_une_autre_mission_ni_une_absence(self):
         from rh.models import DemandeAbsence, TypeAbsence
@@ -201,7 +212,8 @@ class Ordres(Base):
             m.annuler(mission, self.awa.utilisateur)                     # il y a de l'argent à reprendre
         with self.assertRaisesMessage(ErreurMetier, 'compte'):
             m.annuler(mission, self.comptable, {})
-        m.annuler(mission, self.comptable, {'compte_tresorerie': self.caisse.pk, 'date': '2026-03-09'})
+        self.assertIn('80 000 FCFA d\'avance remboursés par CAISSE',
+                      m.annuler(mission, self.comptable, {'compte_tresorerie': self.caisse.pk, 'date': '2026-03-09'}))
         remboursement = MouvementTresorerie.objects.filter(reference=mission.numero).order_by('id').last()
         self.assertEqual((mission.statut, mission.solde(), self.compte_avances(), remboursement.montant, remboursement.date),
                          ('ANNULE', 0, 0, 80000, date(2026, 3, 9)))
@@ -251,11 +263,11 @@ class Avances(Base):
         fs.soumettre(note, self.awa.utilisateur)
         fs.approuver(note, self.chef.utilisateur)
         self.horloge.return_value = date(2026, 3, 13)
-        with self.assertRaises(ErreurMetier):
-            m.decompter(mission, self.rh, {})                            # le décompte revient à la comptabilité
         with self.assertRaisesMessage(ErreurMetier, note.numero):
             m.decompter(mission, self.comptable, {})                     # sa note de frais n'est pas encore comptabilisée
         fs.comptabiliser(note, self.comptable)
+        with self.assertRaisesMessage(ErreurMetier, 'revient à la comptabilité'):
+            m.decompter(mission, self.rh, {})
         self.assertEqual(fs.a_rembourser(), [])                          # rattachée à la mission : pas de remboursement à part
         from frais.models import RemboursementFrais
         remboursement = RemboursementFrais.objects.create(collaborateur=self.awa, date=date(2026, 3, 13), compte_tresorerie=self.caisse,
@@ -304,7 +316,7 @@ class Avances(Base):
         for sans_mode in ({'mode': 'AUTRE', 'mois': '2026-03'}, {'mois': '2026-03'}):
             with self.assertRaisesMessage(ErreurMetier, 'mode de régularisation'):
                 m.regulariser(mission, self.comptable, sans_mode)
-        with self.assertRaises(ErreurMetier):
+        with self.assertRaisesMessage(ErreurMetier, 'revient à la comptabilité'):
             m.regulariser(mission, self.rh, {'mode': 'TRESORERIE', 'compte_tresorerie': self.caisse.pk})
         m.regulariser(mission, self.comptable, {'mode': 'TRESORERIE', 'compte_tresorerie': self.caisse.pk, 'date': '2026-03-11'})
         remboursement = MouvementTresorerie.objects.filter(reference=mission.numero).order_by('id').last()
@@ -335,6 +347,10 @@ class Avances(Base):
             RubriquePaie.objects.filter(pk=trop_percu.pk).update(actif=True, par_salarie=True)
         with self.assertRaisesMessage(ErreurMetier, 'mois de paie'):
             m.regulariser(mission, self.comptable, {'mode': 'PAIE', 'mois': ''})
+        fevrier = PeriodePaie.objects.create(mois=date(2026, 2, 1))
+        PeriodePaie.objects.filter(pk=fevrier.pk).update(statut='SOUMISE')
+        with self.assertRaisesMessage(ErreurMetier, 'déjà soumise ou validée'):
+            m.regulariser(mission, self.comptable, {'mode': 'PAIE', 'mois': '2026-02'})
         self.assertEqual(ElementPaie.objects.count(), 0)
         m.regulariser(mission, self.comptable, {'mode': 'PAIE', 'mois': '2026-03'})
         retenue = ElementPaie.objects.get(salarie=self.awa)
@@ -373,7 +389,7 @@ class Avances(Base):
 
     def test_un_complement_peut_etre_verse_avec_la_paie(self):
         mission = self.approuvee(avance_demandee=0)                      # partie sans avance : 95 000 F lui sont dus
-        self.horloge.return_value = date(2026, 3, 13)
+        self.horloge.return_value = date(2026, 3, 12)                    # le jour même du retour
         m.decompter(mission, self.comptable, {})
         self.assertEqual((mission.solde(), self.compte_avances()), (-95000, -95000))
         with self.assertRaisesMessage(ErreurMetier, 'qui verse le complément'):
@@ -498,6 +514,7 @@ class Effets(Base):
                         for heure, sens in ((time(7, 25), 'ENTREE'), (time(16, 30), 'SORTIE')):
                             s.pointer(self.koffi, timezone.make_aware(datetime.combine(date(2026, 2, j), heure)), sens)
             valider_la_feuille(autre)
+        FeuillePointage.objects.create(salarie=self.koffi, mois=date(2026, 4, 1), statut='VALIDE')
         m.approuver(mission, self.chef.utilisateur)
         m.annuler(mission, self.koffi.utilisateur)
         mission = self.mission(self.koffi, avance_demandee=0)

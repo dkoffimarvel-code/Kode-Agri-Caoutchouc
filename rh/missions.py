@@ -5,7 +5,7 @@ from decimal import Decimal
 from django.db import transaction
 from django.db.models import Q
 
-from core.crud import a_role
+from core.crud import a_role, initiale
 from core.ecrans import ADMIN, COMPTA, DG
 from core.hierarchie import approuve_pour, fiche, gestionnaire, perimetre
 from core.models import (ZERO, CompteTresorerie, ErreurMetier, compte_regle, date_saisie, ecrire, journal_regle, journaliser,
@@ -156,7 +156,7 @@ def annuler(mission, user=None, data=None):
     mission.notes_frais.update(mission=None)
     _reconsolider(mission)
     journaliser(user, mission, 'Annulation', detail)
-    return f'Ordre de mission {mission.numero} annulé.' + (f' {detail.capitalize()}.' if detail else '')
+    return f'Ordre de mission {mission.numero} annulé.' + (f' {initiale(detail)}.' if detail else '')
 
 
 # ---------------------------------------------------------------- Avance, décompte, régularisation (§ 7.4.3, RG-7.5)

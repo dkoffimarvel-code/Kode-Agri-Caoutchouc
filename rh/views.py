@@ -244,10 +244,10 @@ def avances_missions(request):
     """Avances sur missions versées et pas encore régularisées."""
     _exiger(ms.voit_les_avances(request.user), 'Le suivi des avances est réservé au service RH, à la direction et à la comptabilité.')
     avances = ms.suivi_des_avances()
+    decomptees = [a['solde'] for a in avances if a['mission'].statut == 'DECOMPTE']
     return render(request, 'rh/avances_missions.html', {
         'avances': avances, 'a_justifier': sum(a['a_justifier'] for a in avances),
-        'trop_percus': sum(a['solde'] for a in avances if a['mission'].statut == 'DECOMPTE' and a['solde'] > 0),
-        'complements': sum(-a['solde'] for a in avances if a['solde'] < 0)})
+        'trop_percus': sum(max(solde, 0) for solde in decomptees), 'complements': sum(max(-solde, 0) for solde in decomptees)})
 
 
 @login_required

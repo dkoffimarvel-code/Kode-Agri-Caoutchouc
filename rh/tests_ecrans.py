@@ -258,6 +258,11 @@ class EcransPaie(Demo):
         self.assertEqual(self.codes('/e/periodes-paie/', f'/e/periodes-paie/{soldee.pk}/', '/rh/paie/journal/',
                                     '/rh/paie/declarations/', '/rh/paie/masse-salariale/', '/e/acomptes/', '/e/rubriques-paie/',
                                     '/e/elements-paie/', f'/e/bulletins/{autre.pk}/'), [200] * 7 + [403, 404])
+        from django.contrib.auth.models import Group
+        sans_fiche = User.objects.create_user('directeur_adjoint')       # de la direction, sans fiche de salarié
+        sans_fiche.groups.add(Group.objects.get(name='Direction'))
+        self.client.force_login(sans_fiche)
+        self.assertEqual(self.client.get('/e/bulletins/').context['page_obj'].paginator.count, 16)
         self.connecter('dg')                                             # la direction contrôle avant de valider
         self.assertEqual((self.client.get('/e/bulletins/').context['page_obj'].paginator.count,
                           self.codes(f'/e/bulletins/{a_venir.pk}/', f'/rh/bulletin/{autre.pk}/', '/rh/paie/journal/')),
@@ -401,8 +406,11 @@ class EcransPaie(Demo):
         self.connecter('rh')
         for adresse in ('/e/elements-paie/nouveau/', '/e/acomptes/nouveau/'):
             self.assertEqual(self.client.get(adresse).context['form'].fields['salarie'].queryset.count(), 8)
+        CompteTresorerie.objects.filter(code='MOMO').update(actif=False)
         comptes = self.client.get('/e/acomptes/nouveau/').context['form'].fields['compte_tresorerie'].queryset
-        self.assertEqual(({c.devise for c in comptes}, comptes.filter(code='BQ-USD').exists()), ({'XOF'}, False))
+        self.assertEqual(({c.devise for c in comptes}, comptes.filter(code__in=('BQ-USD', 'MOMO')).exists(), comptes.filter(code='CAISSE').exists()),
+                         ({'XOF'}, False, True))
+        self.assertNotIn(CompteTresorerie.objects.get(code='MOMO').pk, [v for v, _ in Choix_comptes()])
 
 
 class EcransMissions(Demo):
@@ -478,6 +486,13 @@ class EcransMissions(Demo):
                              if b in self.client.get(f'/e/missions/{m.pk}/').content.decode()]
         self.assertEqual([boutons(x) for x in (nadia, terminee, decomptee, cloturee)],
                          [['/action/avance/', '/action/decompter/'], ['/action/rembourser/', '/action/decompter/'], [], []])
+        from rh import missions as ms
+        sans_avance = OrdreMission.objects.create(missionnaire=self.salarie('Koffi Brou'), objet='Réception d\'un séchoir',
+                                                  destination='San-Pédro', date_debut=self.aujourd_hui + timedelta(days=20),
+                                                  date_fin=self.aujourd_hui + timedelta(days=20), avance_demandee=0)
+        ms.soumettre(sans_avance)
+        ms.approuver(sans_avance)
+        self.assertEqual(boutons(sans_avance), ['/action/decompter/'])   # rien à verser d'avance
         choix = [v for v, _ in Choix_comptes()]
         self.assertEqual((CompteTresorerie.objects.get(code='BQ-USD').pk in choix, caisse.pk in choix), (False, True))
         self.assertContains(suivi, 'retenu sur la paie')
@@ -525,6 +540,7 @@ class EcransMissions(Demo):
         self.connecter('rh')
         self.poster(f'/e/missions/{nadia.pk}/action/annuler/')
         self.assertEqual(OrdreMission.objects.get(pk=nadia.pk).statut, 'ANNULE')
+        self.assertNotContains(self.client.get(f'/e/missions/{nadia.pk}/'), '/action/annuler/')       # annulée, c'est fini
 
     def test_une_note_de_frais_se_rattache_a_la_mission_en_cours(self):
         awa = self.salarie('Awa Koné')

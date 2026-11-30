@@ -72,7 +72,7 @@ class Formules(SimpleTestCase):
 
     def test_une_formule_tient_en_cinq_cents_caracteres(self):
         self.assertEqual(self.calcule('1 + ' * 124 + '1   '), 125)        # 497 caractères, puis des espaces retirés
-        self.assertEqual(self.calcule(' 1+' * 166 + '11'), 177)           # 500 tout juste
+        self.assertEqual(self.calcule('1 +' * 166 + '11'), 177)           # 500 tout juste
 
     def test_la_verification_a_la_saisie_nomme_ce_qui_manque(self):
         verifier('SALAIRE_BASE * min(ANCIENNETE, 25) / 100', {'SALAIRE_BASE', 'ANCIENNETE'}, {'min'})
