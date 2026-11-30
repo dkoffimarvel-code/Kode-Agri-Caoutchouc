@@ -1,0 +1,8 @@
+{% load kode %}{% if approbateurs is not None %}<p class="note">En attente de l'approbation de {% for u in approbateurs %}{{ u.first_name|default:u.username }}{% if not forloop.last %} ou {% endif %}{% empty %}la direction{% endfor %}.</p>{% endif %}
+{% if apercu %}<h2>{% if apercu.passee %}Pièce comptable {% lien objet.ecriture %}{% else %}Pièce à comptabiliser{% endif %}{% if apercu.journal %} — journal {{ apercu.journal.code }}{% endif %}
+{% if apercu.erreur %}<span class="badge ko">Paramétrage incomplet</span>{% elif apercu.equilibree %}<span class="badge ok">Équilibrée</span>{% else %}<span class="badge ko">Déséquilibrée</span>{% endif %}</h2>
+{% if apercu.erreur %}<p class="note">{{ apercu.erreur }}</p>{% else %}
+<div class="tableau"><table class="serre"><thead><tr><th>Compte</th><th>Tiers</th><th>Compte analytique</th><th class="num">Débit</th><th class="num">Crédit</th></tr></thead>
+{% for l in apercu.lignes %}<tr><td>{{ l.compte }}</td><td>{{ l.tiers.nom|default:'—' }}</td><td>{{ l.centre_cout|default:'—' }}</td>
+<td class="num">{% if l.debit %}{{ l.debit|fcfa }}{% endif %}</td><td class="num">{% if l.credit %}{{ l.credit|fcfa }}{% endif %}</td></tr>{% endfor %}
+<tfoot><tr><td colspan="3">Total</td><td class="num">{{ apercu.debit|fcfa }}</td><td class="num">{{ apercu.credit|fcfa }}</td></tr></tfoot></table></div>{% endif %}{% endif %}

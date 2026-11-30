@@ -1,0 +1,184 @@
+"""Module 6 — Notes de frais : catégories, notes et dépenses, remboursements."""
+from decimal import Decimal
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import models
+from django.utils import timezone
+
+from core.models import (ZERO, Campagne, CentreCout, Compte, CompteTresorerie, Document, Ecriture, LigneEcriture,
+                         PositionFiscale, Tiers, ZoneCollecte)
+
+CENT = Decimal('0.01')
+IMPUTABLES = {'type__in': ('PRINCIPAL', 'INDIRECT')}          # une dépense ne s'impute pas à un centre de stock
+
+
+def position_locale():
+    """Position fiscale des dépenses courantes : elle donne le taux et le compte de la TVA récupérable."""
+    return PositionFiscale.objects.filter(par_defaut=True, etranger=False).select_related('compte_tva_deductible').first()
+
+
+class CategorieFrais(models.Model):
+    """§ 6.2 — chaque catégorie de dépense se rattache à un compte de charge."""
+    code = models.CharField('Code', max_length=20, unique=True)
+    libelle = models.CharField('Libellé', max_length=100)
+    compte = models.ForeignKey(Compte, on_delete=models.PROTECT, related_name='+', limit_choices_to={'nature': 'CHARGE'},
+                               verbose_name='Compte de charge')
+    tva_recuperable = models.BooleanField(
+        'TVA récupérable', default=False,
+        help_text='Si oui, la TVA du justificatif est déduite de la charge et portée au compte de TVA déductible.')
+    actif = models.BooleanField('Active', default=True)
+
+    class Meta:
+        verbose_name = 'Catégorie de frais'
+        verbose_name_plural = 'Catégories de frais'
+        ordering = ['code']
+
+    def __str__(self):
+        return self.libelle
+
+
+class NoteFrais(Document):
+    """Écran 6.1 — la note regroupe les dépenses engagées par un collaborateur pour le compte de l'entreprise."""
+    SOUCHE = 'NDF'
+    STATUTS = [('BROUILLON', 'Brouillon'), ('SOUMISE', 'Soumise — à approuver'), ('APPROUVEE', 'Approuvée — à comptabiliser'),
+               ('REFUSEE', 'Refusée'), ('COMPTABILISEE', 'Comptabilisée — à rembourser'), ('REMBOURSEE', 'Remboursée')]
+    collaborateur = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='notes_frais',
+                                      limit_choices_to={'type': 'SALARIE'}, verbose_name='Collaborateur')
+    date = models.DateField('Date de la note')
+    objet = models.CharField('Objet', max_length=150, help_text='Mission, tournée ou période couverte par la note.')
+    centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                    limit_choices_to=IMPUTABLES, verbose_name='Compte analytique',
+                                    help_text='Centre de coûts imputé à toutes les dépenses de la note, sauf exception '
+                                              'sur la ligne. Vide : l\'activité du compte de charge.')
+    zone = models.ForeignKey(ZoneCollecte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                             verbose_name='Zone de collecte')
+    campagne = models.ForeignKey(Campagne, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                 verbose_name='Campagne', help_text='Vide : la campagne de la date comptable.')
+    statut = models.CharField('Statut', max_length=13, choices=STATUTS, default='BROUILLON', editable=False)
+    saisie_par = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+',
+                                   editable=False, verbose_name='Saisie par')
+    approbateur = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+',
+                                    editable=False, verbose_name='Approuvée par')
+    motif_refus = models.CharField('Motif du refus', max_length=200, blank=True, editable=False)
+    date_comptable = models.DateField('Date comptable', null=True, editable=False)
+    ecriture = models.ForeignKey(Ecriture, null=True, on_delete=models.PROTECT, related_name='+', editable=False,
+                                 verbose_name='Pièce comptable')
+    remboursement = models.ForeignKey('RemboursementFrais', null=True, on_delete=models.SET_NULL, related_name='notes',
+                                      editable=False, verbose_name='Remboursement')
+
+    class Meta:
+        verbose_name = 'Note de frais'
+        verbose_name_plural = 'Notes de frais'
+        ordering = ['-date', '-id']
+
+    def total(self):
+        """Montant payé par le collaborateur, toutes taxes comprises : c'est ce qui lui est dû."""
+        return sum((d.montant for d in self.depenses.all()), ZERO)
+    total.short_description = 'Total à rembourser'
+
+    def tva(self):
+        return sum((d.tva_deductible() for d in self.depenses.select_related('categorie')), ZERO)
+    tva.short_description = 'TVA récupérable'
+
+    def charge(self):
+        return self.total() - self.tva()
+    charge.short_description = 'Charge hors TVA récupérable'
+
+
+class DepenseFrais(models.Model):
+    """Une dépense de la note : sa catégorie donne le compte de charge, son imputation le coût réel du terrain (§ 6.2)."""
+    note = models.ForeignKey(NoteFrais, on_delete=models.CASCADE, related_name='depenses')
+    date = models.DateField('Date')
+    categorie = models.ForeignKey(CategorieFrais, on_delete=models.PROTECT, related_name='+', limit_choices_to={'actif': True},
+                                  verbose_name='Catégorie')
+    libelle = models.CharField('Libellé', max_length=150)
+    montant = models.DecimalField('Montant payé (TTC)', max_digits=14, decimal_places=2)
+    tva = models.DecimalField('TVA récupérable', max_digits=14, decimal_places=2, null=True, blank=True,
+                              help_text='Vide : calculée au taux de TVA sur les achats quand la catégorie la rend '
+                                        'récupérable. Sinon, le montant lu sur le justificatif.')
+    justificatif = models.CharField('Justificatif', max_length=60, blank=True,
+                                    help_text='N° du reçu, du ticket ou de la facture joint à la note.')
+    centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                    limit_choices_to=IMPUTABLES, verbose_name='Compte analytique',
+                                    help_text='Vide : celui de la note.')
+    zone = models.ForeignKey(ZoneCollecte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                             verbose_name='Zone de collecte', help_text='Vide : celle de la note.')
+    campagne = models.ForeignKey(Campagne, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                 verbose_name='Campagne', help_text='Vide : celle de la note.')
+    ligne_comptable = models.ForeignKey(LigneEcriture, null=True, on_delete=models.SET_NULL, related_name='+', editable=False)
+
+    class Meta:
+        verbose_name = 'Dépense'
+        ordering = ['id']
+
+    def __str__(self):
+        return f'{self.note.numero} — {self.libelle}'
+
+    def tva_maximale(self):
+        """TVA contenue dans le montant payé, au taux de TVA sur les achats (calcul « en dedans »)."""
+        position = position_locale()
+        taux = position.taux_tva_achats if position else ZERO
+        return (self.montant * taux / (100 + taux)).quantize(CENT)
+
+    def tva_deductible(self):
+        if not self.categorie.tva_recuperable:
+            return ZERO
+        return self.tva if self.tva is not None else self.tva_maximale()
+    tva_deductible.short_description = 'TVA récupérable'
+
+    def charge(self):
+        return self.montant - self.tva_deductible()
+    charge.short_description = 'Charge'
+
+    def imputation(self):
+        """Axes analytiques de la dépense : les siens, sinon ceux de sa note."""
+        return {axe: getattr(self, axe) or getattr(self.note, axe) for axe in ('centre_cout', 'zone', 'campagne')}
+
+    def affectation(self):
+        """Imputation effective en clair, pour le tableau des dépenses."""
+        axes = self.imputation()
+        parties = (axes['centre_cout'] and axes['centre_cout'].code, axes['zone'] and str(axes['zone']),
+                   axes['campagne'] and axes['campagne'].code)
+        return ' · '.join(p for p in parties if p) or None
+    affectation.short_description = 'Imputation'
+
+    def clean(self):
+        erreurs = {}
+        if self.date and self.date > timezone.localdate():
+            erreurs['date'] = 'Une dépense déjà engagée ne se date pas dans le futur.'
+        if self.montant is not None and self.montant <= 0:
+            erreurs['montant'] = 'Le montant de la dépense doit être positif.'
+        elif self.tva is not None and self.categorie_id and self.montant is not None:
+            if not self.categorie.tva_recuperable:
+                if self.tva:
+                    erreurs['tva'] = f'La TVA des dépenses « {self.categorie.libelle} » n\'est pas récupérable : laissez ce champ vide.'
+            elif not 0 <= self.tva <= self.tva_maximale():
+                erreurs['tva'] = f'La TVA récupérable est comprise entre 0 et {self.tva_maximale():.0f} (taux en vigueur sur ce montant).'
+        if erreurs:
+            raise ValidationError(erreurs)
+
+
+class RemboursementFrais(Document):
+    """Écran 6.4 — un paiement au collaborateur pour une ou plusieurs de ses notes comptabilisées."""
+    SOUCHE = 'RBF'
+    STATUTS = [('BROUILLON', 'À valider'), ('VALIDE', 'Payé')]
+    collaborateur = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='remboursements_frais',
+                                      limit_choices_to={'type': 'SALARIE'}, verbose_name='Collaborateur')
+    date = models.DateField('Date du paiement')
+    compte_tresorerie = models.ForeignKey(CompteTresorerie, on_delete=models.PROTECT, related_name='+',
+                                          limit_choices_to={'actif': True}, verbose_name='Payé par',
+                                          help_text='Caisse, banque ou mobile money, en FCFA.')
+    mode = models.CharField('Moyen de paiement', max_length=10, choices=Tiers.MODES, default='VIREMENT')
+    reference = models.CharField('Référence de paiement', max_length=40, blank=True,
+                                 help_text='Vide : le numéro du remboursement. Elle sert au rapprochement bancaire.')
+    statut = models.CharField('Statut', max_length=9, choices=STATUTS, default='BROUILLON', editable=False)
+
+    class Meta:
+        verbose_name = 'Remboursement de frais'
+        verbose_name_plural = 'Remboursements de frais'
+        ordering = ['-date', '-id']
+
+    def total(self):
+        return sum((n.total() for n in self.notes.all()), ZERO)
+    total.short_description = 'Montant payé'

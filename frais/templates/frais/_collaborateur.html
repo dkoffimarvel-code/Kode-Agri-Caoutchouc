@@ -1,0 +1,5 @@
+{% load kode %}<h2>Compte du collaborateur — reste dû : {{ du|fcfa }} FCFA</h2>
+<div class="tableau"><table class="serre"><thead><tr><th>Date</th><th>Pièce</th><th>Libellé</th><th>Compte</th><th class="num">Débit</th><th class="num">Crédit</th><th>Lettrage</th></tr></thead>
+{% for l in ecritures %}<tr><td>{{ l.ecriture.date|date:'d/m/Y' }}</td><td>{% lien l.ecriture %}</td><td>{{ l.ecriture.libelle }}</td><td>{{ l.compte }}</td>
+<td class="num">{% if l.debit %}{{ l.debit|fcfa }}{% endif %}</td><td class="num">{% if l.credit %}{{ l.credit|fcfa }}{% endif %}</td><td>{{ l.lettrage|default:'—' }}</td></tr>
+{% empty %}<tr><td colspan="7" class="vide">Aucune écriture.</td></tr>{% endfor %}</table></div>

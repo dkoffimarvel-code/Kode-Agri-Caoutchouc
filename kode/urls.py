@@ -3,10 +3,11 @@ from django.contrib.auth import views as auth
 from django.urls import path
 
 import core.ecrans, planteurs.ecrans, achats.ecrans, immobilisations.ecrans, production.ecrans, ventes.ecrans  # noqa: F401,E401 — déclare les écrans
-import compta.ecrans, gestion.ecrans  # noqa: F401,E401
+import frais.ecrans, compta.ecrans, gestion.ecrans  # noqa: F401,E401
 from core import crud, views as core_views
 from achats import views as av
 from compta import views as cv
+from frais import views as fv
 from gestion import views as gv
 from immobilisations import views as iv
 from planteurs import views as pv
@@ -43,6 +44,7 @@ urlpatterns = [
     path('compta/facture-client/<int:pk>/colis/', cv.facture_client_colis, name='facture_client_colis'),
     path('compta/facture-client/<int:pk>/imprimer/', cv.facture_client_imprimer, name='facture_client_imprimer'),
     path('compta/facture-client/<int:pk>/livraison/', cv.bon_livraison, name='bon_livraison'),
+    path('frais/a-rembourser/', fv.a_rembourser, name='frais-a-rembourser'),
     path('immobilisations/', iv.parc, name='immobilisations-parc'),
     path('immobilisations/dotations/', iv.dotations, name='immobilisations-dotations'),
     path('gestion/', gv.tableau_de_bord, name='gestion-tableau-de-bord'),

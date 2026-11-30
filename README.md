@@ -11,12 +11,12 @@ planteur au conteneur embarqué et à sa traduction comptable :
 | Module 3 — Immobilisations | Catégories portant les règles par défaut (méthode, durée, comptes, compte analytique), fiche créée à la main ou par une ligne de facture fournisseur marquée immobilisable, immobilisations en cours, tableau d'amortissement linéaire ou dégressif sur toute la durée d'utilité, reprise d'un parc existant, comptabilisation mensuelle des dotations avec leur rattachement analytique, cession et mise au rebut (valeur nette comptable, plus ou moins-value, facture de cession), vue d'ensemble du parc et indicateurs |
 | Module 4 — Production et qualité | OF de mélange, de production et d'essai, paniers, colis sérialisés de 1 260 kg, consommation au DRC de référence et magasin « Écart DRC », laboratoire et classement TSR10 / TSR20 / OFFSPECS, déclassement, reconditionnement, clôture et coût de revient, contrôles qualité |
 | Module 5 — Logistique et vente | Contrats Spot / Long terme, sous-contrats, ordres de voyage et conteneurs, empotage, contrôle à libération, bon d'expédition, transfert au port, départ navire, DUS et parafiscalité, facture export, clôture documentaire |
+| Module 6 — Notes de frais | Fiches des collaborateurs avec leur hiérarchie, catégories de dépenses rattachées à un compte de charge, saisie de la note et de ses justificatifs, soumission, approbation par le responsable hiérarchique, refus motivé, comptabilisation de la charge, de la TVA récupérable et de la dette envers le salarié, imputation analytique par centre de coûts, zone ou campagne, correction d'imputation propagée, remboursement groupé par collaborateur, confidentialité des données RH |
 | Module 8 — Comptabilité et finance | Écritures automatiques dont le journal et les comptes se paramètrent tous (règles de comptabilisation, positions fiscales, compte de tiers par fiche), compte d'attente « biens reçus non facturés », facture fournisseur sur réception avec rapprochement à trois niveaux, factures clients de vente locale avec TVA collectée, règlements et encaissements avec écarts de change, comptes de caisse et de banque, rapprochement bancaire avec un format de relevé par banque, planning de trésorerie mensuel et hebdomadaire, position de change, régularisations avec extourne automatique, abonnements, charges à répartir, provisions, verrou de période, balance générale, grand livre, balance âgée clients |
 | Module 9 — Contrôle de gestion | Journal analytique alimenté par tous les modules (activité, grade, campagne, site, zone de collecte), routine d'import et réconciliation avec la comptabilité générale, correction des affectations, unités d'œuvre et répartition mensuelle des charges indirectes par compte général, cascade du coût de revient FOB et du coût complet, compte de résultat de gestion (mois, cumul, budget, exercice précédent), reporting des coûts par grade, site et zone, coûts standards et écarts, budget en deux couches (maquette depuis les réalisés, import Excel, validation en deux temps, verrouillage, révisions), suivi budget / réalisé avec écarts sur quantité et sur prix, bons à budgétiser CAPEX, indicateurs clés et alertes, tableau de trésorerie glissant sur treize semaines, business plan et scénarios |
 
-Restent à développer : modules 6, 7, 10 et 11. Dans le module 8, les notes de frais (§ 8.5.2) attendent le module 6 ;
-dans le module 9, les notes de frais, la paie, la maintenance et le parc automobile alimenteront le journal analytique
-à leur arrivée, par le même mécanisme que les modules existants.
+Restent à développer : modules 7, 10 et 11. Dans le module 9, la paie, la maintenance et le parc automobile
+alimenteront le journal analytique à leur arrivée, par le même mécanisme que les modules existants.
 
 ## Démarrage
 
@@ -28,7 +28,7 @@ python manage.py runserver
 ```
 
 Puis ouvrir http://localhost:8000. Comptes de démonstration (mot de passe `kode2026`) : `admin`, `collecte`,
-`production`, `labo`, `logistique`, `magasin`, `compta`, `dg`, `achats`, `magasinier`, `controle`. Des fichiers d'essai
+`production`, `labo`, `logistique`, `magasin`, `compta`, `dg`, `achats`, `magasinier`, `controle`, `rh`. Des fichiers d'essai
 sont créés dans `exemples/` : `pesees_a_importer.csv` (pont-bascule), `releve_bancaire.csv` et
 `releve_bancaire_debit_credit.csv` (le même relevé dans deux formats de banque, pour le rapprochement bancaire),
 `budget_a_importer.xlsx` (le budget de l'exercice au format d'import).
@@ -43,6 +43,11 @@ un groupe électrogène en dégressif et un camion rattaché à une charge indir
 par mois sauf celles du mois dernier, un investissement commandé sur le bon CAPEX, reçu et facturé, dont la fiche
 attend sa mise en service, et la cession d'un vieux chariot à valider.
 
+Pour les notes de frais, cinq collaborateurs sont rattachés à leur responsable (la direction, `collecte`, `logistique`
+et `compta` ont une fiche ; un chauffeur n'a pas de compte et le service RH, `rh`, saisit pour lui), avec six notes : une
+remboursée, une comptabilisée à rembourser, une approuvée à comptabiliser, une soumise à approuver par la direction, un
+brouillon et une note refusée à corriger.
+
 Sans `--demo`, seule la base de paramétrage est créée (souches, articles, comptes, grille des grades…).
 En production : définir `KODE_SECRET_KEY`, `KODE_DEBUG=0`, `KODE_HOSTS` et les variables `KODE_DB_*` (PostgreSQL).
 
@@ -54,9 +59,9 @@ python manage.py initialiser
 ```
 
 `initialiser` (sans `--demo`) ajoute le paramétrage manquant — nouvelles règles de comptabilisation, positions
-fiscales, formats de relevé, centres de stock, indicateurs, catégories d'immobilisations — sans toucher à ce qui existe déjà. Les deux commandes
-sont nécessaires après une mise à jour : sans la seconde, les opérations dont la règle manque sont refusées avec un
-message qui le dit.
+fiscales, formats de relevé, centres de stock, indicateurs, catégories d'immobilisations et de frais — sans toucher à
+ce qui existe déjà. Les deux commandes sont nécessaires après une mise à jour : sans la seconde, les opérations dont
+la règle manque sont refusées avec un message qui le dit.
 
 À l'arrivée du module 9, les comptes reçoivent leur nature et leur activité par défaut, et l'ancien journal analytique
 du module 2 est conservé. Lancer ensuite, une fois, **Contrôle de gestion → Clôture de gestion → Importer les écritures
@@ -69,6 +74,12 @@ réceptions d'investissement déjà validées sur un bon CAPEX et pas encore fac
 proposera la catégorie et créera la fiche. Les immobilisations déjà au bilan se saisissent une à une, avec leurs
 amortissements antérieurs et la date de reprise.
 
+À l'arrivée du module 6, `initialiser` crée cinq catégories de frais, leurs comptes et les deux règles de
+comptabilisation du domaine. Créez ensuite les fiches des collaborateurs (Notes de frais → Collaborateurs) avec leur
+compte utilisateur et leur responsable hiérarchique. Cet écran est réservé au service RH : rattachez ses utilisateurs
+au centre de gestion « RH », ou donnez-leur le droit « Accès données RH » dans l'administration des utilisateurs
+(`/admin`).
+
 ```bash
 python manage.py test
 ```
@@ -76,8 +87,9 @@ python manage.py test
 ## Organisation du code
 
 - `core/` — socle : numérotation, tiers, stock, comptabilité, et `crud.py`, le cadre générique des écrans.
-- `planteurs/`, `achats/`, `immobilisations/`, `production/`, `ventes/`, `compta/`, `gestion/` — un dossier par module : `models.py` (données),
-  `services.py` (règles de gestion, référencées par leur numéro RG-x.y), `ecrans.py` (écrans), `views.py` (pages spécifiques).
+- `planteurs/`, `achats/`, `immobilisations/`, `production/`, `ventes/`, `frais/`, `compta/`, `gestion/` — un dossier
+  par module : `models.py` (données), `services.py` (règles de gestion, référencées par leur numéro RG-x.y),
+  `ecrans.py` (écrans), `views.py` (pages spécifiques).
 - Le journal analytique vit dans le socle : `core.models.ecrire` impute chaque ligne de charge ou de produit au moment
   où elle est comptabilisée ; un module précise ses axes (centre, grade, site, zone, quantité) sur la ligne elle-même.
 - `core/fabrique.py` — fabriques de données réservées aux tests.
@@ -121,8 +133,8 @@ python manage.py test
   Les lignes sans date ou sans montant (soldes, sous-totaux) sont ignorées et comptées.
 - **Planning de trésorerie** : décomptes fond de tasse, factures fournisseurs, réceptions non facturées, factures
   export et sous-contrats non facturés sont projetés automatiquement, de même que les investissements reçus ou
-  facturés et les cessions à encaisser (module 3) ; emprunts, crédits spots, impôts et investissements seulement
-  projetés se saisissent en échéances.
+  facturés et les cessions à encaisser (module 3) et les notes de frais dues au personnel (module 6) ; emprunts,
+  crédits spots, impôts et investissements seulement projetés se saisissent en échéances.
 - **Ventes locales** (non décrites par le cahier, qui ne détaille que l'export) : une facture client en FCFA porte des
   colis vendus entiers à un prix au kilogramme et des lignes libres sur un compte de produit ; la TVA collectée vient de
   la position fiscale du client. La validation de la facture sort les colis du stock et constate le coût des ventes
@@ -183,6 +195,47 @@ python manage.py test
   regroupement de plusieurs factures dans une même fiche, pas d'inventaire physique des immobilisations ni d'import en
   masse du parc existant. Une mise en service ou une dotation comptabilisée ne s'annule pas depuis le module.
 
+### Module 6 — Notes de frais
+
+- **Collaborateur** : un tiers de type « salarié », numéroté par la souche des matricules (`MAT-0001`), qui porte le
+  compte utilisateur du collaborateur, son responsable hiérarchique et ses coordonnées de remboursement. Le dossier
+  complet du salarié (contrat, poste, affectation) viendra avec le module 7 et s'appuiera sur cette fiche.
+- **Confidentialité RH** (§ 0.3) : la fiche relève d'office du centre de gestion « RH ». Les fiches et toutes les notes
+  ne sont visibles que des utilisateurs rattachés à ce centre, de ceux qui ont le droit « Accès données RH » et de
+  l'administration ; la vue transverse sur toutes les entités n'y suffit pas. Les autres ne voient que ce qui les
+  concerne : le collaborateur ses notes, un responsable celles de sa ligne hiérarchique une fois soumises, la
+  comptabilité les notes à partir de leur approbation, le contrôle de gestion les notes comptabilisées. Les salariés ne
+  sont jamais proposés comme tiers dans les autres écrans. La dette envers chaque salarié reste nominative en
+  comptabilité (grand livre auxiliaire, § 8.5).
+- **Saisie** : la note regroupe des dépenses ; chacune a une catégorie, qui donne son compte de charge, un montant payé
+  toutes taxes comprises et la référence de son justificatif. Le collaborateur saisit ses propres notes ; le service RH,
+  l'administration et la comptabilité saisissent pour un collaborateur sans accès à l'ERP. Les justificatifs se joignent
+  à la note (au moins un pour la soumettre ; le nombre exigé est un paramètre général).
+- **TVA récupérable** : elle dépend de la catégorie (livrée récupérable pour l'hébergement et les fournitures, non
+  récupérable pour le carburant, la restauration et le transport — à adapter). Elle se calcule « en dedans » au taux de
+  TVA sur les achats de la position fiscale locale par défaut, ou se saisit telle que lue sur le justificatif.
+- **Imputation analytique** (§ 6.2) : centre de coûts, zone de collecte et campagne se choisissent sur la note et valent
+  pour toutes ses dépenses, sauf exception sur une ligne. Sans centre de coûts, la dépense suit l'activité de son compte
+  de charge ; sur une charge indirecte (un véhicule), elle attend la répartition du mois.
+- **Circuit** (§ 6.1) : la note soumise est approuvée par le responsable hiérarchique du collaborateur ou, à défaut, par
+  celui qui se trouve au-dessus de lui. Quand aucun responsable n'a de compte actif, la direction approuve. Personne
+  n'approuve sa propre note. Le refus est motivé : par la hiérarchie avant l'approbation, par la comptabilité ensuite ;
+  le collaborateur reprend alors sa note en brouillon, comme il peut retirer une note soumise pas encore approuvée.
+- **Comptabilisation** (§ 8.5.2) : par la comptabilité, à la date de la note ou à une date comptable choisie. La pièce
+  porte une ligne de charge par dépense, la TVA récupérable au compte de TVA déductible de la position fiscale locale
+  et la dette au compte « Personnel — notes de frais à payer » de la règle, ou au compte propre à la fiche du
+  collaborateur. Avant de comptabiliser, la comptabilité peut requalifier une dépense (catégorie, TVA).
+- **Correction d'imputation** (§ 9.1.3) : sur la dépense, dès l'approbation ; si la note est comptabilisée, la
+  correction se propage au journal analytique. Le compte de charge, lui, ne change plus après la comptabilisation.
+- **Remboursement** : un paiement par collaborateur, pour une ou plusieurs de ses notes comptabilisées, par caisse,
+  banque ou mobile money en FCFA. Il solde et lettre la dette de chaque note, et ne crée qu'un mouvement de trésorerie,
+  comme sur le relevé bancaire. Les notes dues figurent au planning de trésorerie, à la nature « Personnel ». La fiche
+  du collaborateur tient son compte : ce qui lui reste dû et ses écritures, lettrées une fois payées (§ 8.5).
+- **Limites connues** : dépenses en FCFA seulement ; pas d'avance sur frais ni d'ordre de mission (module 7) ; pas de
+  plafond par catégorie ni d'indemnité kilométrique ; les justificatifs sont joints à la note, pas à chaque ligne ; une
+  note se rembourse en entier ; pas de notification par courriel (les notes à traiter s'affichent à l'accueil) ; une
+  note comptabilisée ne s'annule pas depuis le module.
+
 ### Module 9 — Contrôle de gestion
 
 - **Journal analytique** : chaque ligne de charge ou de produit de la comptabilité générale y est imputée au moment où
@@ -204,8 +257,8 @@ python manage.py test
   charge indirecte est réparti séparément, à la fin du mois. La routine se relance à volonté ; corriger une charge
   déjà répartie relance sa répartition. Une charge indirecte se répartit sur des centres principaux, pas en cascade.
 - **Correction d'affectation** : directement sur l'écriture analytique (centre, activité, site, zone, grade, campagne,
-  tout ou partie du montant), ou sur le bon de sortie magasin validé, qui la propage. Chaque correction est tracée.
-  Les notes de frais suivront la même voie avec le module 6.
+  tout ou partie du montant), ou sur la pièce d'origine, qui la propage : le bon de sortie magasin validé, la dépense
+  d'une note de frais comptabilisée. Chaque correction est tracée.
 - **Cascade des coûts** : matière et usinage sont rapportés aux kilos produits (coûts conjoints : même coût au kilo
   pour tous les grades) ; mise à FOB, frais de vente et frais administratifs aux kilos vendus (une charge portant un
   grade lui est propre, les autres se partagent au prorata des kilos vendus). La production n'entre dans ces calculs

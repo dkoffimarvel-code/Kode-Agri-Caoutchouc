@@ -45,7 +45,25 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('REP', 'Répartition de charges indirectes', 'REP-', 'AAAA', 4, 'ANNUELLE'),
     ('BUD', 'Budget', 'BUD-', 'AAAA', 2, 'ANNUELLE'), ('CPX', 'Bon à budgétiser CAPEX', 'CPX-', 'AAAA', 4, 'ANNUELLE'),
     ('IMM', 'Fiche immobilisation', 'IMM-', '', 5, 'JAMAIS'), ('SOR', 'Sortie d\'immobilisation', 'SOR-', 'AAAA', 4, 'ANNUELLE'),
+    ('MAT', 'Matricule salarié', 'MAT-', '', 4, 'JAMAIS'), ('NDF', 'Note de frais', 'NDF-', 'AAAA', 4, 'ANNUELLE'),
+    ('RBF', 'Remboursement de notes de frais', 'RBF-', 'AAAA', 4, 'ANNUELLE'),
 ]
+def _pdf(texte):
+    """Un PDF d'une page portant une ligne de texte : justificatif factice du jeu de démonstration."""
+    contenu = f'BT /F1 14 Tf 40 100 Td ({texte}) Tj ET'.encode('latin-1')
+    objets = [b'<</Type/Catalog/Pages 2 0 R>>', b'<</Type/Pages/Kids[3 0 R]/Count 1>>',
+              b'<</Type/Page/Parent 2 0 R/MediaBox[0 0 420 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>',
+              b'<</Length %d>>stream\n' % len(contenu) + contenu + b'\nendstream',
+              b'<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>']
+    pdf, positions = b'%PDF-1.4\n', []
+    for i, objet in enumerate(objets, start=1):
+        positions.append(len(pdf))
+        pdf += b'%d 0 obj' % i + objet + b'endobj\n'
+    table = len(pdf)
+    pdf += b'xref\n0 %d\n0000000000 65535 f \n' % (len(objets) + 1) + b''.join(b'%010d 00000 n \n' % p for p in positions)
+    return pdf + b'trailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n' % (len(objets) + 1, table)
+
+
 ARTICLES = [('FDT', 'Fond de tasse', 'MP', 'LOT'), ('TSR', 'TSR — en attente de spécification', 'ENCOURS', 'SERIE'),
             ('TSR10', 'Caoutchouc de première qualité', 'PF', 'SERIE'), ('TSR20', 'Caoutchouc de seconde qualité', 'PF', 'SERIE'),
             ('OFFSPECS', 'Caoutchouc déclassé', 'DECLASSE', 'SERIE')]
@@ -76,7 +94,15 @@ COMPTES = [('321', 'Stock de fond de tasse'), ('322', 'Stock d\'intrants'), ('36
            ('2844', 'Amortissements du matériel de bureau et informatique'), ('2845', 'Amortissements du matériel de transport'),
            ('4451', 'TVA récupérable sur immobilisations'), ('481', 'Fournisseurs d\'investissements'),
            ('6813', 'Dotations aux amortissements des immobilisations corporelles'),
-           ('812', 'Valeurs comptables des cessions d\'immobilisations'), ('822', 'Produits des cessions d\'immobilisations')]
+           ('812', 'Valeurs comptables des cessions d\'immobilisations'), ('822', 'Produits des cessions d\'immobilisations'),
+           ('6053', 'Carburants et autres énergies'), ('6055', 'Fournitures de bureau non stockables'),
+           ('6183', 'Déplacements du personnel'), ('6383', 'Réceptions et restauration'), ('6384', 'Missions — hébergement'),
+           ('4286', 'Personnel — notes de frais à payer')]
+CATEGORIES_FRAIS = [  # code, libellé, compte de charge, TVA récupérable
+    ('CARBURANT', 'Carburant', '6053', False), ('HEBERGEMENT', 'Hébergement', '6384', True),
+    ('RESTAURATION', 'Restauration', '6383', False), ('FOURNITURES', 'Fournitures', '6055', True),
+    ('TRANSPORT', 'Transport et péages', '6183', False),
+]
 CATEGORIES_IMMOBILISATIONS = [  # code, libellé, durée, immobilisation, en cours, amortissement, dotation, compte analytique
     ('BATIMENTS', 'Bâtiments et installations', 20, '231', '239', '2831', '6813', None),
     ('MATERIEL', 'Matériel et outillage industriel', 10, '2411', None, '2841', '6813', 'PROD-U01'),
@@ -120,6 +146,7 @@ REGLES = [  # événement, journal, compte débité, compte crédité — None :
     ('ACQUISITION_IMMOBILISATION', None, None, '481'), ('MISE_EN_SERVICE', 'OD', None, None),
     ('DOTATION_AMORTISSEMENT', 'OD', None, None), ('SORTIE_IMMOBILISATION', 'OD', '812', None),
     ('CESSION_IMMOBILISATION', None, None, '822'),
+    ('NOTE_DE_FRAIS', 'ACH', None, '4286'), ('REMBOURSEMENT_FRAIS', 'TRE', None, None),
 ]
 TVA_IMMOBILISATIONS = {'LOCAL': '4451'}          # compte de TVA récupérable sur immobilisations, par position fiscale
 POSITIONS = [  # code, libellé, étranger, par défaut, taux achats, compte de TVA déductible, taux ventes, compte de TVA collectée
@@ -249,6 +276,10 @@ class Command(BaseCommand):
         for code, numero in TVA_IMMOBILISATIONS.items():         # sans écraser un compte choisi par l'entreprise
             PositionFiscale.objects.filter(code=code, compte_tva_immobilisations__isnull=True).update(
                 compte_tva_immobilisations=c(numero))
+        from frais.models import CategorieFrais
+        for code, lib, charge, recuperable in CATEGORIES_FRAIS:
+            CategorieFrais.objects.get_or_create(code=code, defaults=dict(libelle=lib, compte=c(charge),
+                                                                          tva_recuperable=recuperable))
         from immobilisations.models import CategorieImmobilisation
         for code, lib, duree, immobilisation, en_cours, amortissement, dotation, centre in CATEGORIES_IMMOBILISATIONS:
             CategorieImmobilisation.objects.get_or_create(code=code, defaults=dict(
@@ -444,10 +475,81 @@ class Command(BaseCommand):
         self.demo_compta(admin, auj, exemples)
         self.demo_ventes_locales(admin, auj)
         self.demo_gestion(admin, auj, zones, exemples)
+        self.demo_frais(admin, auj, mdp)
         self.stdout.write(self.style.SUCCESS(
             f'Données de démonstration créées. Comptes (mot de passe « {mdp} ») : admin, collecte, production, labo, '
-            f'logistique, magasin, compta, dg, achats, magasinier, controle.\n'
+            f'logistique, magasin, compta, dg, achats, magasinier, controle, rh.\n'
             f'Fichier de pesées à importer : {exemples / "pesees_a_importer.csv"}'))
+
+    def demo_frais(self, admin, auj, mdp):
+        """Module 6 : les collaborateurs et leur hiérarchie, et six notes de frais, une à chaque étape du circuit."""
+        from django.core.files.base import ContentFile
+        from django.core.files.storage import default_storage
+        from core.models import CompteTresorerie, PieceJointe
+        from frais import services as fs
+        from frais.models import CategorieFrais, DepenseFrais, NoteFrais, RemboursementFrais
+        rh = User.objects.create_user('rh', password=mdp, first_name='Nadia (ressources humaines)')
+        CentreGestion.objects.get(code='RH').utilisateurs.add(rh)
+
+        def salarie(nom, login=None, responsable=None, **champs):
+            return Tiers.objects.create(type='SALARIE', nom=nom, responsable=responsable,
+                                        utilisateur=User.objects.get(username=login) if login else None, **champs)
+        directeur = salarie('Désiré N\'Guessan', 'dg', banque='SGCI', rib='CI008 01010 000000112233 42')
+        awa = salarie('Awa Koné', 'collecte', directeur, mode_reglement='MOBILE', numero_mobile='07 08 09 10 11')
+        serge = salarie('Serge Aka', 'logistique', directeur, banque='SGCI', rib='CI008 01010 000000445566 42')
+        fatou = salarie('Fatou Diabaté', 'compta', directeur, banque='SGCI', rib='CI008 01010 000000778899 42')
+        ibrahim = salarie('Ibrahim Sanogo', None, awa, mode_reglement='CAISSE')        # chauffeur, sans accès à l'ERP
+        centre = lambda code: CentreCout.objects.get(code=code)                         # noqa: E731
+        debut = auj.replace(day=1)
+        jour = lambda n: min(debut + timedelta(days=n), auj)                            # noqa: E731
+        recu = 'pieces/demonstration/justificatif.pdf'                                  # un seul fichier pour tous les essais
+        if not default_storage.exists(recu):
+            default_storage.save(recu, ContentFile(_pdf('Justificatif de demonstration - ERP KODE')))
+
+        def note(collaborateur, objet, n, depenses, saisie_par=None, justifiee=True, **champs):
+            note = NoteFrais.objects.create(collaborateur=collaborateur, date=jour(n), objet=objet,
+                                            saisie_par=saisie_par or collaborateur.utilisateur, **champs)
+            for i, (code, libelle, montant) in enumerate(depenses, start=1):
+                DepenseFrais.objects.create(note=note, date=jour(n), categorie=CategorieFrais.objects.get(code=code),
+                                            libelle=libelle, montant=montant, justificatif=f'Reçu n° {i}' if justifiee else '')
+            if justifiee:
+                PieceJointe.objects.create(objet_type=note._meta.label, objet_id=note.pk, fichier=recu,
+                                           libelle='Reçus de la note', auteur=note.saisie_par)
+            return note
+
+        # Remboursée : une tournée de collecte imputée au centre de collecte de son bassin (§ 6.2).
+        tournee = note(awa, 'Tournée de collecte — bassin d\'Aboisso', 3,
+                       [('CARBURANT', 'Plein de gasoil — station de Bonoua', 45000),
+                        ('RESTAURATION', 'Repas de l\'équipe de collecte', 12000), ('TRANSPORT', 'Péages', 6000)],
+                       centre_cout=centre('COL-ABOISSO'))
+        fs.soumettre(tournee, awa.utilisateur)
+        fs.approuver(tournee, directeur.utilisateur)
+        fs.comptabiliser(tournee, admin)
+        paiement = RemboursementFrais.objects.create(collaborateur=awa, date=jour(8), mode='MOBILE', reference='MOMO-0711',
+                                                     compte_tresorerie=CompteTresorerie.objects.get(code='MOMO'))
+        fs.rattacher_notes(paiement)
+        fs.valider_remboursement(paiement, admin)
+        # Comptabilisée, à rembourser : une mission au port, avec la TVA récupérable de l'hôtel.
+        mission = note(serge, 'Mission au port d\'Abidjan — embarquement', 6,
+                       [('HEBERGEMENT', 'Hôtel — une nuit', 59000), ('RESTAURATION', 'Repas', 15000),
+                        ('TRANSPORT', 'Taxis port — hôtel', 8000)], centre_cout=centre('EXPORT'))
+        fs.soumettre(mission, serge.utilisateur)
+        fs.approuver(mission, directeur.utilisateur)
+        fs.comptabiliser(mission, admin)
+        # Approuvée, à comptabiliser : saisie par le service RH pour un chauffeur, sur la charge indirecte du camion.
+        plein = note(ibrahim, 'Carburant du camion de collecte VH0001', 9, [('CARBURANT', 'Plein de gasoil', 60000)],
+                     saisie_par=rh, centre_cout=centre('VH0001'))
+        fs.soumettre(plein, rh)
+        fs.approuver(plein, awa.utilisateur)
+        # Soumise, à approuver par la direction.
+        fs.soumettre(note(awa, 'Fournitures du bureau de collecte', 10,
+                          [('FOURNITURES', 'Registres et carnets de pesée', 23600)], centre_cout=centre('COL-ABOISSO')),
+                     awa.utilisateur)
+        # En préparation, et une note refusée à corriger.
+        note(fatou, 'Déplacement à la banque', 11, [('TRANSPORT', 'Taxi', 5000)], justifiee=False)
+        diner = note(serge, 'Dîner avec le transitaire', 7, [('RESTAURATION', 'Restaurant', 48000)])
+        fs.soumettre(diner, serge.utilisateur)
+        fs.refuser(diner, directeur.utilisateur, {'motif': 'Justificatif illisible : joindre la facture du restaurant.'})
 
     def demo_achats(self, admin, mdp, transitaire, auj):
         from achats import services as acs

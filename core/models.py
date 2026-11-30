@@ -65,6 +65,7 @@ PARAMS_DEFAUT = {
     'BUDGET_NON_DECAISSES': ('Budget — comptes sans flux de trésorerie (débuts de numéro, séparés par des virgules)',
                              '68,69,73'),
     'CAPEX_DEPASSEMENT': ('CAPEX — commande dépassant la dotation du bon (BLOQUER ou ALERTER)', 'BLOQUER'),
+    'NDF_PIECES_OBLIGATOIRES': ('Justificatifs exigés pour soumettre une note de frais', '1'),
 }
 
 
@@ -248,6 +249,12 @@ def centres_visibles(user):
         vus |= enfants
         a_explorer = enfants
     return vus
+
+
+def acces_rh(user):
+    """Accès aux données individuelles des salariés (§ 0.3) : département RH (centre de gestion « RH ») ou droit explicite
+    « Accès données RH ». La vue transverse sur toutes les entités n'y donne pas droit."""
+    return user.is_superuser or user.has_perm('core.acces_donnees_rh') or user.centres_gestion.filter(code='RH').exists()
 
 
 def filtrer_par_centre(qs, user, champ='centre_gestion'):
@@ -509,9 +516,10 @@ class Specifications(models.Model):
 
 class Tiers(Specifications):
     TYPES = [('PLANTEUR', 'Planteur'), ('COOPERATIVE', 'Coopérative'), ('FRAIS_GENERAUX', 'Fournisseur frais généraux'),
-             ('TRANSITAIRE', 'Transitaire & transporteur'), ('CLIENT', 'Client')]
+             ('TRANSITAIRE', 'Transitaire & transporteur'), ('CLIENT', 'Client'), ('SALARIE', 'Salarié')]
     MODES = [('VIREMENT', 'Virement bancaire'), ('CHEQUE', 'Chèque'), ('CAISSE', 'Caisse'), ('MOBILE', 'Mobile money')]
-    SOUCHES = {'PLANTEUR': 'PLT', 'COOPERATIVE': 'COO', 'CLIENT': 'CLI', 'FRAIS_GENERAUX': 'FRN', 'TRANSITAIRE': 'TRS'}
+    SOUCHES = {'PLANTEUR': 'PLT', 'COOPERATIVE': 'COO', 'CLIENT': 'CLI', 'FRAIS_GENERAUX': 'FRN', 'TRANSITAIRE': 'TRS',
+               'SALARIE': 'MAT'}
     APPORTEURS = ('PLANTEUR', 'COOPERATIVE')
 
     code = models.CharField('Code', max_length=20, unique=True, blank=True,
@@ -547,10 +555,18 @@ class Tiers(Specifications):
                                      verbose_name='Compte de tiers',
                                      help_text='Compte fournisseur ou client propre à cette fiche. '
                                                'Vide : compte de la règle de comptabilisation.')
+    # Salariés
+    utilisateur = models.OneToOneField(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                       related_name='fiche_salarie', verbose_name='Compte utilisateur',
+                                       help_text='Compte avec lequel le collaborateur saisit ses propres documents.')
+    responsable = models.ForeignKey('self', null=True, blank=True, on_delete=models.PROTECT, related_name='subordonnes',
+                                    limit_choices_to={'type': 'SALARIE'}, verbose_name='Responsable hiérarchique',
+                                    help_text='Il approuve les notes de frais du collaborateur.')
 
     class Meta:
         verbose_name_plural = 'Tiers'
         ordering = ['code']
+        permissions = [('acces_donnees_rh', 'Accès données RH')]
 
     def __str__(self):
         return f'{self.code} — {self.nom}'
@@ -562,10 +578,16 @@ class Tiers(Specifications):
                 raise ValidationError('Le code d\'un tiers est son identifiant : il n\'est pas modifiable.')
         if self.cooperative_id and self.type != 'PLANTEUR':
             raise ValidationError('Seul un planteur peut être rattaché à une coopérative.')
+        if self.type != 'SALARIE' and (self.utilisateur_id or self.responsable_id):
+            raise ValidationError('Le compte utilisateur et le responsable hiérarchique sont réservés aux salariés.')
+        if self.responsable_id and self.responsable_id == self.pk:
+            raise ValidationError({'responsable': 'Le responsable hiérarchique est un autre salarié.'})
 
     def save(self, *args, **kwargs):
         if not self.code:
             self.code = prochain_numero(self.SOUCHES[self.type])
+        if self.type == 'SALARIE':                  # confidentialité RH : la fiche relève d'office du centre de gestion RH
+            self.centre_gestion = CentreGestion.objects.filter(code='RH').first() or self.centre_gestion
         if self.position_fiscale_id:
             self.etranger = self.position_fiscale.etranger      # la position fiscale porte le caractère étranger
         super().save(*args, **kwargs)
@@ -819,7 +841,12 @@ SCHEMAS = {s.code: s for s in (
              ('SORTIE_IMMOBILISATION', 'Sortie d\'immobilisation (débit : valeur nette comptable)', '',
               'compte d\'immobilisation de la fiche', ''),
              ('CESSION_IMMOBILISATION', 'Cession d\'immobilisation (crédit : produit de cession)',
-              'compte du client porté par la facture de cession', '', ''))
+              'compte du client porté par la facture de cession', '', '')) +
+    _schemas('Notes de frais',
+             ('NOTE_DE_FRAIS', 'Note de frais approuvée (charge par nature et dette envers le salarié)',
+              'compte de charge de la catégorie de frais', '', 'C'),
+             ('REMBOURSEMENT_FRAIS', 'Remboursement d\'une note de frais',
+              'compte du personnel porté par la note', _TRESORERIE, 'D'))
 )}
 # Les écarts s'ajoutent à l'écriture de la facture ou du règlement, l'acquisition et le produit de cession à celle de
 # leur facture : ces règles n'ont pas de journal propre.

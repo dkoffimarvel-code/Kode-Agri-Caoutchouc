@@ -44,6 +44,8 @@ def accueil(request):
                     en_retard.dates('date', 'month').count(), '/immobilisations/dotations/'),
                    ('Sorties d\'immobilisations à valider', SortieImmobilisation.objects.filter(statut='BROUILLON').count(),
                     '/e/sorties-immobilisations/?statut=BROUILLON')]
+    from frais.services import taches as taches_frais
+    taches += taches_frais(request.user)
     q_fdt, v_fdt = stock(article__code='FDT', entrepot__type='FDT')
     # § 9.5.3 : les alertes de gestion sont notifiées aux responsables dès leur page d'accueil.
     alertes_gestion = []

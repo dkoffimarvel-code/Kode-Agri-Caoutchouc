@@ -46,6 +46,7 @@ INSTALLED_APPS = [
     "compta",
     "gestion",
     "immobilisations",
+    "frais",
 ]
 
 MIDDLEWARE = [

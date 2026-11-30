@@ -19,7 +19,7 @@ REGISTRE = {}        # slug -> Ressource
 PAR_MODELE = {}      # modèle -> Ressource
 PAGES = []           # pages hors ressources : (groupe, titre, nom d'URL, rôles)
 GROUPES = ['Planteurs et coopératives', 'Achats et stock', 'Immobilisations', 'Production', 'Qualité', 'Logistique et vente',
-           'Comptabilité et trésorerie', 'Contrôle de gestion', 'Stock et comptabilité', 'Paramétrage']
+           'Notes de frais', 'Comptabilité et trésorerie', 'Contrôle de gestion', 'Stock et comptabilité', 'Paramétrage']
 
 
 class Action:
@@ -86,6 +86,10 @@ class Ressource:
         pass
 
     def concerne(self, obj):
+        return True
+
+    def autorise(self, action, obj, user):
+        """Droit de cet utilisateur sur cette action pour cet objet, au-delà de son rôle (approbation hiérarchique…)."""
         return True
 
     def apres_enregistrement(self, obj, request):
@@ -244,12 +248,16 @@ def fabrique(modele, champs):
 
 
 def cloisonner(form, user):
-    """Filtrage à la saisie : seuls les tiers et centres de coûts visibles par l'utilisateur sont proposés."""
+    """Filtrage à la saisie : seuls les tiers et centres de coûts visibles par l'utilisateur sont proposés.
+
+    Les salariés ne sont jamais proposés d'office : leurs écrans (notes de frais) les choisissent eux-mêmes."""
     from .models import CentreCout, Tiers, filtrer_par_centre
     for champ in form.fields.values():
         qs = getattr(champ, 'queryset', None)
         if qs is not None and qs.model in (CentreCout, Tiers):
             champ.queryset = filtrer_par_centre(qs, user)
+            if qs.model is Tiers:
+                champ.queryset = champ.queryset.exclude(type='SALARIE')
     return form
 
 
@@ -380,7 +388,7 @@ def detail(request, slug, pk):
             'form': cloisonner(fabrique(getattr(obj, l.attr).model, l.champs)(prefix=l.attr), request.user)
             if editable and l.ajout else None})
     actions = [a for a in r.actions if a_role(request.user, a.roles if a.roles is not None else r.roles)
-               and (a.visible is None or a.visible(obj))]
+               and (a.visible is None or a.visible(obj)) and r.autorise(a, obj, request.user)]
     ctx = {'r': r, 'objet': obj, 'tableaux': tableaux, 'actions': actions, 'liens': r.liens(obj),
            'sections': [(t, [(libelle_colonne(r.modele, c), c) for c in cs]) for t, cs in sections],
            'peut_agir': peut,
@@ -413,6 +421,8 @@ def action(request, slug, pk, code):
     if not a or request.method != 'POST':
         raise Http404
     role_requis(request.user, a.roles if a.roles is not None else r.roles)
+    if not r.autorise(a, obj, request.user):
+        raise PermissionDenied('Cette opération ne vous revient pas pour ce document.')
     _executer(request, a.fn, obj, request.user, request.POST)
     if not r.modele.objects.filter(pk=pk).exists():
         return redirect(r.url())

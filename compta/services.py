@@ -525,11 +525,13 @@ FLUX_FDT, FLUX_EXPORT, FLUX_EXPOSITION, FLUX_LOCAL = ('Achats fond de tasse', 'V
                                                        'Ventes locales')
 FLUX_IMMOBILISATIONS = 'Acquisitions d\'immobilisations'             # engagées ou facturées (§ 8.6)
 FLUX_CESSIONS = 'Cessions d\'immobilisations'                         # prix de cession restant à encaisser
+FLUX_PERSONNEL = 'Personnel'                                          # notes de frais en attente de remboursement
 
 
 def flux_prevus(aujourdhui):
     """Échéances engagées : (date, rubrique, nature, montant FCFA positif, devise, montant en devise)."""
     from achats.models import LigneReception
+    from frais.models import NoteFrais
     from planteurs.models import FactureAchatFDT
     from ventes.models import ChargeLogistique, FactureVente, SousContrat
     delai = timedelta(days=int(param('DELAI_PAIEMENT')))
@@ -544,6 +546,8 @@ def flux_prevus(aujourdhui):
         flux.append((f.echeance, rubrique, nature, f.reste() * f.taux_change, f.devise, f.reste()))
     for c in ChargeLogistique.objects.filter(statut='A_FACTURER', factures__isnull=True):
         flux.append((c.date + delai, 'CHARGES', 'Transport et services extérieurs', c.montant, 'XOF', c.montant))
+    for n in NoteFrais.objects.filter(statut='COMPTABILISEE').prefetch_related('depenses'):       # dues au personnel
+        flux.append((n.date_comptable, 'CHARGES', FLUX_PERSONNEL, n.total(), 'XOF', n.total()))
     for lr in LigneReception.objects.filter(reception__statut='VALIDEE', factures__isnull=True, quantite_recue__gt=0) \
             .select_related('reception__commande', 'ligne'):
         cmd = lr.reception.commande
