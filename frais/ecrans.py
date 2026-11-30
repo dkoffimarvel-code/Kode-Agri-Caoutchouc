@@ -3,7 +3,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.crud import Action, Choix, Lignes, Ressource, a_role, enregistrer, page
-from core.ecrans import ADMIN, CDG, COMPTA, DG, RessourceTiers
+from core.ecrans import ADMIN, CDG, COMPTA, DG
 from core.models import Campagne, CentreCout, CompteTresorerie, Tiers, ZoneCollecte
 from . import services as s
 from .models import CategorieFrais, NoteFrais, RemboursementFrais
@@ -161,43 +161,6 @@ class Remboursements(Ressource):
         s.liberer_notes_etrangeres(obj)             # si le collaborateur vient d'être changé
         if not obj.notes.exists():
             s.rattacher_notes(obj)
-
-
-@enregistrer
-class Collaborateurs(RessourceTiers):
-    """Fiche du collaborateur : compte utilisateur, responsable hiérarchique et coordonnées de remboursement."""
-    slug = 'collaborateurs'
-    groupe = G
-    titre = 'Collaborateurs'
-    types = ('SALARIE',)
-    colonnes = ('code', 'nom', 'telephone', 'responsable', 'utilisateur', 'mode_reglement', 'actif')
-    recherche = ('code', 'nom')
-    champs = ['type', 'nom', 'telephone', 'utilisateur', 'responsable', 'mode_reglement', 'banque', 'rib', 'numero_mobile',
-              'compte_tiers', 'actif']
-    sections = [('Collaborateur', ['code', 'nom', 'telephone', 'utilisateur', 'responsable', 'centre_gestion', 'actif']),
-                ('Remboursement', ['mode_reglement', 'banque', 'rib', 'numero_mobile', 'compte_tiers'])]
-    lignes = [Lignes('Notes de frais', 'notes_frais', ('numero', 'date', 'objet', 'total', 'statut'))]
-    gabarit = 'frais/_collaborateur.html'
-
-    def contexte(self, obj, request):
-        return s.compte_collaborateur(obj)
-
-    def peut_agir(self, user):                      # données RH : service RH et administration
-        return s.gestionnaire(user)
-
-    def peut_voir(self, user):
-        return s.gestionnaire(user)
-
-    def queryset(self, request):
-        return Tiers.objects.filter(type='SALARIE').select_related('responsable', 'utilisateur')
-
-    def initial(self, request):
-        return {'type': 'SALARIE', **super().initial(request)}
-
-    def formulaire(self, form, request, obj):
-        super().formulaire(form, request, obj)
-        salaries = Tiers.objects.filter(type='SALARIE')
-        form.fields['responsable'].queryset = salaries.exclude(pk=obj.pk) if obj else salaries
 
 
 @enregistrer

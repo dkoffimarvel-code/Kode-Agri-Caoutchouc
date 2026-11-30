@@ -1,0 +1,22 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Suivi des temps{% endblock %}
+{% block contenu %}
+<div class="entete"><div><h1>Suivi des temps — {{ libelle }}</h1><p class="sous-titre">Feuilles de pointage par employé : écarts avec l'horaire théorique et anomalies en attente de régularisation.</p></div>
+<div class="actions">{% if rh %}<form method="post">{% csrf_token %}<input type="hidden" name="mois" value="{{ mois|date:'Y-m' }}"><input type="hidden" name="operation" value="preparer"><button class="btn primaire">Ouvrir les feuilles du mois</button></form>
+<form method="post">{% csrf_token %}<input type="hidden" name="mois" value="{{ mois|date:'Y-m' }}"><input type="hidden" name="operation" value="recalculer"><button class="btn">Tout recalculer</button></form>{% endif %}
+<a class="btn" href="{% url 'liste' 'feuilles-pointage' %}">Toutes les feuilles</a></div></div>
+<form class="filtres" method="get"><label class="plage">Mois <input type="month" name="mois" value="{{ mois|date:'Y-m' }}"></label>
+<select name="site"><option value="">Tous les sites</option>{% for u in sites %}<option value="{{ u.pk|id }}" {% if site == u %}selected{% endif %}>{{ u }}</option>{% endfor %}</select><button class="btn">Afficher</button></form>
+<div class="kpis"><div class="kpi"><div class="v">{{ lignes|length }}</div><div class="l">Feuille{{ lignes|length|pluralize }} de pointage</div></div>
+<div class="kpi"><div class="v">{{ totaux.travaillees|jours }} h</div><div class="l">Travaillées sur {{ totaux.theoriques|jours }} h théoriques</div></div>
+<div class="kpi"><div class="v">{{ totaux.sup|jours }} h</div><div class="l">Heures supplémentaires</div></div>
+<div class="kpi"><div class="v">{{ totaux.anomalies }}</div><div class="l">Jour{{ totaux.anomalies|pluralize }} en anomalie</div></div></div>
+<div class="tableau"><table><thead><tr><th>Employé</th><th>Poste</th><th>Site</th><th class="num">Théoriques</th><th class="num">Travaillées</th><th class="num">Supplémentaires</th><th class="num">Retards (min)</th><th class="num">Congés et absences (j)</th><th class="num">Anomalies</th><th>Statut</th></tr></thead>
+{% for l in lignes %}<tr><td><a href="{% url 'detail' 'feuilles-pointage' l.feuille.pk %}">{{ l.feuille.salarie.nom }}</a></td><td>{{ l.contrat.poste|default:'—' }}</td><td>{{ l.contrat.usine.libelle|default:'—' }}</td>
+<td class="num">{{ l.theoriques|jours }}</td><td class="num">{{ l.travaillees|jours }}</td><td class="num">{{ l.sup|jours }}</td><td class="num">{{ l.retard }}</td><td class="num">{{ l.absences }}</td>
+<td class="num">{% if l.anomalies %}<span class="badge ko">{{ l.anomalies }}</span>{% else %}0{% endif %}</td><td>{% valeur l.feuille 'statut' %}</td></tr>
+{% empty %}<tr><td colspan="10" class="vide">Aucune feuille de pointage pour ce mois{% if rh %} : ouvrez-les pour les salariés soumis au pointage{% endif %}.</td></tr>{% endfor %}</table></div>
+{% if a_arbitrer %}<h2>Pointages à arbitrer</h2>
+<div class="tableau"><table class="serre"><thead><tr><th>Pointage</th><th>Employé</th><th>Mode de saisie</th><th>Statut</th><th>Anomalie</th></tr></thead>
+{% for p in a_arbitrer %}<tr><td><a href="{% url 'detail' 'pointages' p.pk %}">{{ p }}</a></td><td>{{ p.salarie.nom|default:p.identifiant }}</td><td>{{ p.get_mode_display }}</td><td>{% valeur p 'statut' %}</td><td>{{ p.anomalie }}</td></tr>{% endfor %}</table></div>{% endif %}
+<p class="note">Le responsable hiérarchique contrôle la feuille une fois toutes ses anomalies régularisées ; le service RH la valide, et elle est alors transmise à la paie (RG-7.1).</p>
+{% endblock %}

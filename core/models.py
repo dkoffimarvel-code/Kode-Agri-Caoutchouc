@@ -66,6 +66,13 @@ PARAMS_DEFAUT = {
                              '68,69,73'),
     'CAPEX_DEPASSEMENT': ('CAPEX — commande dépassant la dotation du bon (BLOQUER ou ALERTER)', 'BLOQUER'),
     'NDF_PIECES_OBLIGATOIRES': ('Justificatifs exigés pour soumettre une note de frais', '1'),
+    'POINTAGE_TOLERANCE_MINUTES': ('Pointage — tolérance de retard ou de départ anticipé (minutes)', '5'),
+    'POINTAGE_DOUBLON_MINUTES': ('Pointage — deux pointages de même sens en moins de N minutes font un doublon', '5'),
+    'POINTAGE_MARGE_HEURES': ('Pointage — avance maximale d\'une entrée sur l\'horaire théorique (heures)', '2'),
+    'POINTAGE_PIN_ESSAIS': ('Borne de pointage — codes PIN erronés avant verrouillage', '5'),
+    'POINTAGE_PIN_VERROU_MINUTES': ('Borne de pointage — durée du verrouillage (minutes)', '15'),
+    'CONGES_MOIS_REFERENCE': ('Congés — premier mois de la période de référence (1 : janvier)', '1'),
+    'PERMISSIONS_JOURS_REMUNERES_AN': ('Permissions familiales — jours rémunérés par an (RG-7.3)', '10'),
 }
 
 
@@ -518,6 +525,7 @@ class Tiers(Specifications):
     TYPES = [('PLANTEUR', 'Planteur'), ('COOPERATIVE', 'Coopérative'), ('FRAIS_GENERAUX', 'Fournisseur frais généraux'),
              ('TRANSITAIRE', 'Transitaire & transporteur'), ('CLIENT', 'Client'), ('SALARIE', 'Salarié')]
     MODES = [('VIREMENT', 'Virement bancaire'), ('CHEQUE', 'Chèque'), ('CAISSE', 'Caisse'), ('MOBILE', 'Mobile money')]
+    SITUATIONS = [('CELIBATAIRE', 'Célibataire'), ('MARIE', 'Marié(e)'), ('DIVORCE', 'Divorcé(e)'), ('VEUF', 'Veuf ou veuve')]
     SOUCHES = {'PLANTEUR': 'PLT', 'COOPERATIVE': 'COO', 'CLIENT': 'CLI', 'FRAIS_GENERAUX': 'FRN', 'TRANSITAIRE': 'TRS',
                'SALARIE': 'MAT'}
     APPORTEURS = ('PLANTEUR', 'COOPERATIVE')
@@ -561,7 +569,20 @@ class Tiers(Specifications):
                                        help_text='Compte avec lequel le collaborateur saisit ses propres documents.')
     responsable = models.ForeignKey('self', null=True, blank=True, on_delete=models.PROTECT, related_name='subordonnes',
                                     limit_choices_to={'type': 'SALARIE'}, verbose_name='Responsable hiérarchique',
-                                    help_text='Il approuve les notes de frais du collaborateur.')
+                                    help_text='Il approuve les notes de frais, les congés et les feuilles de pointage '
+                                              'du collaborateur.')
+    date_naissance = models.DateField('Date de naissance', null=True, blank=True)
+    sexe = models.CharField('Sexe', max_length=1, blank=True, choices=[('F', 'Féminin'), ('M', 'Masculin')])
+    situation_matrimoniale = models.CharField('Situation matrimoniale', max_length=12, blank=True, choices=SITUATIONS)
+    enfants_a_charge = models.PositiveSmallIntegerField('Enfants à charge', default=0)
+    numero_cnps = models.CharField('N° CNPS', max_length=30, blank=True)
+    date_embauche = models.DateField('Date d\'embauche', null=True, blank=True,
+                                     help_text='Elle fait courir l\'ancienneté. Vide : la date du premier contrat.')
+    badge = models.CharField('N° de badge ou identifiant de pointage', max_length=40, blank=True,
+                             help_text='Badge, code RFID ou identifiant biométrique transmis par la pointeuse.')
+    code_pin = models.CharField('Code PIN de pointage', max_length=128, blank=True, editable=False)
+    pin_echecs = models.PositiveSmallIntegerField('Codes PIN erronés consécutifs', default=0, editable=False)
+    pin_verrou = models.DateTimeField('Borne verrouillée jusqu\'à', null=True, blank=True, editable=False)
 
     class Meta:
         verbose_name_plural = 'Tiers'
@@ -582,6 +603,8 @@ class Tiers(Specifications):
             raise ValidationError('Le compte utilisateur et le responsable hiérarchique sont réservés aux salariés.')
         if self.responsable_id and self.responsable_id == self.pk:
             raise ValidationError({'responsable': 'Le responsable hiérarchique est un autre salarié.'})
+        if self.badge and Tiers.objects.filter(badge=self.badge).exclude(pk=self.pk).exists():
+            raise ValidationError({'badge': 'Ce badge identifie déjà un autre salarié.'})
 
     def save(self, *args, **kwargs):
         if not self.code:

@@ -94,3 +94,27 @@ td.prevu,th.prevu{background:#fbf9f3}
 table.serre td,table.serre th{padding:6px 8px;font-size:12.5px}
 table.serre td:first-child,table.serre th:first-child{position:sticky;left:0;background:var(--papier);z-index:1}
 table.serre tr.total td:first-child,table.serre tr.groupe td:first-child{background:#f3efe4}
+/* Calendrier de présence (module 7) */
+table.calendrier th,table.calendrier td{padding:5px 3px;text-align:center;font-size:12px;border-left:1px solid #efeadd;min-width:26px}
+table.calendrier th:first-child,table.calendrier td.nom,table.calendrier tfoot td:first-child{text-align:left;padding:5px 12px;white-space:nowrap;font-size:13px}
+table.calendrier td.repos,.pastille.repos{background:#efeadd}
+table.calendrier td.ferie,.pastille.ferie{background:#dfe6ef;color:#4a5a70}
+table.calendrier td.absence,.pastille.absence{background:var(--ko-f)}
+table.calendrier td.demande,.pastille.demande{background:var(--att-f)}
+table.calendrier td.absence a{color:var(--ko);font-weight:600}table.calendrier td.demande a{color:var(--att);font-weight:600}
+table.calendrier td.hors{color:#b9b19c}
+table.calendrier tfoot td.chevauchement{background:var(--ko-f);color:var(--ko)}
+.pastille{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;border:1px solid var(--trait)}
+/* Borne de pointage en mode kiosque */
+body.borne{background:var(--foret);display:flex;min-height:100vh;align-items:center;justify-content:center}
+body.borne main{background:var(--papier);border-radius:12px;padding:30px 36px 22px;width:min(440px,92vw);text-align:center}
+body.borne .marque{margin:0;color:var(--doux);font-size:12px;letter-spacing:.09em;text-transform:uppercase}
+body.borne .horloge{font-size:64px;font-weight:650;margin:6px 0 0;color:var(--encre);font-variant-numeric:tabular-nums;line-height:1.1}
+body.borne .date{margin:0 0 16px;color:var(--doux)}
+body.borne form:not(.fermer){text-align:left}
+body.borne label{display:block;font-size:13px;color:var(--doux);margin:10px 0 3px}
+body.borne input{width:100%;font-size:22px;padding:10px 12px}
+body.borne button.primaire{width:100%;margin-top:16px;font-size:18px;padding:12px}
+body.borne .retour{padding:12px 14px;border-radius:7px;font-size:16px;font-weight:600;background:var(--ok-f);color:#1f5a39;margin:0 0 6px}
+body.borne .retour.error{background:var(--ko-f);color:#7d2a21}
+body.borne .fermer{margin-top:14px}

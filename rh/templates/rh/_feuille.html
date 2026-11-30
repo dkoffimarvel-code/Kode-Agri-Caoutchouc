@@ -1,0 +1,4 @@
+{% load kode %}{% if a_arbitrer %}<h2>Pointages en anomalie à arbitrer</h2>
+<div class="tableau"><table class="serre"><thead><tr><th>Pointage</th><th>Mode de saisie</th><th>Anomalie</th></tr></thead>
+{% for p in a_arbitrer %}<tr><td><a href="{% url 'detail' 'pointages' p.pk %}">{{ p }}</a></td><td>{{ p.get_mode_display }}</td><td>{{ p.anomalie }}</td></tr>{% endfor %}</table></div>
+<p class="note">Un pointage en anomalie n'alimente pas la feuille tant que le responsable hiérarchique ou le service RH ne l'a pas arbitré ; une feuille qui garde une anomalie n'est pas transmise à la paie (RG-7.1).</p>{% endif %}

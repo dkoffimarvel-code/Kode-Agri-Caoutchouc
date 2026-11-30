@@ -1,0 +1,26 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Mon espace{% endblock %}
+{% block contenu %}
+{% if not moi %}<h1>Mon espace</h1><p class="note">Aucune fiche de salarié n'est rattachée à votre compte : le service RH la crée et l'associe à votre compte utilisateur.</p>
+{% else %}
+<div class="entete"><div><h1>{{ moi.nom }}</h1><p class="sous-titre">{{ moi.code }}{% if contrat %} · {{ contrat.poste }}{% if contrat.usine %} · {{ contrat.usine.libelle }}{% endif %}{% endif %}{% if moi.responsable %} · responsable : {{ moi.responsable.nom }}{% endif %}</p></div>
+<div class="actions"><form method="post">{% csrf_token %}<button class="btn primaire">{% if prochain == 'Entrée' %}Pointer mon entrée{% else %}Pointer ma sortie{% endif %}</button></form>
+<a class="btn" href="{% url 'creer' 'demandes-absence' %}">Demander un congé ou une absence</a></div></div>
+<div class="kpis">{% for type_absence, x in soldes %}<div class="kpi"><div class="v">{{ x.disponible|jours }} j</div><div class="l">{{ type_absence }} — disponible</div></div>{% endfor %}
+<div class="kpi"><div class="v">{{ anciennete_texte }}</div><div class="l">Ancienneté</div></div></div>
+<div class="deux">
+<div class="carte"><h2>Mes pointages du jour</h2>
+<table class="serre">{% for p in pointages %}<tr><td>{{ p.get_sens_display }}</td><td>{{ p.horodatage|date:'H:i' }}</td><td>{{ p.get_mode_display }}</td><td>{% valeur p 'statut' %}{% if p.anomalie %} {{ p.anomalie }}{% endif %}</td></tr>
+{% empty %}<tr><td class="vide">Aucun pointage aujourd'hui.</td></tr>{% endfor %}</table>
+<p class="note">Horaire théorique : {% if contrat and contrat.horaire %}{{ contrat.horaire }}{% else %}non soumis au pointage{% endif %}.
+{% for f in feuilles %}{% if forloop.first %}Mes feuilles de pointage : {% endif %}<a href="{% url 'detail' 'feuilles-pointage' f.pk %}">{{ f.periode }}</a>{% if not forloop.last %}, {% else %}.{% endif %}{% endfor %}</p></div>
+<div class="carte"><h2>Mes soldes de congés</h2>
+<table class="serre"><thead><tr><th>Type</th><th class="num">Acquis</th><th class="num">Pris</th><th class="num">Solde</th><th class="num">En attente</th></tr></thead>
+{% for type_absence, x in soldes %}<tr><td>{{ type_absence }}</td><td class="num">{{ x.acquis|jours }}</td><td class="num">{{ x.pris|jours }}</td><td class="num"><strong>{{ x.solde|jours }}</strong></td><td class="num">{{ x.en_attente|jours }}</td></tr>
+{% empty %}<tr><td colspan="5" class="vide">Aucun type de congé géré en solde.</td></tr>{% endfor %}</table></div></div>
+<h2>Mes demandes</h2>
+<div class="tableau"><table><thead><tr><th>Demande</th><th>Type</th><th>Du</th><th>Au</th><th class="num">Jours</th><th>Statut</th></tr></thead>
+{% for d in demandes %}<tr><td><a href="{% url 'detail' 'demandes-absence' d.pk %}">{{ d.numero }}</a></td><td>{{ d.type_absence }}</td><td>{{ d.date_debut|date:'d/m/Y' }}</td><td>{{ d.date_fin|date:'d/m/Y' }}</td><td class="num">{{ d.jours|jours }}</td><td>{% valeur d 'statut' %}{% if d.motif_refus %} {{ d.motif_refus }}{% endif %}</td></tr>
+{% empty %}<tr><td colspan="6" class="vide">Aucune demande de congé, de permission ou d'absence.</td></tr>{% endfor %}</table></div>
+<p class="note"><a href="{% url 'liste' 'demandes-absence' %}">Toutes mes demandes</a></p>
+{% endif %}
+{% endblock %}

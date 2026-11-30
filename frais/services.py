@@ -6,9 +6,10 @@ from django.db import transaction
 from django.db.models import Q
 
 from core.crud import a_role
-from core.ecrans import ADMIN, CDG, COMPTA, DG
-from core.models import (ZERO, Campagne, CentreCout, EcritureAnalytique, ErreurMetier, PieceJointe, Tiers, ZoneCollecte,
-                         acces_rh, compte_regle, corriger_imputation, date_saisie, ecrire, journal_regle, journaliser, lettrer,
+from core.ecrans import CDG, COMPTA
+from core.hierarchie import approbateurs, approuve_pour, fiche, gestionnaire, hierarchie, perimetre  # noqa: F401
+from core.models import (ZERO, Campagne, CentreCout, EcritureAnalytique, ErreurMetier, PieceJointe, ZoneCollecte,
+                         compte_regle, corriger_imputation, date_saisie, ecrire, journal_regle, journaliser, lettrer,
                          mouvement_tresorerie, param)
 from core.models import comptabiliser as ecrire_selon_regle
 from .models import CategorieFrais, NoteFrais, position_locale
@@ -18,68 +19,8 @@ SUIVIES = ('APPROUVEE', 'COMPTABILISEE', 'REMBOURSEE')       # ce que la comptab
 
 # ---------------------------------------------------------------- Qui fait quoi (§ 6.1, confidentialité RH)
 
-def fiche(user):
-    """Fiche salarié de l'utilisateur, s'il en a une (gardée en mémoire le temps de la requête)."""
-    if not getattr(user, 'pk', None):
-        return None
-    if not hasattr(user, '_fiche_salarie'):
-        user._fiche_salarie = Tiers.objects.filter(type='SALARIE', utilisateur=user).first()
-    return user._fiche_salarie
-
-
-def gestionnaire(user):
-    """Service RH et administration : ils voient toutes les notes et en saisissent pour le compte des collaborateurs."""
-    return acces_rh(user) or a_role(user, [ADMIN])
-
-
-def hierarchie(collaborateur):
-    """Responsables successifs du collaborateur, du plus proche au plus élevé."""
-    vus, chaine, courant = {collaborateur.pk}, [], collaborateur.responsable
-    while courant is not None and courant.pk not in vus:
-        chaine.append(courant)
-        vus.add(courant.pk)
-        courant = courant.responsable
-    return chaine
-
-
-def approbateurs(collaborateur):
-    """Comptes actifs des responsables hiérarchiques ; s'il n'y en a aucun, la direction approuve."""
-    return [r.utilisateur for r in hierarchie(collaborateur) if r.utilisateur_id and r.utilisateur.is_active]
-
-
 def peut_approuver(note, user):
-    if note.collaborateur.utilisateur_id == user.pk:
-        return False                                  # personne n'approuve sa propre note
-    responsables = approbateurs(note.collaborateur)
-    return user.is_superuser or (user in responsables if responsables else a_role(user, [DG]))
-
-
-def _equipe(user):
-    """Identifiants des collaborateurs placés sous l'utilisateur, à tous les niveaux."""
-    moi = fiche(user)
-    equipe, a_explorer = set(), {moi.pk} if moi else set()
-    while a_explorer:
-        suivants = set(Tiers.objects.filter(responsable_id__in=a_explorer).values_list('pk', flat=True)) - equipe
-        equipe |= suivants
-        a_explorer = suivants
-    return equipe
-
-
-def _sans_approbateur():
-    """Identifiants des salariés dont aucun responsable n'a de compte actif (même règle qu'`approbateurs`, pour tous les
-    salariés en une seule lecture)."""
-    fiches = {pk: (responsable, actif) for pk, responsable, actif in Tiers.objects.filter(type='SALARIE').values_list(
-        'pk', 'responsable_id', 'utilisateur__is_active')}
-
-    def approuvable(pk):
-        vus, courant = {pk}, fiches[pk][0]
-        while courant in fiches and courant not in vus:
-            if fiches[courant][1]:
-                return True
-            vus.add(courant)
-            courant = fiches[courant][0]
-        return False
-    return {pk for pk in fiches if not approuvable(pk)}
+    return approuve_pour(note.collaborateur, user)
 
 
 def visibles(user):
@@ -89,9 +30,7 @@ def visibles(user):
     if gestionnaire(user):
         return notes
     condition = Q(collaborateur__utilisateur=user) | Q(saisie_par=user)
-    equipe = _equipe(user)
-    if a_role(user, [DG]):                            # la direction approuve les notes de ceux qui n'ont pas de hiérarchie
-        equipe |= _sans_approbateur()
+    equipe = perimetre(user)                          # son équipe ; pour la direction, ceux qui n'ont pas de hiérarchie
     if equipe:
         condition |= Q(collaborateur_id__in=equipe) & ~Q(statut='BROUILLON')
     if a_role(user, [COMPTA]):

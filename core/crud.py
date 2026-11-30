@@ -19,7 +19,8 @@ REGISTRE = {}        # slug -> Ressource
 PAR_MODELE = {}      # modèle -> Ressource
 PAGES = []           # pages hors ressources : (groupe, titre, nom d'URL, rôles)
 GROUPES = ['Planteurs et coopératives', 'Achats et stock', 'Immobilisations', 'Production', 'Qualité', 'Logistique et vente',
-           'Notes de frais', 'Comptabilité et trésorerie', 'Contrôle de gestion', 'Stock et comptabilité', 'Paramétrage']
+           'Notes de frais', 'Ressources humaines', 'Comptabilité et trésorerie', 'Contrôle de gestion', 'Stock et comptabilité',
+           'Paramétrage']
 
 
 class Action:
@@ -134,6 +135,7 @@ def enregistrer(cls):
 
 
 def page(groupe, titre, nom_url, roles=None):
+    """Page hors ressources au menu : `roles` est une liste de rôles, ou une fonction de l'utilisateur."""
     PAGES.append((groupe, titre, nom_url, roles))
 
 
@@ -158,7 +160,7 @@ def contexte_menu(request):
         if r.au_menu and r.peut_voir(request.user):
             menu[r.groupe].append((r.nom, r.url()))
     for groupe, titre, nom_url, roles in PAGES:
-        if a_role(request.user, roles):
+        if roles(request.user) if callable(roles) else a_role(request.user, roles):
             menu[groupe].append((titre, reverse(nom_url)))
     return {'menu': [(g, items) for g, items in menu.items() if items], 'chemin': request.path}
 
@@ -305,10 +307,12 @@ def liste(request, slug):
     plage = None
     if r.periode:
         plage = {'du': request.GET.get('du', ''), 'au': request.GET.get('au', '')}
+        # Un horodatage se filtre sur son jour : « au 31 » comprend toute la journée du 31.
+        jour = f'{r.periode}__date' if isinstance(r.modele._meta.get_field(r.periode), models.DateTimeField) else r.periode
         for borne, operateur in (('du', 'gte'), ('au', 'lte')):
             try:
                 if plage[borne]:
-                    qs = qs.filter(**{f'{r.periode}__{operateur}': date.fromisoformat(plage[borne])})
+                    qs = qs.filter(**{f'{jour}__{operateur}': date.fromisoformat(plage[borne])})
             except ValueError:
                 plage[borne] = ''
     # Ramené au centime : SQLite additionne en flottants.

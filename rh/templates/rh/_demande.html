@@ -1,0 +1,15 @@
+{% load kode %}{% if attendus %}<p class="note"><span class="badge attente">En attente</span> Décision attendue : {{ attendus }}.</p>{% endif %}
+<div class="deux">
+{% if solde %}<div class="carte"><h2>Solde — {{ objet.type_absence }}</h2><dl class="fiche">
+<div><dt>Acquis</dt><dd>{{ solde.acquis|jours }} j</dd></div><div><dt>Pris</dt><dd>{{ solde.pris|jours }} j</dd></div>
+<div><dt>Solde</dt><dd>{{ solde.solde|jours }} j</dd></div><div><dt>En attente de décision</dt><dd>{{ solde.en_attente|jours }} j</dd></div>
+<div><dt>Disponible</dt><dd>{{ solde.disponible|jours }} j</dd></div></dl></div>{% endif %}
+<div class="carte"><h2>Justificatif et paie</h2><dl class="fiche">
+<div><dt>Justificatif</dt><dd>{% if not echeance %}Non exigé pour ce type{% elif objet.justificatif_fourni %}<span class="badge ok">Joint</span>{% elif en_retard %}<span class="badge ko">En retard</span> attendu le {{ echeance|date:'d/m/Y' }}{% else %}<span class="badge attente">Attendu</span> au plus tard le {{ echeance|date:'d/m/Y' }}{% endif %}</dd></div>
+<div><dt>Traitement en paie</dt><dd>{{ objet.type_absence.get_traitement_display }}</dd></div>
+{% if maintien %}<div><dt>Salaire maintenu</dt><dd>{% for taux, n in maintien %}{{ n }} jour{{ n|pluralize }} à {{ taux }} %{% if not forloop.last %} · {% endif %}{% endfor %}</dd></div>{% endif %}
+<div><dt>Délai de prévenance</dt><dd>{% if objet.hors_delai %}<span class="badge ko">Non respecté</span> {% endif %}{{ objet.type_absence.prevenance }} jour{{ objet.type_absence.prevenance|pluralize }}</dd></div>
+<div><dt>Décompte</dt><dd>{{ objet.type_absence.get_decompte_display }}</dd></div></dl></div></div>
+{% if collegues %}<h2>Dans la même équipe sur la période</h2>
+<div class="tableau"><table class="serre"><thead><tr><th>Salarié</th><th>Demande</th><th>Type</th><th>Du</th><th>Au</th><th>Statut</th></tr></thead>
+{% for d in collegues %}<tr><td>{{ d.salarie.nom }}</td><td>{% lien d %}</td><td>{{ d.type_absence }}</td><td>{{ d.date_debut|date:'d/m/Y' }}</td><td>{{ d.date_fin|date:'d/m/Y' }}</td><td>{% valeur d 'statut' %}</td></tr>{% endfor %}</table></div>{% endif %}

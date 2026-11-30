@@ -3,11 +3,12 @@ from django.contrib.auth import views as auth
 from django.urls import path
 
 import core.ecrans, planteurs.ecrans, achats.ecrans, immobilisations.ecrans, production.ecrans, ventes.ecrans  # noqa: F401,E401 — déclare les écrans
-import frais.ecrans, compta.ecrans, gestion.ecrans  # noqa: F401,E401
+import frais.ecrans, rh.ecrans, compta.ecrans, gestion.ecrans  # noqa: F401,E401
 from core import crud, views as core_views
 from achats import views as av
 from compta import views as cv
 from frais import views as fv
+from rh import views as rv
 from gestion import views as gv
 from immobilisations import views as iv
 from planteurs import views as pv
@@ -45,6 +46,13 @@ urlpatterns = [
     path('compta/facture-client/<int:pk>/imprimer/', cv.facture_client_imprimer, name='facture_client_imprimer'),
     path('compta/facture-client/<int:pk>/livraison/', cv.bon_livraison, name='bon_livraison'),
     path('frais/a-rembourser/', fv.a_rembourser, name='frais-a-rembourser'),
+    path('api/pointages/', rv.api_pointages, name='api-pointages'),
+    path('rh/mon-espace/', rv.mon_espace, name='rh-mon-espace'),
+    path('rh/temps/', rv.temps, name='rh-temps'),
+    path('rh/soldes/', rv.soldes, name='rh-soldes'),
+    path('rh/calendrier/', rv.calendrier, name='rh-calendrier'),
+    path('rh/registre-absences/', rv.registre, name='rh-registre'),
+    path('rh/pointeuse/', rv.borne, name='rh-borne'),
     path('immobilisations/', iv.parc, name='immobilisations-parc'),
     path('immobilisations/dotations/', iv.dotations, name='immobilisations-dotations'),
     path('gestion/', gv.tableau_de_bord, name='gestion-tableau-de-bord'),

@@ -1,0 +1,206 @@
+"""Pages du module 7 : espace personnel, suivi des temps, soldes de congés, calendrier de présence, registre, borne."""
+import json
+from datetime import date, datetime, time, timedelta
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.http import JsonResponse
+from django.shortcuts import redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
+
+from core.crud import a_role
+from core.ecrans import BORNE
+from core.hierarchie import fiche, gestionnaire
+from core.models import Usine
+from . import services as s
+from .models import MOIS, DemandeAbsence, FeuillePointage, Pointage, TypeAbsence
+
+
+def _mois(request, defaut=None):
+    """Mois choisi (AAAA-MM) ; à défaut le mois en cours."""
+    try:
+        return date.fromisoformat((request.POST.get('mois') or request.GET.get('mois') or '') + '-01')
+    except ValueError:
+        return defaut or s.aujourd_hui().replace(day=1)
+
+
+def _libelle(mois):
+    return f'{MOIS[mois.month - 1]} {mois.year}'
+
+
+def _site(request):
+    identifiant = request.GET.get('site') or ''
+    return Usine.objects.filter(pk=identifiant).first() if identifiant.isdigit() else None
+
+
+def _encadrement_requis(user):
+    if not s.encadre(user):
+        raise PermissionDenied('Cet état est réservé aux responsables d\'équipe et au service RH.')
+
+
+def _rh_requis(user):
+    if not gestionnaire(user):
+        raise PermissionDenied('Cette opération revient au service RH.')
+
+
+def _erreurs(request, e):
+    for message in e.messages:
+        messages.error(request, message)
+
+
+# ---------------------------------------------------------------- Espace personnel
+
+@login_required
+def mon_espace(request):
+    """Espace personnel du collaborateur : pointer, suivre ses soldes de congés, déposer et suivre ses demandes."""
+    moi = fiche(request.user)
+    if moi is None:
+        return render(request, 'rh/mon_espace.html', {'moi': None})
+    maintenant = timezone.now()
+    if request.method == 'POST':
+        try:
+            pointage = s.pointer(moi, maintenant, s.sens_suivant(moi, maintenant), user=request.user)
+        except ValidationError as e:
+            _erreurs(request, e)
+        else:
+            texte = f'{pointage.get_sens_display()} enregistrée à {timezone.localtime(pointage.horodatage):%H:%M}'
+            if pointage.anomalie:
+                messages.error(request, f'{texte}, mais en anomalie : {pointage.anomalie.lower()}. Votre responsable l\'arbitrera.')
+            else:
+                messages.success(request, f'{texte}.')
+        return redirect('rh-mon-espace')
+    minuit = timezone.make_aware(datetime.combine(timezone.localdate(), time.min))
+    return render(request, 'rh/mon_espace.html', {
+        'moi': moi, **s.situation(moi),
+        'pointages': Pointage.objects.filter(salarie=moi, horodatage__gte=minuit).order_by('horodatage'),
+        'prochain': dict(Pointage.SENS)[s.sens_suivant(moi, maintenant)],
+        'demandes': DemandeAbsence.objects.filter(salarie=moi).select_related('type_absence')[:8],
+        'feuilles': FeuillePointage.objects.filter(salarie=moi)[:3]})
+
+
+# ---------------------------------------------------------------- États (§ 7.2.7)
+
+@login_required
+def temps(request):
+    """Feuilles de pointage du mois par employé et par site, avec écarts et anomalies en attente de régularisation."""
+    _encadrement_requis(request.user)
+    mois, site = _mois(request), _site(request)
+    if request.method == 'POST':
+        _rh_requis(request.user)
+        if request.POST.get('operation') == 'preparer':
+            messages.success(request, f'{s.preparer_feuilles(mois)} feuille(s) ouverte(s) pour {_libelle(mois)}.')
+        else:
+            ouvertes = FeuillePointage.objects.filter(mois=mois).exclude(statut='VALIDE')
+            for feuille in ouvertes:
+                s.consolider(feuille)
+            messages.success(request, f'{len(ouvertes)} feuille(s) recalculée(s).')
+        return redirect(f'{reverse("rh-temps")}?mois={mois:%Y-%m}')
+    suivis = s.suivis(request.user)
+    debut, fin = s.bornes_du_mois(mois)
+    return render(request, 'rh/temps.html', {
+        'mois': mois, 'libelle': _libelle(mois), 'site': site, 'sites': Usine.objects.all(), 'rh': gestionnaire(request.user),
+        **s.suivi_des_temps(suivis, mois, site),
+        'a_arbitrer': Pointage.objects.filter(statut__in=('ANOMALIE', 'RECU'), horodatage__gte=debut, horodatage__lt=fin)
+        .filter(salarie__in=suivis).select_related('salarie') if not site else []})
+
+
+@login_required
+def soldes(request):
+    """Soldes de congés par employé et par type : jours acquis, pris et restants."""
+    _encadrement_requis(request.user)
+    ce_mois = s.aujourd_hui().replace(day=1)
+    mois = _mois(request, (ce_mois - timedelta(days=1)).replace(day=1))
+    if request.method == 'POST':
+        _rh_requis(request.user)
+        try:
+            credites = s.acquerir_conges(mois, request.user)
+        except ValidationError as e:
+            _erreurs(request, e)
+        else:
+            messages.success(request, f'Acquisition de {_libelle(mois)} : {credites} compte(s) de congés crédité(s).'
+                             if credites else f'{_libelle(mois).capitalize()} était déjà crédité pour tous les salariés.')
+        return redirect('rh-soldes')
+    types, lignes = s.soldes(s.suivis(request.user).filter(actif=True).order_by('nom'))
+    return render(request, 'rh/soldes.html', {'types': types, 'lignes': lignes, 'mois': mois, 'libelle': _libelle(mois),
+                                              'rh': gestionnaire(request.user)})
+
+
+@login_required
+def calendrier(request):
+    """Calendrier de présence de l'équipe ou du service, pour anticiper les chevauchements."""
+    _encadrement_requis(request.user)
+    mois, site, service = _mois(request), _site(request), request.GET.get('service', '')
+    etat = s.calendrier(s.equipe_du_mois(request.user, mois, site, service), mois)
+    return render(request, 'rh/calendrier.html', {
+        'mois': mois, 'libelle': _libelle(mois), 'site': site, 'service': service, 'sites': Usine.objects.all(),
+        'services': s.services_du_personnel(), 'precedent': (mois - timedelta(days=1)).replace(day=1),
+        'suivant': s.fin_du_mois(mois) + timedelta(days=1), **etat})
+
+
+@login_required
+def registre(request):
+    """Registre des absences approuvées : motif, durée, maintien du salaire et justificatif."""
+    _rh_requis(request.user)
+    ce_jour = s.aujourd_hui()
+
+    def borne(nom, defaut):
+        try:
+            return date.fromisoformat(request.GET.get(nom) or '')
+        except ValueError:
+            return defaut
+    du, au = borne('du', ce_jour.replace(day=1)), borne('au', s.fin_du_mois(ce_jour))
+    famille = request.GET.get('famille') if request.GET.get('famille') in dict(TypeAbsence.FAMILLES) else ''
+    lignes = s.registre_absences(du, au, famille)
+    return render(request, 'rh/registre.html', {'lignes': lignes, 'du': du, 'au': au, 'famille': famille,
+                                                'familles': TypeAbsence.FAMILLES, 'total': sum(l['jours'] for l in lignes)})
+
+
+# ---------------------------------------------------------------- Borne de pointage (mode kiosque)
+
+@login_required
+def borne(request):
+    """Borne de l'atelier ou du site de collecte : le salarié s'identifie par son matricule et son code PIN."""
+    if not (gestionnaire(request.user) or a_role(request.user, [BORNE])):
+        raise PermissionDenied('Cette page est celle des bornes de pointage.')
+    if request.method == 'POST':
+        try:
+            pointage = s.pointer_a_la_borne(request.POST.get('identifiant'), request.POST.get('pin'))
+        except ValidationError as e:
+            _erreurs(request, e)
+        else:
+            texte = (f'{pointage.salarie.nom} — {pointage.get_sens_display().lower()} enregistrée à '
+                     f'{timezone.localtime(pointage.horodatage):%H:%M}')
+            if pointage.anomalie:
+                messages.error(request, f'{texte}, à faire vérifier par votre responsable : {pointage.anomalie.lower()}.')
+            else:
+                messages.success(request, f'{texte}.')
+        return redirect('rh-borne')
+    return render(request, 'rh/borne.html', {'maintenant': timezone.localtime()})
+
+
+# ---------------------------------------------------------------- Logiciel de pointage externe (§ 7.2.2)
+
+@csrf_exempt
+@require_POST
+def api_pointages(request):
+    """§ 7.2.2 — réception des événements d'un logiciel de pointage : un événement, une liste, ou {"evenements": [...]}.
+
+    Le terminal s'authentifie par son jeton : en-tête « Authorization: Bearer <jeton> ».
+    """
+    autorisation = request.headers.get('Authorization', '')
+    terminal = s.terminal_du_jeton(autorisation[7:].strip()) if autorisation.startswith('Bearer ') else None
+    if terminal is None:
+        return JsonResponse({'erreur': 'Jeton d\'authentification absent, inconnu ou désactivé.'}, status=401)
+    try:
+        corps = json.loads(request.body.decode('utf-8'))
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({'erreur': 'Corps de requête illisible : JSON attendu.'}, status=400)
+    if isinstance(corps, dict):
+        corps = corps['evenements'] if isinstance(corps.get('evenements'), list) else [corps]
+    if not isinstance(corps, list):
+        return JsonResponse({'erreur': 'Un événement ou une liste d\'événements est attendu.'}, status=400)
+    return JsonResponse(s.recevoir_pointages(terminal, corps))

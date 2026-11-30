@@ -619,7 +619,7 @@ class Ecrans(TestCase):
     def test_la_comptabilite_comptabilise_puis_rembourse(self):
         self.connecter('compta')
         formulaire = self.client.get('/e/notes-frais/nouveau/').context['form']
-        self.assertEqual(formulaire.fields['collaborateur'].queryset.count(), 5)             # elle saisit pour les collaborateurs
+        self.assertEqual(formulaire.fields['collaborateur'].queryset.count(), 9)             # elle saisit pour les collaborateurs
         n = self.note('APPROUVEE')                                       # le carburant du camion : 60 000 F
         apercu = self.client.get(f'/e/notes-frais/{n.pk}/').context['apercu']
         self.assertEqual((apercu['debit'], apercu['credit'], apercu['equilibree']), (60000, 60000, True))
@@ -653,7 +653,7 @@ class Ecrans(TestCase):
 
     def test_les_notes_et_les_fiches_sont_confidentielles(self):
         soumise, brouillon = self.note('SOUMISE'), self.note('BROUILLON')            # Awa ; Fatou
-        self.connecter('production')                                     # ni fiche, ni rôle concerné
+        self.connecter('labo')                                           # ni fiche, ni rôle concerné
         self.assertEqual([self.client.get(u).status_code for u in ('/e/notes-frais/', '/e/collaborateurs/',
                                                                    '/e/remboursements-frais/', '/frais/a-rembourser/')],
                          [403, 403, 403, 403])
@@ -669,7 +669,7 @@ class Ecrans(TestCase):
                           self.client.get(f'/e/notes-frais/{brouillon.pk}/').status_code,
                           self.client.get('/e/collaborateurs/').status_code), (200, 404, 403))
         self.connecter('rh')                                             # le service RH voit tout
-        self.assertEqual(self.client.get('/e/collaborateurs/').context['page_obj'].paginator.count, 5)
+        self.assertEqual(self.client.get('/e/collaborateurs/').context['page_obj'].paginator.count, 9)
         self.assertEqual(self.client.get('/e/notes-frais/').context['page_obj'].paginator.count, 6)
         # La fiche tient le compte du collaborateur (§ 8.5) : ce qui lui reste dû et ses écritures, lettrées une fois payées.
         fiches = {nom: self.client.get(f'/e/collaborateurs/{Tiers.objects.get(nom=nom).pk}/').context

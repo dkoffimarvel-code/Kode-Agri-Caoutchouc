@@ -1,0 +1,10 @@
+<div class="carte"><h2>Raccordement du logiciel de pointage</h2>
+<p>Le logiciel de pointage transmet ses événements, un par un ou par lot, par une requête <code>POST</code> à l'adresse
+<code>{{ request.scheme }}://{{ request.get_host }}{% url 'api-pointages' %}</code>, avec l'en-tête <code>Authorization: Bearer &lt;jeton&gt;</code> et un corps JSON :</p>
+<pre style="overflow-x:auto;background:#fbf8f0;border:1px solid var(--trait);border-radius:5px;padding:10px">{"evenements": [
+  {"id": "EVT-1042", "identifiant": "B-0042", "horodatage": "2026-03-09T07:25:00+00:00", "sens": "ENTREE", "mode": "BADGE"},
+  {"id": "EVT-1043", "identifiant": "B-0042", "horodatage": "2026-03-09T16:31:00+00:00"}
+]}</pre>
+<p class="note"><code>identifiant</code> : numéro de badge ou matricule du salarié. <code>sens</code> (ENTREE ou SORTIE) et <code>mode</code> (BADGE, PIN, BIOMETRIE) sont facultatifs : sans sens, entrées et sorties alternent.
+<code>id</code> identifie l'événement : un événement retransmis après une coupure réseau n'est jamais repris deux fois. La réponse donne, pour chaque événement, son statut : rapproché, en anomalie, reçu (employé à identifier) ou rejeté.
+Le jeton n'est affiché qu'une fois, à sa génération ; KODE n'en conserve que l'empreinte.</p></div>

@@ -1,0 +1,16 @@
+{% load kode %}<div class="deux">
+<div class="carte"><h2>Situation</h2>
+{% if contrat %}<dl class="fiche">
+<div><dt>Contrat en cours</dt><dd>{% lien contrat %} — {{ contrat.get_type_display }}</dd></div>
+<div><dt>Poste</dt><dd>{{ contrat.poste }}{% if contrat.poste.service %} · {{ contrat.poste.service }}{% endif %}</dd></div>
+<div><dt>Site</dt><dd>{{ contrat.usine|default:'—' }}</dd></div>
+<div><dt>Horaire théorique</dt><dd>{{ contrat.horaire|default:'Non soumis au pointage' }}</dd></div>
+<div><dt>Ancienneté</dt><dd>{{ anciennete_texte }}</dd></div>
+<div><dt>Code PIN de pointage</dt><dd>{% if objet.code_pin %}Défini{% else %}Non défini{% endif %}</dd></div></dl>
+{% else %}<p class="note">Aucun contrat en vigueur aujourd'hui.</p>{% endif %}
+{% for type_absence, jours in a_indemniser %}<p class="note"><span class="badge attente">RG-7.2</span> {{ jours|jours }} jour(s) de « {{ type_absence }} » acquis et non pris : indemnité compensatrice à verser en paie.</p>{% endfor %}</div>
+<div class="carte"><h2>Soldes de congés</h2>
+<table class="serre"><thead><tr><th>Type</th><th class="num">Acquis</th><th class="num">Pris</th><th class="num">Solde</th><th class="num">En attente</th><th class="num">Disponible</th></tr></thead>
+{% for type_absence, x in soldes %}<tr><td>{{ type_absence }}</td><td class="num">{{ x.acquis|jours }}</td><td class="num">{{ x.pris|jours }}</td><td class="num"><strong>{{ x.solde|jours }}</strong></td><td class="num">{{ x.en_attente|jours }}</td><td class="num">{{ x.disponible|jours }}</td></tr>
+{% empty %}<tr><td colspan="6" class="vide">Aucun type de congé géré en solde.</td></tr>{% endfor %}</table></div></div>
+{% include 'frais/_collaborateur.html' %}

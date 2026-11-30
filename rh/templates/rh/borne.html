@@ -1,0 +1,18 @@
+{% load static %}<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Borne de pointage — ERP KODE</title><link rel="stylesheet" href="{% static 'kode.css' %}"></head>
+<body class="borne"><main>
+<p class="marque">ERP KODE — pointage</p>
+<p class="horloge" id="horloge">{{ maintenant|date:'H:i' }}</p><p class="date">{{ maintenant|date:'l j F Y' }}</p>
+{% for m in messages %}<p class="retour {{ m.tags }}" id="retour">{{ m }}</p>{% endfor %}
+<form method="post" autocomplete="off">{% csrf_token %}
+<label for="identifiant">Matricule ou numéro de badge</label><input id="identifiant" name="identifiant" required autofocus autocomplete="off">
+<label for="pin">Code PIN</label><input id="pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]*" required autocomplete="off">
+<button class="btn primaire">Pointer</button></form>
+<p class="note">Entrée ou sortie : KODE le déduit de votre dernier pointage. Code oublié ? Votre responsable ou le service RH le redéfinit.</p>
+<form method="post" action="{% url 'logout' %}" class="fermer">{% csrf_token %}<button class="btn petit">Fermer la borne</button></form>
+</main>
+<script>
+setInterval(function () { var d = new Date(); document.getElementById('horloge').textContent = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }, 10000);
+setTimeout(function () { var r = document.getElementById('retour'); if (r) { r.style.display = 'none'; } }, 12000);
+</script></body></html>

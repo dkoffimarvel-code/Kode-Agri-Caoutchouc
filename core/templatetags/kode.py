@@ -9,11 +9,11 @@ register = template.Library()
 TONS = {
     'ok': {'VALIDE', 'APPROUVE', 'APPROUVEE', 'PAYE', 'PAYEE', 'EXECUTE', 'LIBERE', 'CONFORME', 'SAISI', 'CLOTURE',
            'SOLDE', 'SOLDEE', 'FACTUREE', 'EMBARQUE', 'FACTURE', 'EXPEDIE', 'REPARTIE', 'CLOS', 'EN_SERVICE',
-           'COMPTABILISEE', 'REMBOURSEE'},
+           'COMPTABILISEE', 'REMBOURSEE', 'ACTIF', 'RAPPROCHE'},
     'attente': {'SOUMIS', 'SOUMISE', 'CONTROLE', 'DEMANDE', 'ATTENTE', 'EN_PAIEMENT', 'A_CLOTURER', 'A_FACTURER',
                 'LANCE', 'RECEPTIONNE', 'VALIDEE', 'DOTEE', 'EN_CONTROLE', 'A_RECEVOIR', 'EN_COURS', 'AFFECTE', 'EMPOTAGE', 'EMPOTE', 'TERRE_PLEIN', 'PORT', 'VIDE',
-                'VALIDE_CODIR', 'CLES', 'OUVERT', 'PREVUE'},
-    'ko': {'REFUSE', 'REFUSEE', 'BLOQUE', 'ANNULE'},
+                'VALIDE_CODIR', 'CLES', 'OUVERT', 'PREVUE', 'VALIDATION_RH', 'RECU'},
+    'ko': {'REFUSE', 'REFUSEE', 'BLOQUE', 'ANNULE', 'ANNULEE', 'ANOMALIE', 'REJETE'},
 }
 
 
@@ -47,6 +47,13 @@ def valeur(context, obj, chemin, lien=False):
 @register.filter
 def num(v):
     return '—' if v in (None, '') else nombre(v)
+
+
+@register.filter
+def jours(v):
+    """Jours ou heures sans zéros inutiles : 22,2 — 12 — 9,83."""
+    from decimal import Decimal
+    return '—' if v in (None, '') else f'{Decimal(v).normalize():f}'.replace('.', ',')
 
 
 @register.filter

@@ -9,7 +9,8 @@ from .models import (SANS_JOURNAL, SCHEMAS, Article, Campagne, CategorieArticle,
 COLLECTE, PROD, LABO, LOG, MAG, COMPTA, DG, ADMIN, ACHATS, MAGASIN, CDG = (
     'Collecte', 'Production', 'Laboratoire', 'Logistique export', 'Magasin produit fini', 'Comptabilité',
     'Direction', 'Administration', 'Achats', 'Magasin général', 'Contrôle de gestion')
-ROLES = [COLLECTE, PROD, LABO, LOG, MAG, COMPTA, DG, ADMIN, ACHATS, MAGASIN, CDG]
+BORNE = 'Borne de pointage'                          # compte d'une borne en mode kiosque : il ne sert qu'à pointer (§ 7.2.1)
+ROLES = [COLLECTE, PROD, LABO, LOG, MAG, COMPTA, DG, ADMIN, ACHATS, MAGASIN, CDG, BORNE]
 SPECS = ['p0_min', 'pri_min', 'ml_min', 'ml_max', 'imp_max', 'vm_max', 'azote_max', 'cendres_max',
          'accepte_defaut_texture']
 

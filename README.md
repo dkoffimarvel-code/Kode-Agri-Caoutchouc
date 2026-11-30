@@ -12,11 +12,13 @@ planteur au conteneur embarqué et à sa traduction comptable :
 | Module 4 — Production et qualité | OF de mélange, de production et d'essai, paniers, colis sérialisés de 1 260 kg, consommation au DRC de référence et magasin « Écart DRC », laboratoire et classement TSR10 / TSR20 / OFFSPECS, déclassement, reconditionnement, clôture et coût de revient, contrôles qualité |
 | Module 5 — Logistique et vente | Contrats Spot / Long terme, sous-contrats, ordres de voyage et conteneurs, empotage, contrôle à libération, bon d'expédition, transfert au port, départ navire, DUS et parafiscalité, facture export, clôture documentaire |
 | Module 6 — Notes de frais | Fiches des collaborateurs avec leur hiérarchie, catégories de dépenses rattachées à un compte de charge, saisie de la note et de ses justificatifs, soumission, approbation par le responsable hiérarchique, refus motivé, comptabilisation de la charge, de la TVA récupérable et de la dette envers le salarié, imputation analytique par centre de coûts, zone ou campagne, correction d'imputation propagée, remboursement groupé par collaborateur, confidentialité des données RH |
+| Module 7 — Ressources humaines (première livraison) | Fiche employé et contrats de travail avec avenants (poste, site, compte analytique, horaire théorique, rémunération, période d'essai), pointage dans KODE, à une borne en mode kiosque ou reçu d'un logiciel de pointage par une interface (API), feuilles de pointage rapprochées de l'horaire théorique (retards, départs anticipés, heures supplémentaires, oublis), arbitrage des anomalies, contrôle puis validation avant la paie, types de congé, de permission et d'absence paramétrables, acquisition mensuelle et soldes de congés, demandes avec leur circuit de validation (responsable hiérarchique puis service RH), barème de maintien du salaire en maladie, calendrier des jours fériés, calendrier de présence, registre des absences, espace personnel du collaborateur |
 | Module 8 — Comptabilité et finance | Écritures automatiques dont le journal et les comptes se paramètrent tous (règles de comptabilisation, positions fiscales, compte de tiers par fiche), compte d'attente « biens reçus non facturés », facture fournisseur sur réception avec rapprochement à trois niveaux, factures clients de vente locale avec TVA collectée, règlements et encaissements avec écarts de change, comptes de caisse et de banque, rapprochement bancaire avec un format de relevé par banque, planning de trésorerie mensuel et hebdomadaire, position de change, régularisations avec extourne automatique, abonnements, charges à répartir, provisions, verrou de période, balance générale, grand livre, balance âgée clients |
 | Module 9 — Contrôle de gestion | Journal analytique alimenté par tous les modules (activité, grade, campagne, site, zone de collecte), routine d'import et réconciliation avec la comptabilité générale, correction des affectations, unités d'œuvre et répartition mensuelle des charges indirectes par compte général, cascade du coût de revient FOB et du coût complet, compte de résultat de gestion (mois, cumul, budget, exercice précédent), reporting des coûts par grade, site et zone, coûts standards et écarts, budget en deux couches (maquette depuis les réalisés, import Excel, validation en deux temps, verrouillage, révisions), suivi budget / réalisé avec écarts sur quantité et sur prix, bons à budgétiser CAPEX, indicateurs clés et alertes, tableau de trésorerie glissant sur treize semaines, business plan et scénarios |
 
-Restent à développer : modules 7, 10 et 11. Dans le module 9, la paie, la maintenance et le parc automobile
-alimenteront le journal analytique à leur arrivée, par le même mécanisme que les modules existants.
+Restent à développer : la suite du module 7 (paie, missions, recrutement, formation et carrière) et les modules 10
+et 11. Dans le module 9, la paie, la maintenance et le parc automobile alimenteront le journal analytique à leur
+arrivée, par le même mécanisme que les modules existants.
 
 ## Démarrage
 
@@ -28,7 +30,8 @@ python manage.py runserver
 ```
 
 Puis ouvrir http://localhost:8000. Comptes de démonstration (mot de passe `kode2026`) : `admin`, `collecte`,
-`production`, `labo`, `logistique`, `magasin`, `compta`, `dg`, `achats`, `magasinier`, `controle`, `rh`. Des fichiers d'essai
+`production`, `labo`, `logistique`, `magasin`, `compta`, `dg`, `achats`, `magasinier`, `controle`, `rh`, et `borne`, le
+compte d'une borne de pointage, qui n'ouvre que la borne. Des fichiers d'essai
 sont créés dans `exemples/` : `pesees_a_importer.csv` (pont-bascule), `releve_bancaire.csv` et
 `releve_bancaire_debit_credit.csv` (le même relevé dans deux formats de banque, pour le rapprochement bancaire),
 `budget_a_importer.xlsx` (le budget de l'exercice au format d'import).
@@ -47,6 +50,15 @@ Pour les notes de frais, cinq collaborateurs sont rattachés à leur responsable
 et `compta` ont une fiche ; un chauffeur n'a pas de compte et le service RH, `rh`, saisit pour lui), avec six notes : une
 remboursée, une comptabilisée à rembourser, une approuvée à comptabiliser, une soumise à approuver par la direction, un
 brouillon et une note refusée à corriger.
+
+Pour les ressources humaines, le jeu compte neuf salariés avec leur contrat et leur responsable. `production` est le
+chef d'atelier, Koffi Brou ; ses deux opérateurs n'ont pas de compte et pointent à la borne (connectez-vous avec
+`borne`, puis matricule `MAT-0008` ou badge `B-0101` et code `1234` pour Adjoua Kouadio ; badge `B-0102` et code `5678`
+pour Lassina Ouattara). Le mois dernier est entièrement pointé : la feuille d'Adjoua, qui a pris quatorze jours de
+congé, est validée ; celle de Koffi est contrôlée et attend le service RH ; celle de Lassina garde un oubli de sortie
+et un badge en double à arbitrer. Côté congés : une demande de `logistique` attend la validation de `rh`, une
+permission saisie pour le chauffeur attend `collecte`, un congé de `collecte` a été refusé, `production` a un brouillon.
+Toutes ces dates sont calculées par rapport au jour de l'initialisation.
 
 Sans `--demo`, seule la base de paramétrage est créée (souches, articles, comptes, grille des grades…).
 En production : définir `KODE_SECRET_KEY`, `KODE_DEBUG=0`, `KODE_HOSTS` et les variables `KODE_DB_*` (PostgreSQL).
@@ -80,6 +92,16 @@ compte utilisateur et leur responsable hiérarchique. Cet écran est réservé a
 au centre de gestion « RH », ou donnez-leur le droit « Accès données RH » dans l'administration des utilisateurs
 (`/admin`).
 
+À l'arrivée du module 7 (première livraison), `initialiser` crée les catégories professionnelles, quatre horaires
+théoriques, treize types de congé, de permission et d'absence, les jours supplémentaires de congé et le barème de
+maintien en maladie : tout se relit et s'adapte dans Paramétrage avant le premier usage. La fiche des collaborateurs
+du module 6 devient la fiche employé (Ressources humaines → Employés), à la même adresse et avec les mêmes droits.
+Reste à saisir : les postes, le calendrier des jours fériés, le contrat de chaque salarié (il porte son horaire
+théorique ; sans horaire, le salarié n'est pas soumis au pointage) et son solde de congés à la date de reprise (fiche
+employé → Ajuster un solde de congé → Solde de reprise). Pour une borne, créez un compte utilisateur rattaché au seul
+profil « Borne de pointage » ; pour un logiciel de pointage, déclarez le terminal et générez son jeton (voir
+« Interface de pointage » ci-dessous).
+
 ```bash
 python manage.py test
 ```
@@ -87,12 +109,32 @@ python manage.py test
 ## Organisation du code
 
 - `core/` — socle : numérotation, tiers, stock, comptabilité, et `crud.py`, le cadre générique des écrans.
-- `planteurs/`, `achats/`, `immobilisations/`, `production/`, `ventes/`, `frais/`, `compta/`, `gestion/` — un dossier
-  par module : `models.py` (données), `services.py` (règles de gestion, référencées par leur numéro RG-x.y),
+- `planteurs/`, `achats/`, `immobilisations/`, `production/`, `ventes/`, `frais/`, `rh/`, `compta/`, `gestion/` — un
+  dossier par module : `models.py` (données), `services.py` (règles de gestion, référencées par leur numéro RG-x.y),
   `ecrans.py` (écrans), `views.py` (pages spécifiques).
 - Le journal analytique vit dans le socle : `core.models.ecrire` impute chaque ligne de charge ou de produit au moment
   où elle est comptabilisée ; un module précise ses axes (centre, grade, site, zone, quantité) sur la ligne elle-même.
+- `core/hierarchie.py` — la hiérarchie des salariés, qui alimente les circuits de validation (notes de frais, congés,
+  pointages) et la confidentialité des données RH.
 - `core/fabrique.py` — fabriques de données réservées aux tests.
+
+### Interface de pointage
+
+Un logiciel de pointage transmet ses événements à KODE, un par un ou par lot, par une requête `POST` sur
+`/api/pointages/`. Il s'authentifie par le jeton de son terminal (Paramétrage → Terminaux de pointage → Générer un
+jeton ; il n'est affiché qu'une fois et KODE n'en garde que l'empreinte). En production, servez l'ERP en HTTPS pour que
+l'échange soit chiffré.
+
+```bash
+curl -X POST https://erp.exemple.ci/api/pointages/ \
+  -H "Authorization: Bearer <jeton>" -H "Content-Type: application/json" \
+  -d '{"evenements": [{"id": "EVT-1042", "identifiant": "B-0101", "horodatage": "2026-03-09T07:25:00+00:00", "sens": "ENTREE"}]}'
+```
+
+`identifiant` est le numéro de badge ou le matricule ; `sens` (`ENTREE` ou `SORTIE`) et `mode` (`BADGE`, `PIN`,
+`BIOMETRIE`) sont facultatifs. `id` identifie l'événement : un événement retransmis après une coupure réseau n'est
+jamais repris deux fois. La réponse donne le statut de chaque événement (`RAPPROCHE`, `ANOMALIE`, `RECU` si l'employé
+n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au journal des synchronisations du terminal.
 
 ## Choix d'interprétation du cahier des charges
 
@@ -198,8 +240,8 @@ python manage.py test
 ### Module 6 — Notes de frais
 
 - **Collaborateur** : un tiers de type « salarié », numéroté par la souche des matricules (`MAT-0001`), qui porte le
-  compte utilisateur du collaborateur, son responsable hiérarchique et ses coordonnées de remboursement. Le dossier
-  complet du salarié (contrat, poste, affectation) viendra avec le module 7 et s'appuiera sur cette fiche.
+  compte utilisateur du collaborateur, son responsable hiérarchique et ses coordonnées de remboursement. C'est aussi
+  la fiche employé du module 7 (Ressources humaines → Employés), qui y ajoute l'identité, les contrats et les congés.
 - **Confidentialité RH** (§ 0.3) : la fiche relève d'office du centre de gestion « RH ». Les fiches et toutes les notes
   ne sont visibles que des utilisateurs rattachés à ce centre, de ceux qui ont le droit « Accès données RH » et de
   l'administration ; la vue transverse sur toutes les entités n'y suffit pas. Les autres ne voient que ce qui les
@@ -235,6 +277,88 @@ python manage.py test
   plafond par catégorie ni d'indemnité kilométrique ; les justificatifs sont joints à la note, pas à chaque ligne ; une
   note se rembourse en entier ; pas de notification par courriel (les notes à traiter s'affichent à l'accueil) ; une
   note comptabilisée ne s'annule pas depuis le module.
+
+### Module 7 — Ressources humaines (première livraison : personnel, temps, congés et absences)
+
+- **Fiche employé et contrat** (§ 7.1) : la fiche porte l'identité, le responsable hiérarchique, le badge et le compte
+  utilisateur ; le contrat porte le poste, le site, le compte analytique, l'horaire théorique et la rémunération. Un
+  seul contrat est en vigueur à la fois ; une fois en vigueur il ne se modifie plus : un changement de poste, d'horaire
+  ou de salaire passe par un **avenant** daté, qui clôt le contrat précédent la veille et garde l'historique. La fin de
+  contrat est datée et motivée. La période d'essai est bornée par la catégorie professionnelle, doublée si elle est
+  renouvelée (RG-7.7). L'ancienneté court depuis le premier contrat (ou la date d'embauche saisie pour une reprise).
+- **Horaire théorique** : une plage par jour travaillé (début, fin, pause), équipes de nuit comprises — la sortie d'une
+  équipe de nuit se rattache à la journée de son entrée. Sans horaire au contrat, le salarié n'est pas soumis au
+  pointage. Quatre horaires sont livrés (journée et trois équipes), à adapter.
+- **Pointage** (§ 7.2.1) : trois voies. Le collaborateur qui a un compte pointe depuis « Mon espace », à l'heure du
+  serveur ; le personnel sans compte pointe à une **borne** (matricule ou badge, et code PIN) ; un logiciel de pointage
+  transmet ses événements par l'**interface**. Entrée ou sortie se déduit du dernier pointage quand le sens n'est pas
+  donné. Le compte d'une borne (profil « Borne de pointage ») n'ouvre que la borne ; après cinq codes erronés de suite,
+  la borne refuse le matricule pendant un quart d'heure (deux paramètres généraux). Le code PIN n'est conservé que chiffré.
+- **Anomalies** (RG-7.1) : un pointage est mis en anomalie s'il fait doublon (même sens à moins de cinq minutes), si
+  c'est une sortie sans entrée ou une entrée sans sortie depuis la précédente, s'il tombe hors de l'horaire théorique
+  (jour de repos, jour férié, plus de deux heures avant la prise de poste), pendant une absence approuvée, sans contrat
+  en vigueur, ou sur un mois dont la feuille est déjà validée. Il n'alimente pas la feuille tant que le responsable
+  hiérarchique ou le service RH ne l'a pas retenu ou rejeté (rejet motivé). Les seuils sont des paramètres généraux.
+- **Feuille de pointage** : une par salarié et par mois. Chaque journée confronte l'horaire attendu aux pointages
+  retenus : heures dans l'horaire, retard et départ anticipé au-delà d'une tolérance de cinq minutes, heures
+  supplémentaires après l'heure de fin (un jour de repos ou férié travaillé compte en entier en heures
+  supplémentaires). Un jour ouvré passé sans pointage, une entrée sans sortie sont des anomalies de la feuille : elles
+  se lèvent par une régularisation motivée (jamais par l'intéressé) ou par une absence approuvée. Le responsable
+  hiérarchique **contrôle** la feuille quand elle n'a plus d'anomalie, le service RH la **valide** : elle est alors
+  figée et transmise à la paie ; le service RH peut la rouvrir.
+- **Interface de pointage** (§ 7.2.2) : chaque terminal a son jeton. L'événement est rapproché de l'employé par son
+  badge ou son matricule, puis contrôlé comme un pointage saisi ; un identifiant inconnu reste « reçu » jusqu'à ce que
+  le service RH le rattache à un employé. Les modes « temps réel » et « par lot » sont le même échange, avec un ou
+  plusieurs événements.
+- **Types de congé, de permission et d'absence** (§ 7.2.3 à 7.2.5) : un seul paramétrage pour les trois demandes.
+  Chaque type dit comment il se décompte (jours ouvrables du lundi au samedi, jours travaillés selon l'horaire du
+  salarié, ou jours calendaires ; les jours fériés et chômés sont exclus sauf en jours calendaires), s'il est déduit
+  d'un solde, son acquisition mensuelle, son traitement en paie (maintien, maintien partiel, retenue, barème maladie),
+  s'il est assimilé à du travail effectif, le justificatif et son délai, le délai de prévenance et qui valide. Treize
+  types sont livrés ; leurs durées reprennent les usages ivoiriens et **sont à confirmer** avec votre convention collective.
+- **Acquisition et soldes** (§ 7.2.4) : le congé annuel s'acquiert à 2,2 jours ouvrables par mois, crédités une fois
+  le mois écoulé au prorata du travail effectif (jours ouvrables sous contrat, hors absences non assimilées). Les jours
+  supplémentaires d'ancienneté et de famille sont crédités en une fois, le mois anniversaire de l'embauche (barème
+  livré : un jour de plus par an après 5 ans, jusqu'à 8 après 30 ans ; deux jours par enfant à charge à partir du
+  quatrième pour les mères). Le solde de reprise se saisit sur la fiche et tient lieu des acquisitions antérieures. Le
+  report au-delà de la période de référence (l'année civile, paramétrable) est illimité par défaut ; s'il est limité,
+  le surplus expire à l'ouverture de la période suivante. Tout mouvement du compte de congés est tracé.
+- **RG-7.2** : le congé annuel se demande pour une date où le salarié comptera douze mois de travail effectif. Un
+  congé de moins de quatorze jours consécutifs est un fractionnement : il est accepté si une tranche de quatorze jours
+  est déjà posée dans la période de référence, ou reste possible avec le solde restant et les jours encore à acquérir
+  d'ici la fin de la période. La demande déposée par le collaborateur vaut son accord au fractionnement. À la fin du
+  contrat, KODE annonce les jours acquis et non pris à indemniser ; le montant de l'indemnité compensatrice sera
+  calculé par la paie (prochaine livraison).
+- **RG-7.3** : les permissions familiales (mariage, naissance, décès — un type par événement, avec sa durée maximale)
+  ne touchent pas au solde de congés et sont rémunérées dans la limite de dix jours par an (paramètre général), tous
+  événements confondus ; au-delà, la permission est accordée sans rémunération. Un type distinct, non rémunéré, sert
+  aux événements hors du foyer. Le plafond se consomme dans l'ordre des approbations.
+- **Maladie** (§ 7.2.3) : le maintien du salaire suit le barème par ancienneté de l'exemple du cahier des charges, en
+  jours calendaires par année civile — cinq jours à plein salaire avant un an d'ancienneté, un mois plein puis deux mois
+  à demi-salaire de un à cinq ans, deux mois puis quatre au-delà. Le cahier des charges ne dit rien entre un mois et
+  un an : **à confirmer**. La maladie n'est pas assimilée à du travail effectif (elle ne figure pas dans la liste du
+  § 7.2.4) : elle réduit l'acquisition du mois et décale l'ancienneté ; une case du type suffit à en décider autrement.
+- **Demandes** (§ 7.2.5) : le collaborateur dépose sa demande depuis son espace ; le service RH saisit pour un salarié
+  sans compte. Selon le type, la décision revient au responsable hiérarchique seul (permissions), au responsable puis
+  au service RH (congé annuel, congé sans solde, force majeure) ou au service RH seul (maladie, maternité, accident du
+  travail). Une absence non justifiée ne se demande pas : le service RH la constate, et sa saisie vaut décision.
+  Personne ne décide pour soi-même. Deux demandes d'un salarié ne se chevauchent pas. Hors délai de prévenance, la
+  demande doit être accompagnée d'une pièce ; le justificatif exigé par le type se joint à la demande au plus tard à
+  son échéance, faute de quoi elle ne peut plus être déposée ni approuvée et figure aux justificatifs en retard.
+- **Effets de l'approbation** : le solde est débité, les jours décomptés sont enregistrés avec la part de salaire
+  maintenue (ce que lira la paie), la feuille de pointage marque ces journées « absence ou congé » et n'y attend plus de
+  pointage ; un pointage ces jours-là est mis en anomalie. Une demande en attente réduit déjà le solde disponible. Le
+  demandeur retire une demande en attente ; approuvée, seul le service RH l'annule, tant que la feuille du mois n'est
+  pas validée.
+- **Confidentialité** (§ 0.3) : fiches, contrats (donc salaires), registre des absences et paramétrage sont réservés au
+  service RH et à l'administration. Chacun voit ses propres pointages, feuilles et demandes ; un responsable voit ceux
+  des salariés qu'il encadre, à tous les niveaux, mais pas leurs brouillons ; les états d'équipe (suivi des temps,
+  soldes, calendrier de présence) sont limités à ce périmètre.
+- **Limites connues** : pas de demi-journée ; le solde s'apprécie au jour de la demande, sans anticiper les droits à
+  venir ; une absence approuvée après coup ne recalcule pas une acquisition déjà créditée (ajustement manuel) ; les
+  fêtes mobiles se saisissent chaque année au calendrier ; pas de planning d'équipes tournantes (un horaire par
+  contrat, modifiable par avenant) ; pas de notification par courriel (les décisions à prendre s'affichent à l'accueil) ;
+  la paie, les missions (qui suspendront l'obligation de pointage), le recrutement et la formation suivent.
 
 ### Module 9 — Contrôle de gestion
 

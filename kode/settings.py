@@ -47,6 +47,7 @@ INSTALLED_APPS = [
     "gestion",
     "immobilisations",
     "frais",
+    "rh",
 ]
 
 MIDDLEWARE = [
@@ -56,6 +57,7 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
+    "rh.middleware.BorneSeule",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 

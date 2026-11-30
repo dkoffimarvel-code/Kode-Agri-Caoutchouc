@@ -47,6 +47,8 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('IMM', 'Fiche immobilisation', 'IMM-', '', 5, 'JAMAIS'), ('SOR', 'Sortie d\'immobilisation', 'SOR-', 'AAAA', 4, 'ANNUELLE'),
     ('MAT', 'Matricule salarié', 'MAT-', '', 4, 'JAMAIS'), ('NDF', 'Note de frais', 'NDF-', 'AAAA', 4, 'ANNUELLE'),
     ('RBF', 'Remboursement de notes de frais', 'RBF-', 'AAAA', 4, 'ANNUELLE'),
+    ('CTT', 'Contrat de travail', 'CTT-', 'AAAA', 4, 'ANNUELLE'),
+    ('ABS', 'Demande de congé ou d\'absence', 'ABS-', 'AAAA', 4, 'ANNUELLE'),
 ]
 def _pdf(texte):
     """Un PDF d'une page portant une ligne de texte : justificatif factice du jeu de démonstration."""
@@ -276,6 +278,7 @@ class Command(BaseCommand):
         for code, numero in TVA_IMMOBILISATIONS.items():         # sans écraser un compte choisi par l'entreprise
             PositionFiscale.objects.filter(code=code, compte_tva_immobilisations__isnull=True).update(
                 compte_tva_immobilisations=c(numero))
+        self.referentiel_rh()
         from frais.models import CategorieFrais
         for code, lib, charge, recuperable in CATEGORIES_FRAIS:
             CategorieFrais.objects.get_or_create(code=code, defaults=dict(libelle=lib, compte=c(charge),
@@ -476,10 +479,70 @@ class Command(BaseCommand):
         self.demo_ventes_locales(admin, auj)
         self.demo_gestion(admin, auj, zones, exemples)
         self.demo_frais(admin, auj, mdp)
+        self.demo_rh(admin, auj, mdp)
         self.stdout.write(self.style.SUCCESS(
             f'Données de démonstration créées. Comptes (mot de passe « {mdp} ») : admin, collecte, production, labo, '
-            f'logistique, magasin, compta, dg, achats, magasinier, controle, rh.\n'
+            f'logistique, magasin, compta, dg, achats, magasinier, controle, rh, borne (borne de pointage).\n'
             f'Fichier de pesées à importer : {exemples / "pesees_a_importer.csv"}'))
+
+    def referentiel_rh(self):
+        """Module 7 : catégories professionnelles (période d'essai maximale, RG-7.7) et horaires théoriques de départ."""
+        from rh.models import CategoriePro, Horaire, PlageHoraire
+        for code, lib, essai in (('EMPLOYE', 'Employés', 1), ('MAITRISE', 'Techniciens et agents de maîtrise', 2),
+                                 ('CADRE_SUP', 'Cadres supérieurs', 6)):
+            CategoriePro.objects.get_or_create(code=code, defaults=dict(libelle=lib, essai_max_mois=essai))
+        for code, lib, jours, debut, fin, pause in (
+                ('JOURNEE', 'Journée — 7 h 30 à 16 h 30', range(5), time(7, 30), time(16, 30), 60),
+                ('EQUIPE-A', 'Équipe du matin — 6 h à 14 h', range(6), time(6, 0), time(14, 0), 30),
+                ('EQUIPE-B', 'Équipe de l\'après-midi — 14 h à 22 h', range(6), time(14, 0), time(22, 0), 30),
+                ('EQUIPE-C', 'Équipe de nuit — 22 h à 6 h', range(6), time(22, 0), time(6, 0), 30)):
+            horaire, cree = Horaire.objects.get_or_create(code=code, defaults=dict(libelle=lib))
+            if cree:
+                PlageHoraire.objects.bulk_create([PlageHoraire(horaire=horaire, jour=j, debut=debut, fin=fin, pause=pause)
+                                                  for j in jours])
+        self.referentiel_absences()
+
+    def referentiel_absences(self):
+        """§ 7.2.3 à 7.2.5 : types de congé, de permission et d'absence, jours supplémentaires et barème maladie de
+        départ. Tout est modifiable depuis le paramétrage ; les durées suivent les usages ivoiriens à la date de rédaction."""
+        from rh.models import BaremeMaladie, MajorationConge, TypeAbsence
+        types = [  # code, libellé, famille, décompte, puis les réglages qui s'écartent du défaut
+            ('CONGE-ANNUEL', 'Congé annuel payé', 'CONGE', 'OUVRABLES',
+             dict(solde=True, acquisition=D('2.2'), anciennete_minimale=12, tranche_continue=14, prevenance=15,
+                  circuit='RESPONSABLE_RH')),
+            ('RECUP', 'Récupération', 'CONGE', 'OUVRES', dict(solde=True)),
+            ('SANS-SOLDE', 'Congé sans solde', 'CONGE', 'OUVRABLES',
+             dict(traitement='RETENUE', assimile_travail=False, prevenance=15, circuit='RESPONSABLE_RH')),
+            ('MATERNITE', 'Congé de maternité', 'CONGE', 'CALENDAIRES', dict(justificatif=True, circuit='RH')),
+            ('PERM-MARIAGE', 'Permission — mariage du salarié', 'PERMISSION', 'OUVRABLES',
+             dict(plafonne=True, duree_max=4, justificatif=True, delai_justificatif=15, prevenance=7)),
+            ('PERM-NAISSANCE', 'Permission — naissance d\'un enfant', 'PERMISSION', 'OUVRABLES',
+             dict(plafonne=True, duree_max=2, justificatif=True, delai_justificatif=15)),
+            ('PERM-DECES', 'Permission — décès du conjoint, d\'un enfant ou d\'un parent', 'PERMISSION', 'OUVRABLES',
+             dict(plafonne=True, duree_max=5, justificatif=True, delai_justificatif=15)),
+            ('PERM-AUTRE', 'Permission — événement familial hors du foyer', 'PERMISSION', 'OUVRABLES',
+             dict(traitement='RETENUE', justificatif=True, delai_justificatif=15)),
+            ('MALADIE', 'Maladie', 'ABSENCE', 'CALENDAIRES',
+             dict(traitement='MALADIE', assimile_travail=False, justificatif=True, delai_justificatif=3, circuit='RH')),
+            ('ACCIDENT-TRAVAIL', 'Accident du travail ou maladie professionnelle', 'ABSENCE', 'CALENDAIRES',
+             dict(justificatif=True, delai_justificatif=3, circuit='RH')),
+            ('FORCE-MAJEURE', 'Absence — force majeure', 'ABSENCE', 'OUVRES',
+             dict(justificatif=True, delai_justificatif=3, circuit='RESPONSABLE_RH')),
+            ('EVT-PERSONNEL', 'Absence — événement personnel', 'ABSENCE', 'OUVRES',
+             dict(traitement='RETENUE', assimile_travail=False)),
+            ('NON-JUSTIFIEE', 'Absence non justifiée', 'ABSENCE', 'OUVRES',
+             dict(traitement='RETENUE', assimile_travail=False, circuit='RH', reserve_rh=True)),
+        ]
+        for code, lib, famille, decompte, reglages in types:
+            TypeAbsence.objects.get_or_create(code=code, defaults=dict(libelle=lib, famille=famille, decompte=decompte, **reglages))
+        annuel = TypeAbsence.objects.get(code='CONGE-ANNUEL')
+        if not annuel.majorations.exists():
+            MajorationConge.objects.bulk_create(
+                [MajorationConge(type_absence=annuel, critere='ANCIENNETE', seuil=annees, jours=jours)
+                 for annees, jours in ((5, 1), (10, 2), (15, 3), (20, 5), (25, 7), (30, 8))] +
+                [MajorationConge(type_absence=annuel, critere='ENFANTS', seuil=3, jours=2, sexe='F')])
+        for mois, plein, demi in ((0, 5, 0), (12, 30, 60), (60, 60, 120)):          # exemple du § 7.2.3
+            BaremeMaladie.objects.get_or_create(anciennete=mois, defaults=dict(jours_plein=plein, jours_demi=demi))
 
     def demo_frais(self, admin, auj, mdp):
         """Module 6 : les collaborateurs et leur hiérarchie, et six notes de frais, une à chaque étape du circuit."""
@@ -550,6 +613,157 @@ class Command(BaseCommand):
         diner = note(serge, 'Dîner avec le transitaire', 7, [('RESTAURATION', 'Restaurant', 48000)])
         fs.soumettre(diner, serge.utilisateur)
         fs.refuser(diner, directeur.utilisateur, {'motif': 'Justificatif illisible : joindre la facture du restaurant.'})
+
+    def demo_rh(self, admin, auj, mdp):
+        """Module 7 : le personnel et ses contrats, un mois de pointages à l'atelier, des congés et des absences à chaque
+        étape de leur circuit. Tout est daté par rapport au jour de l'initialisation."""
+        from datetime import datetime
+        from core.ecrans import BORNE
+        from core.models import PieceJointe
+        from rh import services as rs
+        from rh.models import (CategoriePro, Contrat, DemandeAbsence, FeuillePointage, Horaire, JourFerie, Pointage, Poste,
+                               TerminalPointage, TypeAbsence, ajouter_mois)
+        rh = User.objects.get(username='rh')
+        borne = User.objects.create_user('borne', password=mdp, first_name='Borne de l\'atelier')
+        borne.groups.add(Group.objects.get(name=BORNE))
+        u1 = Usine.objects.get(code='U01')
+        for annee in (auj.year - 1, auj.year, auj.year + 1):          # jours fériés à date fixe ; les fêtes mobiles se saisissent
+            JourFerie.objects.bulk_create([JourFerie(date=date(annee, m, j), libelle=lib) for m, j, lib in (
+                (1, 1, 'Jour de l\'an'), (5, 1, 'Fête du travail'), (8, 7, 'Fête de l\'indépendance'), (8, 15, 'Assomption'),
+                (11, 1, 'Toussaint'), (11, 15, 'Journée nationale de la paix'), (12, 25, 'Noël'))])
+        feries = set(JourFerie.objects.values_list('date', flat=True))
+        ce_mois = auj.replace(day=1)
+        mois_dernier = (ce_mois - timedelta(days=1)).replace(day=1)
+
+        # -- Le personnel : les collaborateurs du module 6, la responsable RH, le chef d'atelier et deux opérateurs.
+        directeur, awa, serge, fatou, ibrahim = (Tiers.objects.get(type='SALARIE', nom=n) for n in (
+            'Désiré N\'Guessan', 'Awa Koné', 'Serge Aka', 'Fatou Diabaté', 'Ibrahim Sanogo'))
+        nadia = Tiers.objects.create(type='SALARIE', nom='Nadia Coulibaly', utilisateur=rh, responsable=directeur)
+        koffi = Tiers.objects.create(type='SALARIE', nom='Koffi Brou', responsable=directeur,
+                                     utilisateur=User.objects.get(username='production'))
+        adjoua = Tiers.objects.create(type='SALARIE', nom='Adjoua Kouadio', responsable=koffi, badge='B-0101', mode_reglement='MOBILE',
+                                      numero_mobile='05 44 12 30 01')
+        lassina = Tiers.objects.create(type='SALARIE', nom='Lassina Ouattara', responsable=koffi, badge='B-0102',
+                                       mode_reglement='CAISSE')
+        categorie = lambda code: CategoriePro.objects.get(code=code)                    # noqa: E731
+        postes = {code: Poste.objects.create(code=code, intitule=lib, categorie=categorie(cat), service=service)
+                  for code, lib, cat, service in (
+                      ('DG', 'Directeur général', 'CADRE_SUP', 'Direction'),
+                      ('RESP-COLLECTE', 'Responsable de la collecte', 'MAITRISE', 'Collecte'),
+                      ('RESP-LOGISTIQUE', 'Responsable logistique export', 'MAITRISE', 'Logistique'),
+                      ('COMPTABLE', 'Comptable', 'MAITRISE', 'Administration'),
+                      ('RESP-RH', 'Responsable des ressources humaines', 'MAITRISE', 'Administration'),
+                      ('CHAUFFEUR', 'Chauffeur de collecte', 'EMPLOYE', 'Collecte'),
+                      ('CHEF-ATELIER', 'Chef d\'atelier', 'MAITRISE', 'Atelier'),
+                      ('OPE-SECHOIR', 'Opérateur de séchoir', 'EMPLOYE', 'Atelier'))}
+        journee, equipe_a = Horaire.objects.get(code='JOURNEE'), Horaire.objects.get(code='EQUIPE-A')
+        centre = lambda code: CentreCout.objects.get(code=code)                         # noqa: E731
+        aboisso = ZoneCollecte.objects.get(code='ABOISSO')
+        fiches = [  # salarié, sexe, naissance, situation, enfants, CNPS — poste, embauche, salaire, mode, horaire, centre, zone
+            (directeur, 'M', date(1972, 4, 12), 'MARIE', 3, 'DG', date(auj.year - 8, 3, 1), 2500000, 'MENSUEL', None, 'ADMIN', None),
+            (awa, 'F', date(1986, 9, 3), 'MARIE', 2, 'RESP-COLLECTE', date(auj.year - 5, 9, 1), 650000, 'MENSUEL', None,
+             'COL-ABOISSO', aboisso),
+            (serge, 'M', date(1984, 1, 25), 'CELIBATAIRE', 0, 'RESP-LOGISTIQUE', date(auj.year - 3, 2, 1), 600000, 'MENSUEL', None,
+             'EXPORT', None),
+            (fatou, 'F', date(1990, 6, 18), 'MARIE', 4, 'COMPTABLE', date(auj.year - 6, 6, 1), 550000, 'MENSUEL', None, 'ADMIN', None),
+            (nadia, 'F', date(1988, 11, 7), 'DIVORCE', 1, 'RESP-RH', date(auj.year - 2, 1, 15), 500000, 'MENSUEL', None, 'ADMIN', None),
+            (ibrahim, 'M', date(1995, 2, 14), 'CELIBATAIRE', 0, 'CHAUFFEUR', ajouter_mois(ce_mois, -8), 180000, 'MENSUEL', None,
+             'VH0001', aboisso),
+            (koffi, 'M', date(1981, 7, 30), 'MARIE', 2, 'CHEF-ATELIER', date(auj.year - 4, 4, 1), 400000, 'MENSUEL', journee,
+             'PROD-U01', None),
+            (adjoua, 'F', date(1993, 12, 5), 'CELIBATAIRE', 1, 'OPE-SECHOIR', date(auj.year - 2, 5, 2), 1200, 'HORAIRE', equipe_a,
+             'PROD-U01', None),
+            (lassina, 'M', date(1998, 3, 22), 'CELIBATAIRE', 0, 'OPE-SECHOIR', ajouter_mois(ce_mois, -7), 1100, 'HORAIRE', equipe_a,
+             'PROD-U01', None)]
+        for i, (salarie, sexe, naissance, situation, enfants, poste, embauche, salaire, mode, horaire, cc, zone) in enumerate(fiches):
+            salarie.sexe, salarie.date_naissance, salarie.situation_matrimoniale = sexe, naissance, situation
+            salarie.enfants_a_charge, salarie.numero_cnps = enfants, f'1{naissance:%y%m}{4200 + 37 * i:05d}'
+            salarie.save()
+            cdd = salarie == ibrahim                                   # un an, pour un surcroît de collecte
+            contrat = Contrat.objects.create(
+                salarie=salarie, type='CDD' if cdd else 'CDI', date_debut=embauche, poste=postes[poste], horaire=horaire,
+                date_fin=ajouter_mois(embauche, 12) - timedelta(days=1) if cdd else None, mode_remuneration=mode,
+                salaire_base=salaire, centre_cout=centre(cc), zone=zone, usine=u1 if cc in ('PROD-U01', 'ADMIN', 'EXPORT') else None)
+            rs.activer_contrat(contrat, admin)
+        for salarie, pin in ((adjoua, '1234'), (lassina, '5678')):
+            rs.definir_pin(salarie, admin, {'pin': pin})
+        pointeuse = TerminalPointage.objects.create(code='ATELIER-U01', libelle='Pointeuse de l\'atelier — usine 1', usine=u1)
+
+        # -- Congés et absences du mois dernier, enregistrés avant les pointages : ces jours-là n'en attendent pas.
+        recu = 'pieces/demonstration/justificatif.pdf'
+        type_absence = lambda code: TypeAbsence.objects.get(code=code)                  # noqa: E731
+
+        def demande(salarie, code, debut, fin, motif='', piece=None):
+            d = DemandeAbsence.objects.create(salarie=salarie, type_absence=type_absence(code), date_debut=debut, date_fin=fin,
+                                              motif=motif)
+            if piece:
+                PieceJointe.objects.create(objet_type=d._meta.label, objet_id=d.pk, fichier=recu, libelle=piece, auteur=rh)
+            return d
+
+        def ouvres(horaire, debut, fin):
+            return [j for j in (debut + timedelta(days=i) for i in range((fin - debut).days + 1))
+                    if horaire.plage(j) is not None and j not in feries]
+        veille = auj - timedelta(days=1)
+        fin_dernier = ce_mois - timedelta(days=1)
+        for salarie, jours in ((directeur, 22), (awa, 18), (serge, '14.5'), (fatou, 9), (nadia, 12), (ibrahim, '15.4'), (koffi, 20),
+                               (adjoua, 24), (lassina, '13.2')):
+            rs.ajuster_solde(salarie, admin, {'type': type_absence('CONGE-ANNUEL').pk, 'nature': 'INITIAL', 'jours': str(jours),
+                                              'date': (mois_dernier - timedelta(days=1)).isoformat(),
+                                              'motif': 'Reprise des soldes à la mise en service'})
+        lundi = mois_dernier + timedelta(days=(7 - mois_dernier.weekday()) % 7)        # premier lundi du mois dernier
+        conge = demande(adjoua, 'CONGE-ANNUEL', lundi, lundi + timedelta(days=13), 'Congé annuel au village',
+                        'Demande signée, saisie par le service RH')
+        rs.soumettre_demande(conge, rh)
+        rs.approuver_demande(conge, koffi.utilisateur)
+        rs.approuver_demande(conge, rh)
+        arret = demande(fatou, 'MALADIE', lundi + timedelta(days=8), lundi + timedelta(days=10), 'Paludisme', 'Certificat médical')
+        rs.soumettre_demande(arret, fatou.utilisateur)
+        rs.approuver_demande(arret, rh)
+        equipe = ouvres(equipe_a, mois_dernier, fin_dernier)
+        retard, tardif, oubli, doublon, injustifie = (equipe[i] for i in (1, 3, 5, 7, 9))
+        rs.soumettre_demande(demande(lassina, 'NON-JUSTIFIEE', injustifie, injustifie, 'Absent sans prévenir'), rh)
+
+        # -- Pointages : le mois dernier en entier, le mois en cours jusqu'à hier.
+        def a(jour, heure, minute):
+            return timezone.make_aware(datetime.combine(jour, time(heure, minute)))
+
+        def badges(salarie, jours, entree, sortie, mode, sauf=()):
+            Pointage.objects.bulk_create([
+                Pointage(salarie=salarie, horodatage=a(j, h, m + j.day % 5), sens=sens, mode=mode, statut='RAPPROCHE',
+                         identifiant=salarie.badge, terminal=pointeuse if mode == 'BADGE' else None,
+                         saisi_par=None if mode == 'BADGE' else salarie.utilisateur)
+                for j in jours if j not in sauf for sens, (h, m) in (('ENTREE', entree), ('SORTIE', sortie))])
+        en_conge = {lundi + timedelta(days=i) for i in range(14)}
+        badges(adjoua, equipe + ouvres(equipe_a, ce_mois, veille), (5, 52), (14, 0), 'BADGE', sauf=en_conge)
+        badges(lassina, equipe + ouvres(equipe_a, ce_mois, veille), (5, 54), (14, 0), 'BADGE',
+               sauf={retard, tardif, oubli, injustifie})
+        badges(koffi, ouvres(journee, mois_dernier, veille), (7, 21), (16, 30), 'MANUEL')
+        for jour, entree, sortie in ((retard, (6, 25), (14, 2)), (tardif, (5, 55), (16, 30)), (oubli, (5, 56), None)):
+            rs.pointer(lassina, a(jour, *entree), 'ENTREE', mode='BADGE', identifiant=lassina.badge)
+            if sortie:
+                rs.pointer(lassina, a(jour, *sortie), 'SORTIE', mode='BADGE', identifiant=lassina.badge)
+        rs.pointer(lassina, a(doublon, 5, 59), 'ENTREE', mode='BADGE', identifiant=lassina.badge)      # badgé deux fois
+        rs.recevoir_pointages(pointeuse, [{'id': 'EVT-DEMO-1', 'identifiant': 'B-0999', 'sens': 'ENTREE',
+                                           'horodatage': a(equipe[-1], 5, 57).isoformat()}])           # badge inconnu
+        for mois in (mois_dernier, ce_mois):
+            rs.preparer_feuilles(mois)
+        feuille = lambda salarie: FeuillePointage.objects.get(salarie=salarie, mois=mois_dernier)     # noqa: E731
+        rs.controler_feuille(feuille(adjoua), koffi.utilisateur)       # validée : prête pour la paie
+        rs.valider_feuille(feuille(adjoua), rh)
+        rs.controler_feuille(feuille(koffi), directeur.utilisateur)    # contrôlée : attend le service RH
+        rs.acquerir_conges(mois_dernier, admin)
+
+        # -- Demandes en cours, à chaque étape du circuit.
+        prochain = auj + timedelta(days=21 + (7 - (auj + timedelta(days=21)).weekday()) % 7)           # un lundi, dans trois semaines
+        a_valider = demande(serge, 'CONGE-ANNUEL', prochain, prochain + timedelta(days=13), 'Congé annuel')
+        rs.soumettre_demande(a_valider, serge.utilisateur)
+        rs.approuver_demande(a_valider, directeur.utilisateur)         # accord du responsable : attend le service RH
+        rs.soumettre_demande(demande(ibrahim, 'PERM-NAISSANCE', prochain, prochain + timedelta(days=1), 'Naissance attendue'),
+                             rh)                                       # saisie par le service RH : attend la responsable de collecte
+        refusee = demande(awa, 'CONGE-ANNUEL', prochain + timedelta(days=7), prochain + timedelta(days=12), 'Fêtes de famille')
+        rs.soumettre_demande(refusee, awa.utilisateur)
+        rs.refuser_demande(refusee, directeur.utilisateur, {'motif': 'Pic de collecte : à reporter après la campagne.'})
+        demande(koffi, 'CONGE-ANNUEL', prochain + timedelta(days=28), prochain + timedelta(days=41), 'Congé annuel')   # brouillon
 
     def demo_achats(self, admin, mdp, transitaire, auj):
         from achats import services as acs
