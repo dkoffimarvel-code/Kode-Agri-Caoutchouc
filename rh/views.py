@@ -1,12 +1,14 @@
-"""Pages du module 7 : espace personnel, suivi des temps, soldes de congés, calendrier de présence, registre, borne."""
+"""Pages du module 7 : espace personnel, suivi des temps, soldes de congés, calendrier de présence, registre, borne,
+états de la paie et des missions, bulletin imprimable."""
 import json
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import JsonResponse
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -16,8 +18,10 @@ from core.crud import a_role
 from core.ecrans import BORNE
 from core.hierarchie import fiche, gestionnaire
 from core.models import Usine
+from . import missions as ms
+from . import paie
 from . import services as s
-from .models import MOIS, DemandeAbsence, FeuillePointage, Pointage, TypeAbsence
+from .models import MOIS, DemandeAbsence, FeuillePointage, OrdreMission, PeriodePaie, Pointage, TypeAbsence, ajouter_mois
 
 
 def _mois(request, defaut=None):
@@ -79,7 +83,9 @@ def mon_espace(request):
         'pointages': Pointage.objects.filter(salarie=moi, horodatage__gte=minuit).order_by('horodatage'),
         'prochain': dict(Pointage.SENS)[s.sens_suivant(moi, maintenant)],
         'demandes': DemandeAbsence.objects.filter(salarie=moi).select_related('type_absence')[:8],
-        'feuilles': FeuillePointage.objects.filter(salarie=moi)[:3]})
+        'feuilles': FeuillePointage.objects.filter(salarie=moi)[:3],
+        'bulletins': paie.bulletins_visibles(request.user).filter(salarie=moi, statut='VALIDE').select_related('periode')[:6],
+        'missions': OrdreMission.objects.filter(missionnaire=moi)[:5]})
 
 
 # ---------------------------------------------------------------- États (§ 7.2.7)
@@ -157,6 +163,100 @@ def registre(request):
     lignes = s.registre_absences(du, au, famille)
     return render(request, 'rh/registre.html', {'lignes': lignes, 'du': du, 'au': au, 'famille': famille,
                                                 'familles': TypeAbsence.FAMILLES, 'total': sum(l['jours'] for l in lignes)})
+
+
+# ---------------------------------------------------------------- Paie : bulletin imprimable et états (§ 7.3.5)
+
+def _exiger(condition, message):
+    if not condition:
+        raise PermissionDenied(message)
+
+
+def _plage(request, debut):
+    """Période choisie (du … au …) ; à défaut, de la date donnée à aujourd'hui."""
+    def borne(nom, defaut):
+        try:
+            return date.fromisoformat(request.GET.get(nom) or '')
+        except ValueError:
+            return defaut
+    return borne('du', debut), borne('au', s.aujourd_hui())
+
+
+def _periode(request):
+    """Paie du mois choisi (AAAA-MM) ; à défaut, ou si ce mois n'a pas de paie, la plus récente."""
+    periodes = PeriodePaie.objects.all()
+    try:
+        choisie = periodes.filter(mois=date.fromisoformat((request.GET.get('mois') or '') + '-01')).first()
+    except ValueError:
+        choisie = None
+    return choisie or periodes.first(), periodes
+
+
+@login_required
+def bulletin(request, pk):
+    """Écran 7.3 — bulletin de paie à imprimer et à remettre au salarié : les rubriques « affichées » seulement."""
+    b = get_object_or_404(paie.bulletins_visibles(request.user).select_related(
+        'periode', 'salarie', 'contrat__poste__categorie', 'contrat__usine'), pk=pk)
+    lignes = list(b.lignes.filter(affichage=True))
+    return render(request, 'rh/bulletin.html', {
+        'b': b, 'salarie': b.salarie, 'contrat': b.contrat, 'lignes': lignes, 'resume': paie.resume_du_mois(b),
+        'anciennete': s.duree_en_mois(int(Decimal(b.donnees.get('ANCIENNETE_MOIS', '0'))))})
+
+
+@login_required
+def journal_paie(request):
+    """Journal des rubriques appliquées et de leurs bases de calcul : l'état de contrôle avant validation."""
+    _exiger(paie.voit_la_paie(request.user), 'Le journal de paie est réservé au service RH, à la direction et à la comptabilité.')
+    periode, periodes = _periode(request)
+    etat = paie.journal(periode) if periode else {'rubriques': [], 'totaux': {}, 'bulletins': []}
+    return render(request, 'rh/journal_paie.html', {'periode': periode, 'periodes': periodes, **etat})
+
+
+@login_required
+def declarations(request):
+    """Déclarations sociales (CNPS) et fiscale (ITS) du mois, établies sur la paie validée."""
+    _exiger(paie.voit_la_paie(request.user), 'Les déclarations sont réservées au service RH, à la direction et à la comptabilité.')
+    periode, periodes = _periode(request)
+    etat = paie.declarations(periode) if periode else {'cotisations': [], 'impot': []}
+    return render(request, 'rh/declarations.html', {
+        'periode': periode, 'periodes': periodes, **etat,
+        'validee': periode is not None and periode.statut not in PeriodePaie.EN_PREPARATION,
+        'cotisable': sum(l['cotisable'] for l in etat['impot']), 'salariale': sum(l['salariale'] for l in etat['impot']),
+        'patronale': sum(l['patronale'] for l in etat['impot'])})
+
+
+@login_required
+def masse_salariale(request):
+    """Masse salariale et charges de personnel par atelier, site et zone de collecte (alimente le coût complet)."""
+    _exiger(paie.voit_les_couts(request.user), 'Cet état est réservé au service RH, à la direction, à la comptabilité et au '
+                                               'contrôle de gestion.')
+    du, au = _plage(request, ajouter_mois(s.aujourd_hui().replace(day=1), -11))
+    etat = paie.masse_salariale(du, au)
+    return render(request, 'rh/masse_salariale.html', {
+        'du': du, 'au': au, **etat, 'bulletins': sum(l['bulletins'] for l in etat['lignes']),
+        'brut': sum(l['brut'] for l in etat['lignes']), 'charges': sum(l['charges_patronales'] for l in etat['lignes'])})
+
+
+# ---------------------------------------------------------------- Missions : états (§ 7.4.5)
+
+@login_required
+def avances_missions(request):
+    """Avances sur missions versées et pas encore régularisées."""
+    _exiger(ms.voit_les_avances(request.user), 'Le suivi des avances est réservé au service RH, à la direction et à la comptabilité.')
+    avances = ms.suivi_des_avances()
+    return render(request, 'rh/avances_missions.html', {
+        'avances': avances, 'a_justifier': sum(a['a_justifier'] for a in avances),
+        'trop_percus': sum(a['solde'] for a in avances if a['mission'].statut == 'DECOMPTE' and a['solde'] > 0),
+        'complements': sum(-a['solde'] for a in avances if a['solde'] < 0)})
+
+
+@login_required
+def cout_missions(request):
+    """Coût des missions décomptées par collaborateur, par activité et par zone."""
+    _exiger(paie.voit_les_couts(request.user), 'Cet état est réservé au service RH, à la direction, à la comptabilité et au '
+                                               'contrôle de gestion.')
+    du, au = _plage(request, ajouter_mois(s.aujourd_hui().replace(day=1), -11))
+    return render(request, 'rh/cout_missions.html', {'du': du, 'au': au, **ms.cout_des_missions(du, au)})
 
 
 # ---------------------------------------------------------------- Borne de pointage (mode kiosque)

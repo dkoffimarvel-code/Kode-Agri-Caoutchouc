@@ -1,0 +1,4 @@
+{% load kode %}<div class="carte"><h2>Données du mois</h2>
+<table class="serre"><thead><tr><th>Donnée retenue pour le calcul</th><th class="num">Valeur</th></tr></thead>
+{% for libelle, v in donnees %}<tr><td>{{ libelle }}</td><td class="num">{{ v|num }}</td></tr>{% endfor %}</table>
+<p class="note">{% if objet.statut == 'VALIDE' %}Bulletin validé : il n'est plus recalculé, quelles que soient les modifications ultérieures des rubriques (RG-7.4).{% else %}Bulletin calculé avec la version de chaque rubrique en vigueur au début du mois ; il se recalcule tant que la paie est en préparation.{% endif %}</p></div>

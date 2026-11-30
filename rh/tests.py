@@ -355,6 +355,29 @@ class Pointages(Base):
         with self.assertRaises(ErreurMetier):
             s.rouvrir_feuille(feuille, self.rh)                          # déjà ouverte
 
+    def test_la_feuille_ne_part_en_paie_qu_une_fois_le_mois_termine(self):
+        """Validée, la feuille fige le mois : elle attend donc sa fin — ou celle du contrat, s'il s'arrête avant."""
+        JourFerie.objects.bulk_create([JourFerie(date=date(2026, 2, j), libelle='Fermeture') for j in range(1, 29)
+                                       if j not in (9, 10)])             # février réduit à deux jours ouvrés
+        lundi, mardi = date(2026, 2, 9), date(2026, 2, 10)
+        self.pointe(lundi)
+        self.pointe(mardi)
+        feuille = s.feuille_du_mois(self.koffi, lundi)
+        with mock.patch.object(s, 'aujourd_hui', return_value=date(2026, 2, 28)):
+            s.controler_feuille(feuille, self.chef.utilisateur)          # le responsable atteste quand il veut
+            with self.assertRaisesMessage(ErreurMetier, 'mois'):
+                s.valider_feuille(feuille, self.rh)                      # le dernier jour du mois n'est pas fini
+        self.assertEqual(FeuillePointage.objects.get(pk=feuille.pk).statut, 'CONTROLE')
+        with mock.patch.object(s, 'aujourd_hui', return_value=date(2026, 3, 1)):
+            s.valider_feuille(feuille, self.rh)
+        # Un salarié sorti le 10 n'a plus rien à pointer : sa feuille se valide dès le lendemain.
+        s.rouvrir_feuille(feuille, self.rh)
+        s.terminer_contrat(Contrat.objects.get(salarie=self.koffi), None, {'date': '2026-02-10', 'motif': 'DEMISSION'})
+        with mock.patch.object(s, 'aujourd_hui', return_value=date(2026, 2, 11)):
+            s.controler_feuille(feuille, self.chef.utilisateur)
+            s.valider_feuille(feuille, self.rh)
+        self.assertEqual(feuille.statut, 'VALIDE')
+
     def test_une_anomalie_apparue_apres_le_controle_bloque_la_validation(self):
         """RG-7.1 — aucune feuille comportant une anomalie non résolue n'est transmise à la paie."""
         JourFerie.objects.bulk_create([JourFerie(date=date(2026, 2, j), libelle='Fermeture') for j in range(1, 29)

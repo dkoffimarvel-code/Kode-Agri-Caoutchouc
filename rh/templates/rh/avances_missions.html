@@ -1,0 +1,14 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Suivi des avances de mission{% endblock %}
+{% block contenu %}
+<div class="entete"><div><h1>Suivi des avances de mission</h1><p class="sous-titre">Avances versées et pas encore régularisées : à justifier tant que la mission court, puis l'écart de son décompte (RG-7.5).</p></div>
+<div class="actions"><a class="btn" href="{% url 'liste' 'missions' %}">Ordres de mission</a></div></div>
+<div class="kpis"><div class="kpi"><div class="v">{{ a_justifier|fcfa }}</div><div class="l">Avances à justifier</div></div>
+<div class="kpi"><div class="v">{{ trop_percus|fcfa }}</div><div class="l">Trop-perçus à récupérer</div></div>
+<div class="kpi"><div class="v">{{ complements|fcfa }}</div><div class="l">Compléments à verser</div></div></div>
+<div class="tableau"><table><thead><tr><th>Mission</th><th>Missionnaire</th><th>Du</th><th>Au</th><th>Statut</th><th class="num">Avance versée</th><th class="num">Justifié</th><th class="num">Solde</th><th>Régularisation</th></tr></thead>
+{% for a in avances %}<tr><td>{% lien a.mission %}</td><td>{{ a.mission.missionnaire.nom }}</td><td>{{ a.mission.date_debut|date:'d/m/Y' }}</td><td>{{ a.mission.date_fin|date:'d/m/Y' }}</td><td>{% valeur a.mission 'statut' %}</td>
+<td class="num">{{ a.mission.avance_versee|fcfa }}</td><td class="num">{% if a.mission.statut == 'DECOMPTE' %}{{ a.mission.cout|fcfa }}{% else %}—{% endif %}</td><td class="num"><strong>{{ a.solde|fcfa }}</strong></td>
+<td>{% if a.mission.statut == 'APPROUVE' %}Décompte à établir au retour{% elif a.mission.element %}{% if a.solde > 0 %}Trop-perçu retenu sur la paie{% else %}Complément versé avec la paie{% endif %} de {{ a.mission.element.periode|lower }}{% elif a.solde > 0 %}Trop-perçu à récupérer{% else %}Complément à verser{% endif %}</td></tr>
+{% empty %}<tr><td colspan="9" class="vide">Aucune avance en attente de régularisation.</td></tr>{% endfor %}</table></div>
+<p class="note">Un solde positif est un trop-perçu à récupérer auprès du collaborateur ; négatif, un complément qui lui est dû. Aucune mission n'est clôturée sans régularisation de son avance.</p>
+{% endblock %}

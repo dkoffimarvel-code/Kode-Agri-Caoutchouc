@@ -250,7 +250,8 @@ def requalifier_depense(depense, user=None, data=None):
 def compte_collaborateur(collaborateur):
     """Grand livre auxiliaire du collaborateur (§ 8.5) : ce qui lui reste dû et ses écritures, lettrées une fois soldées."""
     from core.models import LigneEcriture
-    du = sum((n.total() for n in collaborateur.notes_frais.filter(statut='COMPTABILISEE').prefetch_related('depenses')), ZERO)
+    du = sum((n.total() for n in collaborateur.notes_frais.filter(statut='COMPTABILISEE', mission__isnull=True)
+              .prefetch_related('depenses')), ZERO)   # les frais d'une mission se règlent à son décompte
     ecritures = LigneEcriture.objects.filter(tiers=collaborateur).select_related('ecriture', 'compte') \
         .order_by('ecriture__date', 'id')
     return {'du': du, 'ecritures': list(ecritures)}
@@ -259,7 +260,7 @@ def compte_collaborateur(collaborateur):
 def a_rembourser():
     """Notes comptabilisées restant dues, regroupées par collaborateur."""
     attente = {}
-    for note in NoteFrais.objects.filter(statut='COMPTABILISEE').select_related('collaborateur', 'remboursement') \
+    for note in NoteFrais.objects.filter(statut='COMPTABILISEE', mission__isnull=True).select_related('collaborateur', 'remboursement') \
             .prefetch_related('depenses').order_by('collaborateur__nom', 'date', 'id'):
         a = attente.setdefault(note.collaborateur_id, {'collaborateur': note.collaborateur, 'notes': [], 'total': ZERO})
         a['notes'].append(note)
@@ -276,7 +277,7 @@ def rattacher_notes(remboursement, user=None, data=None):
     """Reprend sur le remboursement en préparation les notes dues au collaborateur qu'aucun autre paiement ne porte."""
     _exiger(remboursement.statut == 'BROUILLON', 'Ce remboursement est déjà validé.')
     liberer_notes_etrangeres(remboursement)
-    n = NoteFrais.objects.filter(statut='COMPTABILISEE', collaborateur=remboursement.collaborateur,
+    n = NoteFrais.objects.filter(statut='COMPTABILISEE', collaborateur=remboursement.collaborateur, mission__isnull=True,
                                  remboursement__isnull=True).update(remboursement=remboursement)
     return f'{n} note(s) reprise(s) sur le remboursement.'
 

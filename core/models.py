@@ -71,6 +71,13 @@ PARAMS_DEFAUT = {
     'POINTAGE_MARGE_HEURES': ('Pointage — avance maximale d\'une entrée sur l\'horaire théorique (heures)', '2'),
     'POINTAGE_PIN_ESSAIS': ('Borne de pointage — codes PIN erronés avant verrouillage', '5'),
     'POINTAGE_PIN_VERROU_MINUTES': ('Borne de pointage — durée du verrouillage (minutes)', '15'),
+    'PAIE_HEURES_MENSUELLES': ('Paie — durée mensuelle de référence (heures)', '173.33'),
+    'PAIE_HS_RANG1_HEURES': ('Paie — heures supplémentaires du premier rang, par semaine', '6'),
+    'PAIE_JOURS_OUVRABLES_MOIS': ('Paie — jours ouvrables moyens du mois (salaire journalier)', '26'),
+    'ITS_PARTS_SEUL': ('ITS — parts d\'une personne seule', '1'),
+    'ITS_PARTS_MARIE': ('ITS — parts d\'un couple marié', '2'),
+    'ITS_PART_ENFANT': ('ITS — part par enfant à charge', '0.5'),
+    'ITS_PARTS_MAX': ('ITS — nombre de parts maximal', '5'),
     'CONGES_MOIS_REFERENCE': ('Congés — premier mois de la période de référence (1 : janvier)', '1'),
     'PERMISSIONS_JOURS_REMUNERES_AN': ('Permissions familiales — jours rémunérés par an (RG-7.3)', '10'),
 }
@@ -869,7 +876,16 @@ SCHEMAS = {s.code: s for s in (
              ('NOTE_DE_FRAIS', 'Note de frais approuvée (charge par nature et dette envers le salarié)',
               'compte de charge de la catégorie de frais', '', 'C'),
              ('REMBOURSEMENT_FRAIS', 'Remboursement d\'une note de frais',
-              'compte du personnel porté par la note', _TRESORERIE, 'D'))
+              'compte du personnel porté par la note', _TRESORERIE, 'D')) +
+    _schemas('Paie et missions',
+             ('PAIE', 'Paie du mois (crédit : rémunérations dues au personnel)',
+              'comptes de chaque rubrique de paie', '', 'C'),
+             ('PAIEMENT_SALAIRES', 'Paiement des salaires', '', _TRESORERIE, 'D'),
+             ('ACOMPTE_SALAIRE', 'Acompte sur salaire', '', _TRESORERIE, 'D'),
+             ('AVANCE_MISSION', 'Avance de mission', '', _TRESORERIE, 'D'),
+             ('DECOMPTE_MISSION', 'Décompte de mission (indemnités dues, imputées sur l\'avance)', '', '', 'C'),
+             ('REGUL_MISSION', 'Régularisation d\'une avance de mission (trop-perçu remboursé ; complément : sens inverse)',
+              _TRESORERIE, '', 'C'))
 )}
 # Les écarts s'ajoutent à l'écriture de la facture ou du règlement, l'acquisition et le produit de cession à celle de
 # leur facture : ces règles n'ont pas de journal propre.
@@ -1269,16 +1285,24 @@ def comptabiliser(evenement, d, libelle, montant, tiers=None, piece='', compte_d
         piece, evenement)
 
 
+def _lettrer_si_soldees(lignes):
+    tot = lignes.aggregate(d=Sum('debit'), c=Sum('credit'))
+    if tot['d'] is not None and tot['d'] == tot['c']:
+        n = LigneEcriture.objects.exclude(lettrage='').values('lettrage').distinct().count() + 1
+        lignes.update(lettrage=f'L{n:05d}')
+
+
 def lettrer(tiers, piece):
     """Lettre les lignes du tiers rattachées à une pièce si elles s'équilibrent."""
     lignes = LigneEcriture.objects.filter(tiers=tiers, ecriture__piece=piece, lettrage='')
-    comptes = set(lignes.values_list('compte_id', flat=True))
-    for compte_id in comptes:
-        sel = lignes.filter(compte_id=compte_id)
-        tot = sel.aggregate(d=Sum('debit'), c=Sum('credit'))
-        if (tot['d'] or ZERO) == (tot['c'] or ZERO):
-            n = LigneEcriture.objects.exclude(lettrage='').values('lettrage').distinct().count() + 1
-            sel.update(lettrage=f'L{n:05d}')
+    for compte_id in set(lignes.values_list('compte_id', flat=True)):
+        _lettrer_si_soldees(lignes.filter(compte_id=compte_id))
+
+
+def lettrer_solde(tiers, compte):
+    """Lettre ensemble les lignes en attente du tiers sur ce compte dès qu'elles se soldent : une avance ou un acompte
+    se régularise par d'autres pièces que celle de son versement (décompte, note de frais, paie)."""
+    _lettrer_si_soldees(LigneEcriture.objects.filter(tiers=tiers, compte=compte, lettrage=''))
 
 
 # ---------------------------------------------------------------- Historique

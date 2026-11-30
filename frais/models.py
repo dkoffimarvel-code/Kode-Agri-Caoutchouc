@@ -66,11 +66,22 @@ class NoteFrais(Document):
                                  verbose_name='Pièce comptable')
     remboursement = models.ForeignKey('RemboursementFrais', null=True, on_delete=models.SET_NULL, related_name='notes',
                                       editable=False, verbose_name='Remboursement')
+    mission = models.ForeignKey('rh.OrdreMission', null=True, blank=True, on_delete=models.PROTECT, related_name='notes_frais',
+                                verbose_name='Ordre de mission',
+                                help_text='Frais réels d\'une mission : ils sont repris à son décompte et imputés sur son '
+                                          'avance, sans remboursement séparé.')
 
     class Meta:
         verbose_name = 'Note de frais'
         verbose_name_plural = 'Notes de frais'
         ordering = ['-date', '-id']
+
+    def clean(self):
+        if self.mission_id:
+            if self.collaborateur_id and self.mission.missionnaire_id != self.collaborateur_id:
+                raise ValidationError({'mission': 'Cet ordre de mission n\'est pas celui du collaborateur de la note.'})
+            if self.mission.statut != 'APPROUVE':
+                raise ValidationError({'mission': 'Seule une mission approuvée et pas encore décomptée reçoit des notes de frais.'})
 
     def total(self):
         """Montant payé par le collaborateur, toutes taxes comprises : c'est ce qui lui est dû."""

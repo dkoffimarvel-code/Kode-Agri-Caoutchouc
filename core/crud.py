@@ -19,7 +19,7 @@ REGISTRE = {}        # slug -> Ressource
 PAR_MODELE = {}      # modèle -> Ressource
 PAGES = []           # pages hors ressources : (groupe, titre, nom d'URL, rôles)
 GROUPES = ['Planteurs et coopératives', 'Achats et stock', 'Immobilisations', 'Production', 'Qualité', 'Logistique et vente',
-           'Notes de frais', 'Ressources humaines', 'Comptabilité et trésorerie', 'Contrôle de gestion', 'Stock et comptabilité',
+           'Notes de frais', 'Ressources humaines', 'Paie et missions', 'Comptabilité et trésorerie', 'Contrôle de gestion', 'Stock et comptabilité',
            'Paramétrage']
 
 
@@ -198,6 +198,14 @@ def libelle_colonne(modele, chemin):
         return getattr(attr, 'short_description', nom.replace('_', ' ').capitalize())
 
 
+def champ_du_chemin(modele, chemin):
+    """Champ désigné par un chemin « a__b » : celui d'un modèle lié sert de filtre comme un champ du modèle lui-même."""
+    *relations, nom = chemin.split('__')
+    for relation in relations:
+        modele = modele._meta.get_field(relation).related_model
+    return modele._meta.get_field(nom)
+
+
 def brut(obj, chemin):
     nom = chemin.split('__')[-1]
     cible = obj
@@ -291,7 +299,7 @@ def liste(request, slug):
         qs = qs.filter(cond)
     filtres = []
     for nom in r.filtres:
-        champ = r.modele._meta.get_field(nom)
+        champ = champ_du_chemin(r.modele, nom)
         valeur = request.GET.get(nom, '')
         if champ.choices:
             options = list(champ.choices)

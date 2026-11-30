@@ -13,8 +13,9 @@ from django.utils import timezone
 from core.hierarchie import approbateurs, approuve_pour, fiche, gestionnaire, perimetre
 from core.models import ZERO, ErreurMetier, PieceJointe, Tiers, date_saisie, journaliser, param
 from .models import (DIMANCHE, BaremeMaladie, Contrat, DemandeAbsence, FeuillePointage, JourAbsence, JourFerie, JourPointage,
-                     MouvementConge, PlageHoraire, Pointage, Poste, SynchronisationPointage, TerminalPointage, TypeAbsence,
-                     ajouter_mois, avec_totaux, contrat_au, contrats_sur, couvre, jours_decomptes)
+                     MouvementConge, OrdreMission, PeriodePaie, PlageHoraire, Pointage, Poste, SynchronisationPointage,
+                     TerminalPointage, TypeAbsence, ajouter_mois, avec_totaux, contrat_au, contrats_sur, couvre, jours_decomptes,
+                     missions_sur)
 
 FENETRE = timedelta(hours=16)                       # au-delà, un pointage n'appartient plus à la même journée de travail
 APRES_NUIT = timedelta(hours=6)                     # une sortie d'équipe de nuit se rattache à la veille jusque-là
@@ -33,6 +34,11 @@ def _exiger(condition, message):
 def _jours(n):
     """Nombre de jours à la française : 8,5 — 12."""
     return f'{Decimal(n).normalize():f}'.replace('.', ',')
+
+
+def fcfa(montant):
+    """Montant en francs, milliers séparés : 1 250 000."""
+    return f'{montant:,.0f}'.replace(',', ' ')
 
 
 def _valider(objet):
@@ -300,15 +306,17 @@ def preparer_feuilles(mois, user=None):
     return n
 
 
-def _journee(jour, plage, ferie, entrees, sorties, en_anomalie, passee, tolerance, absence=None):
+def _journee(jour, plage, ferie, entrees, sorties, en_anomalie, passee, tolerance, absence=None, en_mission=False):
     """Calcule une journée : heures retenues dans l'horaire, retard, départ anticipé, heures supplémentaires. Un jour de
-    travail couvert par un congé ou une absence approuvés n'attend aucun pointage."""
+    travail couvert par un congé ou une absence approuvés, ou par une mission, n'attend aucun pointage."""
     j = JourPointage(date=jour, nature='FERIE' if ferie else 'TRAVAIL' if plage else 'REPOS',
                      entree=entrees[0] if entrees else None)
     j.sortie = next((x for x in reversed(sorties) if j.entree is None or x > j.entree), None)
     attendu = plage is not None and not ferie
     if attendu and absence is not None:
         j.nature, j.absence = 'ABSENCE', absence
+    elif attendu and en_mission:
+        j.nature = 'MISSION'
     if attendu:
         debut, fin = _bornes(plage, jour)
         j.horaire, j.heures_theoriques = f'{plage.debut:%H:%M} – {plage.fin:%H:%M}', plage.heures()
@@ -330,7 +338,7 @@ def _journee(jour, plage, ferie, entrees, sorties, en_anomalie, passee, toleranc
         j.anomalie = 'Oubli de pointage : sortie'
     elif j.sortie and not j.entree:
         j.anomalie = 'Oubli de pointage : entrée'
-    elif attendu and passee and absence is None and not (j.entree or j.sortie):
+    elif attendu and passee and absence is None and not en_mission and not (j.entree or j.sortie):
         j.anomalie = 'Aucun pointage : absence à justifier'
     return j
 
@@ -344,6 +352,8 @@ def consolider(feuille, user=None, data=None):
     tolerance = timedelta(minutes=int(param('POINTAGE_TOLERANCE_MINUTES')))
     feries = set(JourFerie.objects.filter(date__range=(debut, fin)).values_list('date', flat=True))
     absences = list(DemandeAbsence.objects.filter(salarie=salarie, statut='APPROUVEE', date_debut__lte=fin, date_fin__gte=debut))
+    missions = [(m.date_debut, m.date_retour or m.date_fin) for m in OrdreMission.objects.filter(
+        missionnaire=salarie, statut__in=OrdreMission.EN_COURS, date_debut__lte=fin)]
     contrats = {}
 
     def contrat(jour):
@@ -365,7 +375,8 @@ def consolider(feuille, user=None, data=None):
         plage = c.horaire.plage(jour) if c is not None and c.horaire is not None else None
         pointes = par_jour.get(jour, {'ENTREE': [], 'SORTIE': [], 'anomalies': []})
         j = _journee(jour, plage, jour in feries, pointes['ENTREE'], pointes['SORTIE'], bool(pointes['anomalies']),
-                     jour < ce_jour, tolerance, next((d for d in absences if d.date_debut <= jour <= d.date_fin), None))
+                     jour < ce_jour, tolerance, next((d for d in absences if d.date_debut <= jour <= d.date_fin), None),
+                     any(depart <= jour <= retour for depart, retour in missions))
         j.feuille = feuille
         jours.append(j)
         jour += timedelta(days=1)
@@ -392,6 +403,10 @@ def valider_feuille(feuille, user=None, data=None):
     """Validation par le service RH : la feuille est figée et transmise à la paie."""
     _exiger(feuille.statut == 'CONTROLE', 'La feuille doit d\'abord être contrôlée par le responsable hiérarchique.')
     _exiger(user is None or gestionnaire(user), 'La validation des feuilles de pointage revient au service RH.')
+    fin = feuille.fin()                               # validée, la feuille fige le mois : il doit être fini, ou le contrat
+    dernier = max((min(c.date_fin or fin, fin) for c in contrats_sur(feuille.salarie, feuille.mois, fin)), default=fin)
+    _exiger(aujourd_hui() > dernier, f'La feuille se valide une fois le mois terminé : {feuille.salarie.nom} peut encore '
+                                     f'pointer jusqu\'au {dernier:%d/%m/%Y}.')
     consolider(feuille)                               # un pointage a pu remonter en anomalie depuis le contrôle
     n = feuille.anomalies()
     _exiger(n == 0, f'{n} jour(s) en anomalie depuis le contrôle : régularisez-les avant de transmettre la feuille à la '
@@ -405,6 +420,8 @@ def valider_feuille(feuille, user=None, data=None):
 def rouvrir_feuille(feuille, user=None, data=None):
     _exiger(feuille.statut != 'BRUT', 'Cette feuille est déjà ouverte.')
     _exiger(user is None or gestionnaire(user), 'La réouverture d\'une feuille revient au service RH.')
+    paie = PeriodePaie.objects.filter(mois=feuille.mois).exclude(statut='OUVERTE').first()
+    _exiger(paie is None, f'{paie} repose sur cette feuille : elle ne se rouvre que si la paie du mois est en préparation.')
     feuille.statut, feuille.controle_par, feuille.valide_par = 'BRUT', None, None
     feuille.save()
     journaliser(user, feuille, 'Réouverture')
@@ -676,6 +693,10 @@ def _controler_demande(demande):
     if conflit is not None:
         raise ErreurMetier(f'Cette période chevauche la demande {conflit.numero} ({conflit.type_absence}, du '
                            f'{conflit.date_debut:%d/%m/%Y} au {conflit.date_fin:%d/%m/%Y}).')
+    mission = missions_sur(salarie, demande.date_debut, demande.date_fin).first()
+    if mission is not None:
+        raise ErreurMetier(f'{salarie.nom} est en mission du {mission.date_debut:%d/%m/%Y} au '
+                           f'{mission.date_retour or mission.date_fin:%d/%m/%Y} (ordre {mission.numero}).')
     if t.anciennete_minimale:
         mois = anciennete(salarie, demande.date_debut)
         _exiger(mois >= t.anciennete_minimale,
@@ -1005,6 +1026,9 @@ def calendrier(salaries, mois):
     for d in DemandeAbsence.objects.filter(salarie__in=salaries, statut__in=OUVERTES, date_debut__lte=fin, date_fin__gte=debut) \
             .select_related('type_absence'):
         demandes.setdefault(d.salarie_id, []).append(d)
+    missions = {}
+    for m in OrdreMission.objects.filter(missionnaire__in=salaries, statut__in=OrdreMission.EN_COURS, date_debut__lte=fin):
+        missions.setdefault(m.missionnaire_id, []).append((m.date_debut, m.date_retour or m.date_fin))
 
     def case(salarie, jour):
         contrat = next((c for c in contrats.get(salarie.pk, ()) if couvre(c, jour)), None)
@@ -1017,6 +1041,8 @@ def calendrier(salaries, mois):
             etat = 'REPOS'
         elif demande is not None:
             etat = 'ABSENCE' if demande.statut == 'APPROUVEE' else 'DEMANDE'
+        elif any(depart <= jour <= retour for depart, retour in missions.get(salarie.pk, ())):
+            etat = 'MISSION'
         else:
             etat = 'TRAVAIL'
         return {'jour': jour, 'etat': etat, 'demande': demande if etat in ('ABSENCE', 'DEMANDE') else None}

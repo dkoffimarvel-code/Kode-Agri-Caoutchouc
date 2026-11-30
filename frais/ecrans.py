@@ -5,6 +5,7 @@ from django.utils import timezone
 from core.crud import Action, Choix, Lignes, Ressource, a_role, enregistrer, page
 from core.ecrans import ADMIN, CDG, COMPTA, DG
 from core.models import Campagne, CentreCout, CompteTresorerie, Tiers, ZoneCollecte
+from rh.models import OrdreMission
 from . import services as s
 from .models import CategorieFrais, NoteFrais, RemboursementFrais
 
@@ -26,8 +27,8 @@ class Notes(Ressource):
     recherche = ('numero', 'objet', 'collaborateur__nom')
     filtres = ('statut',)
     periode = 'date'
-    champs = ['collaborateur', 'date', 'objet', 'centre_cout', 'zone', 'campagne']
-    sections = [('Note de frais', ['numero', 'collaborateur', 'date', 'objet', 'statut', 'motif_refus']),
+    champs = ['collaborateur', 'date', 'objet', 'mission', 'centre_cout', 'zone', 'campagne']
+    sections = [('Note de frais', ['numero', 'collaborateur', 'date', 'objet', 'mission', 'statut', 'motif_refus']),
                 ('Imputation analytique par défaut', ['centre_cout', 'zone', 'campagne']),
                 ('Montants', ['total', 'tva', 'charge']),
                 ('Suivi', ['saisie_par', 'approbateur', 'date_comptable', 'ecriture', 'remboursement'])]
@@ -83,7 +84,12 @@ class Notes(Ressource):
 
     def initial(self, request):
         moi = s.fiche(request.user)
-        return {'date': timezone.localdate(), **({'collaborateur': moi.pk} if moi else {}), **super().initial(request)}
+        initial = {'date': timezone.localdate(), **({'collaborateur': moi.pk} if moi else {}), **super().initial(request)}
+        mission = OrdreMission.objects.filter(pk=initial['mission']).first() if str(initial.get('mission', '')).isdigit() else None
+        if mission is not None:                     # les frais d'une mission suivent son imputation analytique
+            for champ in ('centre_cout', 'zone', 'campagne'):
+                initial.setdefault(champ, getattr(mission, f'{champ}_id'))
+        return initial
 
     def formulaire(self, form, request, obj):
         salaries = Tiers.objects.filter(type='SALARIE', actif=True)
@@ -91,6 +97,8 @@ class Notes(Ressource):
             salaries = salaries.filter(utilisateur=request.user)
         if 'collaborateur' in form.fields:
             form.fields['collaborateur'].queryset = salaries
+        # Seule une mission approuvée et pas encore décomptée reçoit des frais (§ 7.4.3).
+        form.fields['mission'].queryset = OrdreMission.objects.filter(statut='APPROUVE', missionnaire__in=salaries)
         for champ in ('centre_cout', 'zone'):
             form.fields[champ].queryset = form.fields[champ].queryset.filter(actif=True)
 

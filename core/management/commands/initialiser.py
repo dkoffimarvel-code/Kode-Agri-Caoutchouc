@@ -49,6 +49,9 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('RBF', 'Remboursement de notes de frais', 'RBF-', 'AAAA', 4, 'ANNUELLE'),
     ('CTT', 'Contrat de travail', 'CTT-', 'AAAA', 4, 'ANNUELLE'),
     ('ABS', 'Demande de congé ou d\'absence', 'ABS-', 'AAAA', 4, 'ANNUELLE'),
+    ('BUL', 'Bulletin de paie', 'BUL-', 'AAAA', 5, 'ANNUELLE'),
+    ('ACP', 'Acompte sur salaire', 'ACP-', 'AAAA', 4, 'ANNUELLE'),
+    ('ODM', 'Ordre de mission', 'ODM-', 'AAAA', 4, 'ANNUELLE'),
 ]
 def _pdf(texte):
     """Un PDF d'une page portant une ligne de texte : justificatif factice du jeu de démonstration."""
@@ -99,7 +102,15 @@ COMPTES = [('321', 'Stock de fond de tasse'), ('322', 'Stock d\'intrants'), ('36
            ('812', 'Valeurs comptables des cessions d\'immobilisations'), ('822', 'Produits des cessions d\'immobilisations'),
            ('6053', 'Carburants et autres énergies'), ('6055', 'Fournitures de bureau non stockables'),
            ('6183', 'Déplacements du personnel'), ('6383', 'Réceptions et restauration'), ('6384', 'Missions — hébergement'),
-           ('4286', 'Personnel — notes de frais à payer')]
+           ('4286', 'Personnel — notes de frais à payer'),
+           ('6611', 'Appointements, salaires et commissions'), ('6612', 'Primes et gratifications'), ('6613', 'Congés payés'),
+           ('6631', 'Indemnités de logement'), ('6634', 'Indemnités de transport'),
+           ('6641', 'Charges sociales sur rémunérations du personnel'), ('4211', 'Personnel — avances sur missions'),
+           ('4212', 'Personnel — acomptes sur salaires'), ('422', 'Personnel — rémunérations dues'),
+           ('427', 'Personnel — oppositions et saisies-arrêts'), ('4311', 'CNPS — prestations familiales'),
+           ('4312', 'CNPS — accidents du travail'), ('4313', 'CNPS — retraite'),
+           ('4472', 'État — impôt sur les salaires retenu à la source'), ('4428', 'FDFP — taxes sur les salaires'),
+           ('6414', 'Taxe d\'apprentissage'), ('6415', 'Taxe de formation professionnelle continue')]
 CATEGORIES_FRAIS = [  # code, libellé, compte de charge, TVA récupérable
     ('CARBURANT', 'Carburant', '6053', False), ('HEBERGEMENT', 'Hébergement', '6384', True),
     ('RESTAURATION', 'Restauration', '6383', False), ('FOURNITURES', 'Fournitures', '6055', True),
@@ -149,6 +160,8 @@ REGLES = [  # événement, journal, compte débité, compte crédité — None :
     ('DOTATION_AMORTISSEMENT', 'OD', None, None), ('SORTIE_IMMOBILISATION', 'OD', '812', None),
     ('CESSION_IMMOBILISATION', None, None, '822'),
     ('NOTE_DE_FRAIS', 'ACH', None, '4286'), ('REMBOURSEMENT_FRAIS', 'TRE', None, None),
+    ('PAIE', 'PAI', None, '422'), ('PAIEMENT_SALAIRES', 'TRE', '422', None), ('ACOMPTE_SALAIRE', 'TRE', '4212', None),
+    ('AVANCE_MISSION', 'TRE', '4211', None), ('DECOMPTE_MISSION', 'OD', '6384', '4211'), ('REGUL_MISSION', 'TRE', None, '4211'),
 ]
 TVA_IMMOBILISATIONS = {'LOCAL': '4451'}          # compte de TVA récupérable sur immobilisations, par position fiscale
 POSITIONS = [  # code, libellé, étranger, par défaut, taux achats, compte de TVA déductible, taux ventes, compte de TVA collectée
@@ -220,7 +233,8 @@ class Command(BaseCommand):
         Entrepot.objects.get_or_create(code='PORT', defaults=dict(libelle='Port d\'Abidjan', type='PORT'))
         for numero, lib in COMPTES:
             Compte.objects.get_or_create(numero=numero, defaults=dict(libelle=lib, activite=ACTIVITES_COMPTES.get(numero, '')))
-        for code, lib in (('ACH', 'Achats'), ('VTE', 'Ventes'), ('TRE', 'Trésorerie'), ('STK', 'Stocks'), ('OD', 'Opérations diverses')):
+        for code, lib in (('ACH', 'Achats'), ('VTE', 'Ventes'), ('TRE', 'Trésorerie'), ('STK', 'Stocks'), ('OD', 'Opérations diverses'),
+                          ('PAI', 'Paie')):
             Journal.objects.get_or_create(code=code, defaults=dict(libelle=lib))
         for code, lib, type_, activite, cg, usine in CENTRES_COUT:
             centre, cree = CentreCout.objects.get_or_create(code=code, defaults=dict(
@@ -279,6 +293,7 @@ class Command(BaseCommand):
             PositionFiscale.objects.filter(code=code, compte_tva_immobilisations__isnull=True).update(
                 compte_tva_immobilisations=c(numero))
         self.referentiel_rh()
+        self.referentiel_paie()
         from frais.models import CategorieFrais
         for code, lib, charge, recuperable in CATEGORIES_FRAIS:
             CategorieFrais.objects.get_or_create(code=code, defaults=dict(libelle=lib, compte=c(charge),
@@ -480,6 +495,7 @@ class Command(BaseCommand):
         self.demo_gestion(admin, auj, zones, exemples)
         self.demo_frais(admin, auj, mdp)
         self.demo_rh(admin, auj, mdp)
+        self.demo_paie(admin, auj)
         self.stdout.write(self.style.SUCCESS(
             f'Données de démonstration créées. Comptes (mot de passe « {mdp} ») : admin, collecte, production, labo, '
             f'logistique, magasin, compta, dg, achats, magasinier, controle, rh, borne (borne de pointage).\n'
@@ -501,6 +517,91 @@ class Command(BaseCommand):
                 PlageHoraire.objects.bulk_create([PlageHoraire(horaire=horaire, jour=j, debut=debut, fin=fin, pause=pause)
                                                   for j in jours])
         self.referentiel_absences()
+
+    def referentiel_paie(self):
+        """§ 7.3 : rubriques de paie et leurs versions en vigueur au 1er janvier 2024, structures des contrats au mois et à
+        l'heure, barème de l'ITS et réduction pour charges de famille. Taux, plafonds, formules et comptes se modifient
+        dans le paramétrage ; un changement se saisit comme une nouvelle version datée (RG-7.4)."""
+        from rh.models import BaremeImpot, ReductionFamille, RubriquePaie, StructurePaie, TrancheImpot, VersionRubrique
+        c = lambda n: Compte.objects.get(numero=n) if n else None        # noqa: E731
+        effet = date(2024, 1, 1)
+        anciennete = '0 if ANCIENNETE_ANNEES < 2 else SALAIRE_MENSUEL * PRORATA * min(ANCIENNETE_ANNEES, 25) / 100'
+        rubriques = [  # code, libellé, nature, catégorie, séquence, cotisable, imposable, débit, crédit, par salarié, calcul
+            ('SAL_BASE', 'Salaire de base', 'GAIN', 'BASE', 10, True, True, '6611', None, False,
+             dict(mode='FORMULE', formule='SALAIRE_MENSUEL * PRORATA')),
+            ('SAL_HEURES', 'Salaire des heures travaillées', 'GAIN', 'BASE', 11, True, True, '6611', None, False,
+             dict(mode='FORMULE', formule='TAUX_HORAIRE * (HEURES_NORMALES + HEURES_MISSION)')),
+            ('ABS_CONGES', 'Absence pour congés payés', 'GAIN', 'BASE', 12, True, True, '6611', None, False,
+             dict(mode='FORMULE', formule='0 - SALAIRE_MENSUEL * PART_CONGES')),
+            ('IND_CONGES', 'Indemnité de congés payés', 'GAIN', 'BASE', 13, True, True, '6613', None, False,
+             dict(mode='FORMULE', formule='SALAIRE_MENSUEL * PART_CONGES')),
+            ('ABSENCES', 'Absences non rémunérées', 'GAIN', 'BASE', 14, True, True, '6611', None, False,
+             dict(mode='FORMULE', formule='0 - SALAIRE_MENSUEL * PART_NON_PAYEE')),
+            ('ABS_PAYEES', 'Congés et absences rémunérés', 'GAIN', 'BASE', 15, True, True, '6613', None, False,
+             dict(mode='FORMULE', formule='TAUX_HORAIRE * HEURES_ABSENCE_PAYEES')),
+            ('FERIES', 'Jours fériés chômés payés', 'GAIN', 'BASE', 16, True, True, '6611', None, False,
+             dict(mode='FORMULE', formule='TAUX_HORAIRE * HEURES_FERIEES')),
+            ('RAPPEL', 'Rappel ou reprise de salaire', 'GAIN', 'BASE', 18, True, True, '6611', None, False, dict(mode='SAISIE')),
+            ('HS_15', 'Heures supplémentaires majorées de 15 %', 'GAIN', 'INDEMNITE', 20, True, True, '6611', None, False,
+             dict(mode='FORMULE', formule='TAUX_HORAIRE * HS_RANG1 * 1.15')),
+            ('HS_50', 'Heures supplémentaires majorées de 50 %', 'GAIN', 'INDEMNITE', 21, True, True, '6611', None, False,
+             dict(mode='FORMULE', formule='TAUX_HORAIRE * HS_RANG2 * 1.5')),
+            ('HS_75', 'Heures des jours de repos et fériés, majorées de 75 %', 'GAIN', 'INDEMNITE', 22, True, True, '6611', None,
+             False, dict(mode='FORMULE', formule='TAUX_HORAIRE * HS_REPOS * 1.75')),
+            ('PRIM_ANCIENNETE', 'Prime d\'ancienneté', 'GAIN', 'INDEMNITE', 30, True, True, '6612', None, False,
+             dict(mode='FORMULE', formule=anciennete)),
+            ('PRIM_LOGEMENT', 'Indemnité de logement', 'GAIN', 'INDEMNITE', 32, True, True, '6631', None, False, dict(mode='SAISIE')),
+            ('PRIM_RENDEMENT', 'Prime de rendement', 'GAIN', 'INDEMNITE', 33, True, True, '6612', None, False, dict(mode='SAISIE')),
+            ('PRIM_EXCEPT', 'Prime exceptionnelle', 'GAIN', 'INDEMNITE', 34, True, True, '6612', None, False, dict(mode='SAISIE')),
+            ('PRIM_TRANSPORT', 'Indemnité de transport', 'GAIN', 'INDEMNITE', 36, False, False, '6634', None, False,
+             dict(mode='FIXE', montant=30000)),
+            ('IND_CONGES_DUS', 'Indemnité compensatrice de congés payés', 'GAIN', 'INDEMNITE', 38, True, True, '6613', None, False,
+             dict(mode='FORMULE', formule='JOURS_CONGES_DUS * SALAIRE_JOURNALIER')),
+            ('IND_MISSION', 'Complément d\'indemnités de mission', 'GAIN', 'INDEMNITE', 39, False, False, '4211', None, True,
+             dict(mode='SAISIE')),
+            ('CNPS_RETRAITE', 'CNPS — retraite, part salariale', 'RETENUE', 'COTISATION_SALARIALE', 50, False, False, None, '4313',
+             False, dict(mode='POURCENTAGE', taux=D('6.3'), base='BRUT_COTISABLE', plafond=1647315)),
+            ('ITS', 'Impôt sur les traitements et salaires', 'RETENUE', 'IMPOT', 60, False, False, None, '4472', False,
+             dict(mode='FORMULE', formule='max(arrondi(ITS(NET_IMPOSABLE)) - RICF(PARTS), 0)')),
+            ('ACOMPTE', 'Acompte sur salaire', 'RETENUE', 'AUTRE_RETENUE', 70, False, False, None, '4212', True, dict(mode='SAISIE')),
+            ('RET_MISSION', 'Trop-perçu d\'avance de mission', 'RETENUE', 'AUTRE_RETENUE', 71, False, False, None, '4211', True,
+             dict(mode='SAISIE')),
+            ('SAISIE_ARRET', 'Saisie-arrêt ou cession de salaire', 'RETENUE', 'AUTRE_RETENUE', 72, False, False, None, '427', False,
+             dict(mode='SAISIE')),
+            ('CNPS_RETRAITE_PAT', 'CNPS — retraite, part patronale', 'PATRONALE', 'COTISATION_PATRONALE', 80, False, False, '6641',
+             '4313', False, dict(mode='POURCENTAGE', taux=D('7.7'), base='BRUT_COTISABLE', plafond=1647315)),
+            ('CNPS_PF', 'CNPS — prestations familiales', 'PATRONALE', 'COTISATION_PATRONALE', 81, False, False, '6641', '4311',
+             False, dict(mode='POURCENTAGE', taux=D('5'), base='BRUT_COTISABLE', plafond=70000)),
+            ('CNPS_AT', 'CNPS — accidents du travail', 'PATRONALE', 'COTISATION_PATRONALE', 82, False, False, '6641', '4312',
+             False, dict(mode='POURCENTAGE', taux=D('2'), base='BRUT_COTISABLE', plafond=70000)),
+            # § 7.6.1 : les deux taxes versées au FDFP, assises sur la masse salariale imposable.
+            ('FDFP_TA', 'FDFP — taxe d\'apprentissage', 'PATRONALE', 'COTISATION_PATRONALE', 85, False, False, '6414', '4428',
+             False, dict(mode='POURCENTAGE', taux=D('0.4'), base='BRUT_IMPOSABLE')),
+            ('FDFP_FPC', 'FDFP — taxe de formation professionnelle continue', 'PATRONALE', 'COTISATION_PATRONALE', 86, False, False,
+             '6415', '4428', False, dict(mode='POURCENTAGE', taux=D('1.2'), base='BRUT_IMPOSABLE')),
+        ]
+        for code, lib, nature, categorie, sequence, cotisable, imposable, debit, credit, par_salarie, calcul in rubriques:
+            rubrique, creee = RubriquePaie.objects.get_or_create(code=code, defaults=dict(
+                libelle=lib, nature=nature, categorie=categorie, sequence=sequence, soumis_cotisations=cotisable,
+                soumis_impot=imposable, compte_charge=c(debit), compte_tiers=c(credit), par_salarie=par_salarie))
+            if creee:
+                VersionRubrique.objects.create(rubrique=rubrique, date_effet=effet, **calcul)
+        socle = ['RAPPEL', 'HS_15', 'HS_50', 'HS_75', 'PRIM_ANCIENNETE', 'PRIM_LOGEMENT', 'PRIM_RENDEMENT', 'PRIM_EXCEPT', 'PRIM_TRANSPORT',
+                 'IND_CONGES_DUS', 'IND_MISSION', 'CNPS_RETRAITE', 'ITS', 'ACOMPTE', 'RET_MISSION', 'SAISIE_ARRET',
+                 'CNPS_RETRAITE_PAT', 'CNPS_PF', 'CNPS_AT', 'FDFP_TA', 'FDFP_FPC']
+        for code, lib, mode, propres in (
+                ('MENSUEL', 'Personnel payé au mois', 'MENSUEL', ['SAL_BASE', 'ABS_CONGES', 'IND_CONGES', 'ABSENCES']),
+                ('HORAIRE', 'Personnel payé à l\'heure', 'HORAIRE', ['SAL_HEURES', 'ABS_PAYEES', 'FERIES'])):
+            structure, creee = StructurePaie.objects.get_or_create(code=code, defaults=dict(libelle=lib, mode=mode, par_defaut=True))
+            if creee:
+                structure.rubriques.set(RubriquePaie.objects.filter(code__in=propres + socle))
+        bareme, cree = BaremeImpot.objects.get_or_create(date_effet=effet, defaults=dict(
+            libelle='ITS — réforme du 1er janvier 2024'))
+        if cree:
+            TrancheImpot.objects.bulk_create([TrancheImpot(bareme=bareme, plancher=plancher, taux=taux) for plancher, taux in (
+                (0, 0), (75000, 16), (240000, 21), (800000, 24), (2400000, 28), (8000000, 32))])
+            ReductionFamille.objects.bulk_create([ReductionFamille(bareme=bareme, parts=D(parts) / 2, montant=5500 * (parts - 2))
+                                                  for parts in range(2, 11)])        # 1 part : 0 ; 1,5 : 5 500 ; … ; 5 : 44 000
 
     def referentiel_absences(self):
         """§ 7.2.3 à 7.2.5 : types de congé, de permission et d'absence, jours supplémentaires et barème maladie de
@@ -634,6 +735,7 @@ class Command(BaseCommand):
         feries = set(JourFerie.objects.values_list('date', flat=True))
         ce_mois = auj.replace(day=1)
         mois_dernier = (ce_mois - timedelta(days=1)).replace(day=1)
+        avant_dernier = ajouter_mois(ce_mois, -2)
 
         # -- Le personnel : les collaborateurs du module 6, la responsable RH, le chef d'atelier et deux opérateurs.
         directeur, awa, serge, fatou, ibrahim = (Tiers.objects.get(type='SALARIE', nom=n) for n in (
@@ -723,7 +825,7 @@ class Command(BaseCommand):
         retard, tardif, oubli, doublon, injustifie = (equipe[i] for i in (1, 3, 5, 7, 9))
         rs.soumettre_demande(demande(lassina, 'NON-JUSTIFIEE', injustifie, injustifie, 'Absent sans prévenir'), rh)
 
-        # -- Pointages : le mois dernier en entier, le mois en cours jusqu'à hier.
+        # -- Pointages : les deux mois écoulés en entier, le mois en cours jusqu'à hier.
         def a(jour, heure, minute):
             return timezone.make_aware(datetime.combine(jour, time(heure, minute)))
 
@@ -734,10 +836,11 @@ class Command(BaseCommand):
                          saisi_par=None if mode == 'BADGE' else salarie.utilisateur)
                 for j in jours if j not in sauf for sens, (h, m) in (('ENTREE', entree), ('SORTIE', sortie))])
         en_conge = {lundi + timedelta(days=i) for i in range(14)}
-        badges(adjoua, equipe + ouvres(equipe_a, ce_mois, veille), (5, 52), (14, 0), 'BADGE', sauf=en_conge)
-        badges(lassina, equipe + ouvres(equipe_a, ce_mois, veille), (5, 54), (14, 0), 'BADGE',
+        avant = ouvres(equipe_a, avant_dernier, mois_dernier - timedelta(days=1))
+        badges(adjoua, avant + equipe + ouvres(equipe_a, ce_mois, veille), (5, 52), (14, 0), 'BADGE', sauf=en_conge)
+        badges(lassina, avant + equipe + ouvres(equipe_a, ce_mois, veille), (5, 54), (14, 0), 'BADGE',
                sauf={retard, tardif, oubli, injustifie})
-        badges(koffi, ouvres(journee, mois_dernier, veille), (7, 21), (16, 30), 'MANUEL')
+        badges(koffi, ouvres(journee, avant_dernier, veille), (7, 21), (16, 30), 'MANUEL')
         for jour, entree, sortie in ((retard, (6, 25), (14, 2)), (tardif, (5, 55), (16, 30)), (oubli, (5, 56), None)):
             rs.pointer(lassina, a(jour, *entree), 'ENTREE', mode='BADGE', identifiant=lassina.badge)
             if sortie:
@@ -745,8 +848,11 @@ class Command(BaseCommand):
         rs.pointer(lassina, a(doublon, 5, 59), 'ENTREE', mode='BADGE', identifiant=lassina.badge)      # badgé deux fois
         rs.recevoir_pointages(pointeuse, [{'id': 'EVT-DEMO-1', 'identifiant': 'B-0999', 'sens': 'ENTREE',
                                            'horodatage': a(equipe[-1], 5, 57).isoformat()}])           # badge inconnu
-        for mois in (mois_dernier, ce_mois):
+        for mois in (avant_dernier, mois_dernier, ce_mois):
             rs.preparer_feuilles(mois)
+        for ancienne in FeuillePointage.objects.filter(mois=avant_dernier).select_related('salarie__responsable'):
+            rs.controler_feuille(ancienne, ancienne.salarie.responsable.utilisateur)     # il y a deux mois : tout est validé
+            rs.valider_feuille(ancienne, rh)
         feuille = lambda salarie: FeuillePointage.objects.get(salarie=salarie, mois=mois_dernier)     # noqa: E731
         rs.controler_feuille(feuille(adjoua), koffi.utilisateur)       # validée : prête pour la paie
         rs.valider_feuille(feuille(adjoua), rh)
@@ -764,6 +870,102 @@ class Command(BaseCommand):
         rs.soumettre_demande(refusee, awa.utilisateur)
         rs.refuser_demande(refusee, directeur.utilisateur, {'motif': 'Pic de collecte : à reporter après la campagne.'})
         demande(koffi, 'CONGE-ANNUEL', prochain + timedelta(days=28), prochain + timedelta(days=41), 'Congé annuel')   # brouillon
+
+    def demo_paie(self, admin, auj):
+        """§ 7.3 et 7.4 : la paie d'il y a deux mois, payée ; celle du mois dernier, en préparation au service RH ; des
+        missions à chaque étape de leur cycle, avec leur avance. Les montants du barème des missions sont des exemples."""
+        from core.models import CompteTresorerie, PieceJointe
+        from frais import services as fs
+        from frais.models import CategorieFrais, DepenseFrais, NoteFrais
+        from rh import missions as ms
+        from rh import paie
+        from rh.models import (Acompte, BaremeMission, CategoriePro, ElementPaie, OrdreMission, PeriodePaie, RubriquePaie,
+                               ajouter_mois)
+        rh, dg, compta = (User.objects.get(username=nom) for nom in ('rh', 'dg', 'compta'))
+        ce_mois = auj.replace(day=1)
+        mois_dernier, avant_dernier = ajouter_mois(ce_mois, -1), ajouter_mois(ce_mois, -2)
+        directeur, awa, serge, nadia, ibrahim, adjoua, lassina = (Tiers.objects.get(type='SALARIE', nom=n) for n in (
+            'Désiré N\'Guessan', 'Awa Koné', 'Serge Aka', 'Nadia Coulibaly', 'Ibrahim Sanogo', 'Adjoua Kouadio', 'Lassina Ouattara'))
+        banque, caisse = (CompteTresorerie.objects.get(code=code) for code in ('BQ-XOF', 'CAISSE'))
+        centre = lambda code: CentreCout.objects.get(code=code)                         # noqa: E731
+        aboisso = ZoneCollecte.objects.get(code='ABOISSO')
+
+        # -- Barème des indemnités de mission : la ligne commune, puis celles des agents de maîtrise et des cadres.
+        maitrise, cadres = (CategoriePro.objects.get(code=code) for code in ('MAITRISE', 'CADRE_SUP'))
+        BaremeMission.objects.bulk_create([
+            BaremeMission(destination='REGION', per_diem=8000, hebergement=12000),
+            BaremeMission(destination='NATIONAL', per_diem=12000, hebergement=20000),
+            BaremeMission(destination='AFRIQUE', per_diem=40000, hebergement=50000),
+            BaremeMission(destination='INTERNATIONAL', per_diem=60000, hebergement=80000),
+            BaremeMission(categorie=maitrise, destination='NATIONAL', per_diem=15000, hebergement=25000),
+            BaremeMission(categorie=maitrise, destination='NATIONAL', duree_min=5, per_diem=12000, hebergement=25000),
+            BaremeMission(categorie=cadres, destination='NATIONAL', per_diem=25000, hebergement=40000),
+            BaremeMission(categorie=cadres, destination='INTERNATIONAL', per_diem=90000, hebergement=110000)])
+
+        def mission(missionnaire, objet, lieux, debut, jours, avance, cc, demandeur, approbateur=None, **champs):
+            m = OrdreMission.objects.create(missionnaire=missionnaire, objet=objet, destination=lieux, date_debut=debut,
+                                            date_fin=debut + timedelta(days=jours - 1), avance_demandee=avance,
+                                            centre_cout=centre(cc), **champs)
+            ms.soumettre(m, demandeur)
+            if approbateur is not None:
+                ms.approuver(m, approbateur)
+            return m
+
+        # -- Éléments de paie propres à un salarié : indemnités permanentes, prime d'un seul mois.
+        rubrique = lambda code: RubriquePaie.objects.get(code=code)                     # noqa: E731
+        for salarie, code, montant, debut, fin in ((directeur, 'PRIM_LOGEMENT', 200000, ajouter_mois(ce_mois, -12), None),
+                                                   (awa, 'PRIM_LOGEMENT', 60000, ajouter_mois(ce_mois, -12), None),
+                                                   (adjoua, 'PRIM_RENDEMENT', 15000, avant_dernier, avant_dernier)):
+            ElementPaie.objects.create(salarie=salarie, rubrique=rubrique(code), montant=montant, mois_debut=debut, mois_fin=fin)
+
+        # -- Il y a deux mois : une tournée de collecte menée à son terme. 130 000 F justifiés pour 80 000 F d'avance.
+        depart = avant_dernier + timedelta(days=9)
+        tournee = mission(awa, 'Tournée de collecte — bassin d\'Aboisso', 'Aboisso, Ayamé, Bianouan', depart, 3, 80000,
+                          'COL-ABOISSO', awa.utilisateur, dg, zone=aboisso, vehicule='VH0001', frais_transport=10000)
+        ms.verser_avance(tournee, compta, {'compte_tresorerie': caisse.pk, 'date': (depart - timedelta(days=1)).isoformat()})
+        note = NoteFrais.objects.create(collaborateur=awa, date=tournee.date_fin, objet='Carburant de la tournée d\'Aboisso',
+                                        mission=tournee, saisie_par=awa.utilisateur, centre_cout=centre('COL-ABOISSO'), zone=aboisso)
+        DepenseFrais.objects.create(note=note, date=tournee.date_fin, categorie=CategorieFrais.objects.get(code='CARBURANT'),
+                                    libelle='Plein de gasoil — station d\'Aboisso', montant=25000, justificatif='Reçu n° 1')
+        PieceJointe.objects.create(objet_type=note._meta.label, objet_id=note.pk, fichier='pieces/demonstration/justificatif.pdf',
+                                   libelle='Reçu de la station', auteur=awa.utilisateur)
+        fs.soumettre(note, awa.utilisateur)
+        fs.approuver(note, dg)
+        fs.comptabiliser(note, compta, {'date': tournee.date_fin.isoformat()})
+        lendemain = (tournee.date_fin + timedelta(days=1)).isoformat()
+        ms.decompter(tournee, compta, {'date': lendemain})
+        ms.regulariser(tournee, compta, {'mode': 'TRESORERIE', 'compte_tresorerie': caisse.pk, 'date': lendemain})
+
+        # -- La paie d'il y a deux mois : préparée, soumise, validée, comptabilisée et payée.
+        soldee = PeriodePaie.objects.create(mois=avant_dernier)
+        paie.preparer(soldee, rh)
+        paie.soumettre(soldee, rh)
+        paie.valider(soldee, dg)
+        paie.comptabiliser(soldee, compta, {})
+        paie.payer(soldee, compta, {'compte_tresorerie': banque.pk, 'date': (mois_dernier + timedelta(days=2)).isoformat(),
+                                    'reference': f'VIR-SALAIRES-{avant_dernier:%Y-%m}'})
+
+        # -- Le mois dernier : une mission écourtée, dont le trop-perçu sera retenu sur la paie ; un acompte versé.
+        depart = mois_dernier + timedelta(days=14)
+        ecourtee = mission(serge, 'Contrôle d\'un chargement au port de San-Pédro', 'San-Pédro', depart, 2, 60000, 'EXPORT',
+                           serge.utilisateur, dg, transport='TRANSPORT_COMMUN', frais_transport=10000)
+        ms.verser_avance(ecourtee, compta, {'compte_tresorerie': caisse.pk, 'date': (depart - timedelta(days=1)).isoformat()})
+        ms.decompter(ecourtee, compta, {'date_retour': depart.isoformat(), 'date': (depart + timedelta(days=1)).isoformat()})
+        ms.regulariser(ecourtee, compta, {'mode': 'PAIE', 'mois': f'{mois_dernier:%Y-%m}'})
+        paie.verser_acompte(Acompte.objects.create(salarie=ibrahim, date=depart, montant=50000, mois=mois_dernier,
+                                                   compte_tresorerie=caisse), compta)
+        paie.preparer(PeriodePaie.objects.create(mois=mois_dernier), rh)       # deux feuilles de pointage restent à valider
+
+        # -- En cours : une tournée terminée à décompter, une avance à verser, une demande à approuver, un acompte à verser.
+        depart = auj - timedelta(days=6)
+        en_cours = mission(awa, 'Tournée de collecte — bassin d\'Aboisso', 'Aboisso, Maféré', depart, 3, 80000, 'COL-ABOISSO',
+                           awa.utilisateur, dg, zone=aboisso, vehicule='VH0001', frais_transport=10000)
+        ms.verser_avance(en_cours, compta, {'compte_tresorerie': caisse.pk, 'date': (depart - timedelta(days=1)).isoformat()})
+        mission(nadia, 'Salon de l\'emploi et de la formation', 'Abidjan', auj + timedelta(days=10), 1, 20000, 'ADMIN', rh, dg,
+                transport='TRANSPORT_COMMUN', frais_transport=10000)
+        mission(ibrahim, 'Convoyage d\'un chargement de fonds de tasse', 'Bianouan', auj + timedelta(days=7), 2, 20000,
+                'COL-ABOISSO', rh, zone_destination='REGION', zone=aboisso, vehicule='VH0001')
+        Acompte.objects.create(salarie=lassina, date=auj, montant=30000, mois=ce_mois, compte_tresorerie=caisse)
 
     def demo_achats(self, admin, mdp, transitaire, auj):
         from achats import services as acs

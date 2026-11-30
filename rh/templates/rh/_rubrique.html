@@ -1,0 +1,10 @@
+{% load kode %}<div class="carte"><h2>Écrire un calcul</h2>
+<p class="note">Un changement de taux, de plafond ou de formule se saisit comme une <strong>nouvelle version</strong>, avec sa date d'effet : elle s'applique aux paies des mois qui commencent à partir de cette date, jamais aux bulletins déjà établis (RG-7.4).
+{% if structures %}Rubrique des structures : {% for st in structures %}{{ st.libelle }}{% if not forloop.last %}, {% endif %}{% endfor %}.{% else %}Cette rubrique n'appartient encore à aucune structure de paie : elle n'est pas calculée.{% endif %}</p>
+<p class="note">Une formule combine des nombres, les données ci-dessous, les opérations + − × ÷, des comparaisons, « a if condition else b » et les fonctions min, max, abs et arrondi. Une base ou une formule peut aussi reprendre le montant d'une rubrique de séquence inférieure.</p>
+<details class="ajout"><summary>Données, totaux et fonctions disponibles</summary>
+<table class="serre"><thead><tr><th>Nom</th><th>Contenu</th></tr></thead>
+{% for nom, libelle in donnees %}<tr><td><code>{{ nom }}</code></td><td>{{ libelle }}</td></tr>{% endfor %}
+{% for nom, libelle in agregats %}<tr><td><code>{{ nom }}</code></td><td>{{ libelle }}</td></tr>{% endfor %}
+{% for nom, libelle in fonctions %}<tr><td><code>{{ nom }}(…)</code></td><td>{{ libelle }}</td></tr>{% endfor %}
+{% for code, libelle in precedentes %}<tr><td><code>{{ code }}</code></td><td>Rubrique « {{ libelle }} »</td></tr>{% endfor %}</table></details></div>

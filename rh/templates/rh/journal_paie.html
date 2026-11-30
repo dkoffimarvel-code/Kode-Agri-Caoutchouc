@@ -1,0 +1,23 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Journal de paie{% endblock %}
+{% block contenu %}
+<div class="entete"><div><h1>Journal de paie{% if periode %} — {{ periode.libelle }}{% endif %}</h1><p class="sous-titre">Rubriques appliquées, avec leur base de calcul et leur montant : l'état de contrôle avant validation.</p></div>
+<div class="actions">{% if periode %}<a class="btn" href="{% url 'detail' 'periodes-paie' periode.pk %}">Paie du mois</a>{% endif %}</div></div>
+{% if not periode %}<p class="note">Aucune paie n'est encore ouverte.</p>{% else %}
+<form class="filtres" method="get"><select name="mois">{% for p in periodes %}<option value="{{ p.mois|date:'Y-m' }}" {% if p.pk == periode.pk %}selected{% endif %}>{{ p.libelle }} — {{ p.get_statut_display }}</option>{% endfor %}</select><button class="btn">Afficher</button></form>
+<div class="kpis"><div class="kpi"><div class="v">{{ bulletins|length }}</div><div class="l">Bulletins</div></div>
+<div class="kpi"><div class="v">{{ totaux.brut|fcfa }}</div><div class="l">Salaires bruts</div></div>
+<div class="kpi"><div class="v">{{ totaux.net_a_payer|fcfa }}</div><div class="l">Net à payer</div></div>
+<div class="kpi"><div class="v">{{ totaux.charges_patronales|fcfa }}</div><div class="l">Charges patronales</div></div></div>
+<h2>Rubriques</h2>
+<div class="tableau"><table><thead><tr><th>Code</th><th>Rubrique</th><th>Catégorie</th><th class="num">Salariés</th><th class="num">Base</th><th class="num">Gains</th><th class="num">Retenues</th><th class="num">Part patronale</th></tr></thead>
+{% for l in rubriques %}<tr><td><a href="{% url 'detail' 'rubriques-paie' l.rubrique.pk %}">{{ l.rubrique.code }}</a></td><td>{{ l.rubrique.libelle }}</td><td>{{ l.rubrique.get_categorie_display }}</td><td class="num">{{ l.salaries }}</td><td class="num">{{ l.base|fcfa }}</td>
+<td class="num">{% if l.rubrique.nature == 'GAIN' %}{{ l.montant|fcfa }}{% endif %}</td><td class="num">{% if l.rubrique.nature == 'RETENUE' %}{{ l.montant|fcfa }}{% endif %}</td><td class="num">{% if l.rubrique.nature == 'PATRONALE' %}{{ l.montant|fcfa }}{% endif %}</td></tr>
+{% empty %}<tr><td colspan="8" class="vide">Aucun bulletin calculé pour ce mois.</td></tr>{% endfor %}
+{% if rubriques %}<tfoot><tr><td colspan="5">Totaux</td><td class="num">{{ totaux.brut|fcfa }}</td><td class="num">{{ totaux.cotisations_salariales|add:totaux.impot|add:totaux.autres_retenues|fcfa }}</td><td class="num">{{ totaux.charges_patronales|fcfa }}</td></tr></tfoot>{% endif %}</table></div>
+<h2>Bulletins</h2>
+<div class="tableau"><table><thead><tr><th>Bulletin</th><th>Salarié</th><th>Poste</th><th class="num">Brut</th><th class="num">Cotisations</th><th class="num">Impôt</th><th class="num">Autres retenues</th><th class="num">Net à payer</th><th class="num">Charges patronales</th></tr></thead>
+{% for b in bulletins %}<tr><td>{% lien b %}</td><td>{{ b.salarie.nom }}</td><td>{{ b.contrat.poste.intitule }}</td><td class="num">{{ b.brut|fcfa }}</td><td class="num">{{ b.cotisations_salariales|fcfa }}</td><td class="num">{{ b.impot|fcfa }}</td><td class="num">{{ b.autres_retenues|fcfa }}</td><td class="num"><strong>{{ b.net_a_payer|fcfa }}</strong></td><td class="num">{{ b.charges_patronales|fcfa }}</td></tr>
+{% empty %}<tr><td colspan="9" class="vide">Aucun bulletin.</td></tr>{% endfor %}
+{% if bulletins %}<tfoot><tr><td colspan="3">Totaux</td><td class="num">{{ totaux.brut|fcfa }}</td><td class="num">{{ totaux.cotisations_salariales|fcfa }}</td><td class="num">{{ totaux.impot|fcfa }}</td><td class="num">{{ totaux.autres_retenues|fcfa }}</td><td class="num">{{ totaux.net_a_payer|fcfa }}</td><td class="num">{{ totaux.charges_patronales|fcfa }}</td></tr></tfoot>{% endif %}</table></div>
+{% endif %}
+{% endblock %}

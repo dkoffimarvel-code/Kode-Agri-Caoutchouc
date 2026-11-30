@@ -1,0 +1,11 @@
+{% load kode %}{% if en_attente %}<div class="carte"><h2>Bulletins en attente</h2>
+<table class="serre"><thead><tr><th>Salarié</th><th>Ce qui retient son bulletin</th></tr></thead>
+{% for nom, motif in en_attente %}<tr><td>{{ nom }}</td><td>{{ motif }}</td></tr>{% endfor %}</table>
+<p class="note">La paie ne se soumet que complète : régularisez ces situations, puis relancez le calcul des bulletins.</p></div>{% endif %}
+<p class="note"><a href="{% url 'rh-journal-paie' %}?mois={{ objet.mois|date:'Y-m' }}">Journal de paie</a> ·
+<a href="{% url 'rh-declarations' %}?mois={{ objet.mois|date:'Y-m' }}">Déclarations sociales et fiscale</a>{% if en_preparation %} ·
+<a href="?controle=1">Contrôler que les bulletins sont à jour</a>{% endif %}</p>
+{% if controle %}<p class="note">{% if perimes %}<span class="badge ko">À revoir</span> Bulletins à recalculer : {{ perimes|join:', ' }} — un élément de leur calcul a changé depuis (acompte, absence, pointage, situation ou paramètre).{% else %}<span class="badge ok">À jour</span> Chaque bulletin correspond à son calcul du jour.{% endif %}</p>{% endif %}
+{% if elements %}<h2>Éléments individuels du mois</h2>
+<div class="tableau"><table class="serre"><thead><tr><th>Salarié</th><th>Rubrique</th><th class="num">Montant</th><th>Précision</th></tr></thead>
+{% for e in elements %}<tr><td>{{ e.salarie.nom }}</td><td><a href="{% url 'detail' 'elements-paie' e.pk %}">{{ e.rubrique.libelle }}</a></td><td class="num">{{ e.montant|fcfa }}</td><td>{{ e.libelle|default:'—' }}</td></tr>{% endfor %}</table></div>{% endif %}

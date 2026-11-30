@@ -1,16 +1,25 @@
-"""Écrans du module 7 : dossier du personnel, temps de travail, congés et absences."""
+"""Écrans du module 7 : dossier du personnel, temps de travail, congés et absences, paie et missions."""
+from django import forms
 from django.urls import reverse
 
 from core.crud import Action, Choix, Lignes, Ressource, a_role, enregistrer, page
-from core.ecrans import BORNE, P, RessourceTiers
-from core.hierarchie import approbateurs, fiche, gestionnaire
-from core.models import Tiers
+from core.ecrans import ADMIN, BORNE, COMPTA, DG, P, RessourceTiers
+from core.hierarchie import approbateurs, approuve_pour, fiche, gestionnaire
+from core.models import CompteTresorerie, Tiers
 from frais import services as fs
+from . import missions as ms
+from . import paie
 from . import services as s
-from .models import (BaremeMaladie, CategoriePro, Contrat, DemandeAbsence, FeuillePointage, Horaire, JourFerie, Pointage, Poste,
-                     TerminalPointage, TypeAbsence, avec_totaux)
+from .formules import AGREGATS, DONNEES_PAIE, FONCTIONS_PAIE
+from .models import (Acompte, BaremeImpot, BaremeMaladie, BaremeMission, Bulletin, CategoriePro, Contrat, DemandeAbsence,
+                     ElementPaie, FeuillePointage, Horaire, JourFerie, OrdreMission, PeriodePaie, Pointage, Poste, RubriquePaie,
+                     StructurePaie, TerminalPointage, TypeAbsence, ajouter_mois, avec_totaux, avec_totaux_de_paie,
+                     mois_en_lettres)
 
 G = 'Ressources humaines'
+GP = 'Paie et missions'
+COMPTABLES = [COMPTA, ADMIN]
+DIRECTION = [DG, ADMIN]
 
 
 def _salaries():
@@ -50,6 +59,8 @@ class Employes(RessourceTiers):
                                                                   'statut')),
               Lignes('Congés et absences', 'demandes_absence', ('numero', 'type_absence', 'date_debut', 'date_fin', 'jours',
                                                                 'statut')),
+              Lignes('Bulletins de paie', 'bulletins', ('numero', 'periode', 'brut', 'net_a_payer', 'statut')),
+              Lignes('Missions', 'missions', ('numero', 'objet', 'date_debut', 'date_fin', 'avance_versee', 'statut')),
               Lignes('Notes de frais', 'notes_frais', ('numero', 'date', 'objet', 'total', 'statut'))]
     actions = [
         Action('pin', 'Code PIN de pointage', s.definir_pin, champs=[('pin', 'Nouveau code — 4 à 8 chiffres', 'password', True)]),
@@ -101,10 +112,10 @@ class Contrats(RessourceRH):
     recherche = ('numero', 'salarie__nom', 'salarie__code', 'poste__intitule')
     filtres = ('statut', 'type', 'poste', 'usine')
     champs = ['salarie', 'type', 'date_debut', 'date_fin', 'poste', 'usine', 'centre_cout', 'zone', 'horaire', 'mode_remuneration',
-              'salaire_base', 'fin_essai', 'essai_renouvele']
+              'salaire_base', 'structure', 'fin_essai', 'essai_renouvele']
     sections = [('Contrat', ['numero', 'salarie', 'type', 'date_debut', 'date_fin', 'statut', 'motif_fin', 'precedent']),
                 ('Poste et affectation', ['poste', 'poste__categorie', 'usine', 'centre_cout', 'zone', 'horaire']),
-                ('Rémunération', ['mode_remuneration', 'salaire_base']),
+                ('Rémunération', ['mode_remuneration', 'salaire_base', 'structure']),
                 ('Période d\'essai', ['fin_essai', 'essai_renouvele', 'essai_maximal'])]
     lignes = [Lignes('Avenants', 'avenants', ('numero', 'date_debut', 'poste', 'horaire', 'salaire_base', 'statut'))]
     actions = [
@@ -297,7 +308,402 @@ class Demandes(RessourceTemps):
                 if obj.salarie.responsable_id and s.encadre(request.user) and obj.salarie.utilisateur_id != request.user.pk else []}
 
 
+# ---------------------------------------------------------------- Paie (§ 7.3)
+
+def _comptes_de_paiement():
+    return [(c.pk, str(c)) for c in CompteTresorerie.objects.filter(actif=True, devise='XOF')]
+
+
+def _mois(form, *champs):
+    """Un mois de paie se choisit comme tel (AAAA-MM) ; il est gardé à son premier jour."""
+    for nom in champs:
+        champ = form.fields[nom]
+        champ.widget = forms.DateInput(attrs={'type': 'month', 'placeholder': 'AAAA-MM'}, format='%Y-%m')
+        champ.widget.is_required = champ.required
+        champ.input_formats = ['%Y-%m', '%Y-%m-%d']
+
+
+def _salaries_actifs(form, champ='salarie'):
+    form.fields[champ].queryset = Tiers.objects.filter(type='SALARIE', actif=True)
+
+
+class RessourcePaie(Ressource):
+    """La paie : préparée au service RH, validée par la direction, écrite et payée par la comptabilité."""
+    groupe = GP
+
+    def peut_agir(self, user):
+        return gestionnaire(user)
+
+    def peut_voir(self, user):
+        return paie.voit_la_paie(user)
+
+
+@enregistrer
+class Periodes(RessourcePaie):
+    """Écran 7.3 — paie du mois : calcul des bulletins, soumission, validation, comptabilisation et paiement."""
+    modele = PeriodePaie
+    slug = 'periodes-paie'
+    titre = 'Paies du mois'
+    colonnes = ('libelle', 'statut', 'effectif', 'brut', 'net_a_payer', 'charges_patronales', 'cout_total')
+    filtres = ('statut',)
+    champs = ['mois']
+    sections = [('Paie du mois', ['libelle', 'statut', 'valide_par', 'ecriture', 'date_paiement', 'compte_tresorerie']),
+                ('Totaux', ['effectif', 'brut', 'net_a_payer', 'charges_patronales', 'cout_total'])]
+    lignes = [Lignes('Bulletins', 'bulletins', ('numero', 'salarie__nom', 'brut', 'cotisations_salariales', 'impot',
+                                                'autres_retenues', 'net_a_payer', 'charges_patronales', 'statut'))]
+    actions = [
+        Action('preparer', 'Calculer les bulletins', paie.preparer, lambda p: p.statut == 'OUVERTE', style='primaire'),
+        Action('soumettre', 'Soumettre à la direction', paie.soumettre, lambda p: p.statut == 'OUVERTE',
+               confirmer='Soumettre cette paie à la direction ? Ses bulletins ne se recalculeront plus sans son renvoi.'),
+        Action('valider', 'Valider la paie', paie.valider, lambda p: p.statut == 'SOUMISE', style='primaire', roles=DIRECTION,
+               confirmer='Valider cette paie ? Ses bulletins seront figés.'),
+        Action('rouvrir', 'Renvoyer en préparation', paie.rouvrir, lambda p: p.statut in ('SOUMISE', 'VALIDEE'),
+               confirmer='Renvoyer cette paie en préparation ? Elle devra être soumise et validée à nouveau.'),
+        Action('comptabiliser', 'Comptabiliser', paie.comptabiliser, lambda p: p.statut == 'VALIDEE', style='primaire',
+               roles=COMPTABLES, champs=[('date', 'Date comptable (vide : dernier jour du mois)', 'date', False)]),
+        Action('payer', 'Payer les salaires', paie.payer, lambda p: p.statut == 'COMPTABILISEE', style='primaire', roles=COMPTABLES,
+               champs=[('compte_tresorerie', 'Payés par', Choix(_comptes_de_paiement), True),
+                       ('date', 'Date du paiement', 'date', True), ('reference', 'Référence (ordre de virement…)', 'text', False)]),
+    ]
+    suppression = True
+    gabarit = 'rh/_periode.html'
+
+    def queryset(self, request):                    # les totaux de chaque paie sont lus avec la liste, en une fois
+        return avec_totaux_de_paie(PeriodePaie.objects.select_related('valide_par', 'ecriture', 'compte_tresorerie')) \
+            .order_by('-mois')                      # une requête agrégée oublie l'ordre par défaut du modèle
+
+    def modifiable(self, obj):                      # tant qu'aucun bulletin n'y est calculé, le mois se corrige
+        return obj.statut == 'OUVERTE' and not obj.bulletins.exists()
+
+    def autorise(self, action, obj, user):
+        if action.code in ('preparer', 'soumettre'):
+            return gestionnaire(user)
+        if action.code == 'rouvrir':                # soumise : le service RH la reprend ; validée : la direction seule
+            return a_role(user, DIRECTION) or (obj.statut == 'SOUMISE' and gestionnaire(user))
+        return True
+
+    def initial(self, request):                     # le mois écoulé, tant que sa paie n'est pas ouverte
+        ce_mois = s.aujourd_hui().replace(day=1)
+        dernier = ajouter_mois(ce_mois, -1)
+        return {'mois': ce_mois if PeriodePaie.objects.filter(mois=dernier).exists() else dernier}
+
+    def formulaire(self, form, request, obj):
+        _mois(form, 'mois')
+
+    def contexte(self, obj, request):
+        en_preparation = obj.statut in PeriodePaie.EN_PREPARATION
+        controle = en_preparation and 'controle' in request.GET      # recalculer chaque bulletin coûte : à la demande
+        return {'en_attente': paie.en_attente(obj) if obj.statut == 'OUVERTE' else [],
+                'controle': controle, 'perimes': paie.perimes(obj) if controle else [], 'en_preparation': en_preparation,
+                # Des montants individuels : pour le service RH et la direction, pas pour la comptabilité.
+                'elements': paie.elements_du_mois(obj.mois) if gestionnaire(request.user) or a_role(request.user, [DG]) else []}
+
+
+def _recalculer(bulletin, user=None, data=None):
+    bulletin = paie.calculer(bulletin.periode, bulletin.salarie, user)
+    return f'Bulletin {bulletin.numero} recalculé : {s.fcfa(bulletin.net_a_payer)} FCFA nets à payer.'
+
+
+@enregistrer
+class Bulletins(Ressource):
+    """Écran 7.3 — bulletin de paie : rubriques appliquées avec leur base, cascade du brut au net, données du mois."""
+    modele = Bulletin
+    slug = 'bulletins'
+    groupe = GP
+    colonnes = ('numero', 'periode', 'salarie', 'brut', 'cotisations_salariales', 'impot', 'autres_retenues', 'net_a_payer', 'statut')
+    recherche = ('numero', 'salarie__nom', 'salarie__code')
+    filtres = ('periode', 'contrat__usine', 'statut')
+    totaux = ('brut', 'net_a_payer', 'charges_patronales')
+    creation = False
+    sections = [('Bulletin', ['numero', 'periode', 'salarie', 'contrat', 'contrat__poste', 'contrat__usine', 'structure', 'statut']),
+                ('Du brut au net', ['brut', 'brut_cotisable', 'cotisations_salariales', 'brut_imposable', 'net_imposable', 'impot',
+                                    'autres_retenues', 'net_a_payer']),
+                ('Coût pour l\'employeur', ['charges_patronales', 'cout_total'])]
+    lignes = [Lignes('Rubriques appliquées', 'lignes', ('rubrique__code', 'libelle', 'base', 'taux', 'gain', 'retenue',
+                                                        'part_patronale'))]
+    actions = [Action('recalculer', 'Recalculer', _recalculer, lambda b: b.periode.statut == 'OUVERTE')]
+    gabarit = 'rh/_bulletin.html'
+
+    def peut_agir(self, user):
+        return gestionnaire(user)
+
+    def peut_voir(self, user):                      # ce que chacun y voit est filtré bulletin par bulletin (queryset)
+        return gestionnaire(user) or a_role(user, [DG]) or fiche(user) is not None
+
+    def queryset(self, request):
+        return paie.bulletins_visibles(request.user).select_related('periode', 'salarie', 'contrat__poste', 'contrat__usine',
+                                                                    'structure')
+
+    def autorise(self, action, obj, user):
+        return gestionnaire(user)
+
+    def liens(self, obj):
+        return [('Bulletin à imprimer', reverse('rh-bulletin', args=[obj.pk]))]
+
+    def contexte(self, obj, request):
+        return {'donnees': paie.donnees_lisibles(obj)}
+
+
+@enregistrer
+class Elements(RessourcePaie):
+    """§ 7.3.1 — éléments propres à un salarié : indemnité permanente, prime d'un mois, saisie-arrêt, rappel de salaire."""
+    modele = ElementPaie
+    slug = 'elements-paie'
+    titre = 'Éléments de paie individuels'
+    colonnes = ('salarie', 'rubrique', 'montant', 'periode', 'libelle')
+    recherche = ('salarie__nom', 'salarie__code', 'rubrique__code', 'rubrique__libelle', 'libelle')
+    filtres = ('rubrique',)
+    champs = ['salarie', 'rubrique', 'montant', 'mois_debut', 'mois_fin', 'libelle']
+    sections = [('Élément de paie', ['salarie', 'rubrique', 'montant', 'periode', 'libelle', 'origine'])]
+    suppression = True
+
+    def peut_voir(self, user):                      # des montants individuels : ni la comptabilité ni les autres profils
+        return gestionnaire(user) or a_role(user, [DG])
+
+    def queryset(self, request):
+        return ElementPaie.objects.select_related('salarie', 'rubrique')
+
+    def modifiable(self, obj):                      # l'acompte ou la mission qui l'a inscrit le tient à jour
+        return obj.origine() is None
+
+    def initial(self, request):
+        return {'mois_debut': s.aujourd_hui().replace(day=1), **super().initial(request)}
+
+    def formulaire(self, form, request, obj):
+        _salaries_actifs(form)
+        form.fields['rubrique'].queryset = paie.rubriques_saisies()
+        _mois(form, 'mois_debut', 'mois_fin')
+
+
+@enregistrer
+class Acomptes(RessourcePaie):
+    """§ 7.3.1 — acompte sur salaire : demandé au service RH, versé par la comptabilité, retenu sur la paie du mois."""
+    modele = Acompte
+    slug = 'acomptes'
+    colonnes = ('numero', 'date', 'salarie', 'montant', 'paie', 'compte_tresorerie', 'statut')
+    recherche = ('numero', 'salarie__nom', 'salarie__code')
+    filtres = ('statut',)
+    periode = 'date'
+    totaux = ('montant',)
+    champs = ['salarie', 'date', 'montant', 'mois', 'compte_tresorerie']
+    sections = [('Acompte sur salaire', ['numero', 'salarie', 'date', 'montant', 'paie', 'compte_tresorerie', 'statut', 'element'])]
+    actions = [Action('verser', 'Verser l\'acompte', paie.verser_acompte, lambda a: a.statut == 'BROUILLON', style='primaire',
+                      roles=COMPTABLES, confirmer='Verser cet acompte ? Le décaissement sera comptabilisé.')]
+    suppression = True
+
+    def peut_agir(self, user):
+        return gestionnaire(user) or a_role(user, COMPTABLES)
+
+    def peut_voir(self, user):                      # la direction n'y intervient pas
+        return self.peut_agir(user)
+
+    def queryset(self, request):
+        return Acompte.objects.select_related('salarie', 'compte_tresorerie')
+
+    def modifiable(self, obj):
+        return obj.statut == 'BROUILLON'
+
+    def initial(self, request):
+        jour = s.aujourd_hui()
+        return {'date': jour, 'mois': jour.replace(day=1), **super().initial(request)}
+
+    def formulaire(self, form, request, obj):
+        _salaries_actifs(form)
+        form.fields['compte_tresorerie'].queryset = CompteTresorerie.objects.filter(actif=True, devise='XOF')
+        _mois(form, 'mois')
+
+
+# ---------------------------------------------------------------- Missions (§ 7.4)
+
+@enregistrer
+class Missions(Ressource):
+    """Écran 7.4 — ordre de mission : autorisation préalable, avance, décompte au retour et régularisation (RG-7.5)."""
+    modele = OrdreMission
+    slug = 'missions'
+    groupe = GP
+    colonnes = ('numero', 'missionnaire', 'objet', 'destination', 'date_debut', 'date_fin', 'avance_versee', 'solde', 'statut')
+    recherche = ('numero', 'objet', 'destination', 'missionnaire__nom', 'missionnaire__code')
+    filtres = ('statut', 'zone_destination')
+    periode = 'date_debut'
+    champs = ['missionnaire', 'objet', 'destination', 'zone_destination', 'itineraire', 'date_debut', 'date_fin', 'transport',
+              'vehicule', 'frais_transport', 'avance_demandee', 'centre_cout', 'zone', 'campagne']
+    sections = [('Ordre de mission', ['numero', 'missionnaire', 'objet', 'destination', 'zone_destination', 'itineraire', 'statut',
+                                      'motif_refus']),
+                ('Période et transport', ['date_debut', 'date_fin', 'date_retour', 'transport', 'vehicule']),
+                ('Imputation analytique', ['centre_cout', 'zone', 'campagne']),
+                ('Suivi', ['saisie_par', 'approbateur'])]
+    lignes = [Lignes('Notes de frais rattachées', 'notes_frais', ('numero', 'date', 'objet', 'total', 'statut'))]
+    actions = [
+        Action('soumettre', 'Demander la mission', ms.soumettre, lambda m: m.statut == 'BROUILLON', style='primaire'),
+        Action('approuver', 'Approuver', ms.approuver, lambda m: m.statut == 'SOUMIS', style='primaire'),
+        Action('refuser', 'Refuser', ms.refuser, lambda m: m.statut == 'SOUMIS', style='danger',
+               champs=[('motif', 'Motif du refus', 'text', True)]),
+        Action('avance', 'Verser l\'avance', ms.verser_avance,
+               lambda m: m.statut == 'APPROUVE' and m.avance_demandee > 0 and not m.avance_versee, style='primaire', roles=COMPTABLES,
+               champs=[('compte_tresorerie', 'Versée par', Choix(_comptes_de_paiement), True),
+                       ('date', 'Date du versement (vide : aujourd\'hui)', 'date', False),
+                       ('montant', 'Montant (vide : l\'avance demandée)', 'number', False)]),
+        Action('decompter', 'Établir le décompte', ms.decompter, lambda m: m.statut == 'APPROUVE', style='primaire', roles=COMPTABLES,
+               champs=[('date_retour', 'Retour effectif (vide : le retour prévu)', 'date', False),
+                       ('date', 'Date comptable (vide : aujourd\'hui)', 'date', False)]),
+        Action('regulariser', 'Régulariser l\'avance', ms.regulariser, lambda m: m.statut == 'DECOMPTE' and m.element_id is None,
+               style='primaire', roles=COMPTABLES,
+               champs=[('mode', 'Mode', [('TRESORERIE', 'Par la caisse ou la banque'), ('PAIE', 'Sur la paie d\'un mois')], True),
+                       ('compte_tresorerie', 'Caisse ou banque', Choix(_comptes_de_paiement), False),
+                       ('date', 'Date du mouvement (vide : aujourd\'hui)', 'date', False),
+                       ('mois', 'Mois de paie', 'month', False)]),
+        Action('annuler', 'Annuler', ms.annuler, lambda m: m.statut in ('SOUMIS', 'APPROUVE') and not m.avance_versee,
+               confirmer='Annuler cet ordre de mission ?'),
+        Action('rembourser', 'Annuler et faire rembourser l\'avance', ms.annuler,
+               lambda m: m.statut == 'APPROUVE' and m.avance_versee > 0, style='danger', roles=COMPTABLES,
+               champs=[('compte_tresorerie', 'Avance encaissée par', Choix(_comptes_de_paiement), True),
+                       ('date', 'Date du remboursement (vide : aujourd\'hui)', 'date', False)]),
+    ]
+    suppression = True
+    pieces = True
+    gabarit = 'rh/_mission.html'
+
+    def peut_agir(self, user):                      # demander une mission : avoir une fiche, ou saisir pour les salariés
+        return fiche(user) is not None or gestionnaire(user)
+
+    def peut_voir(self, user):                      # ce que chacun y voit est filtré mission par mission (queryset)
+        return self.peut_agir(user) or ms.voit_les_avances(user)
+
+    def queryset(self, request):
+        return ms.missions_visibles(request.user).select_related('missionnaire', 'element__rubrique')
+
+    def modifiable(self, obj):
+        return obj.statut == 'BROUILLON'
+
+    def autorise(self, action, obj, user):
+        if action.code in ('soumettre', 'annuler'):
+            return not obj.avance_versee and (obj.missionnaire.utilisateur_id == user.pk or gestionnaire(user))
+        if action.code in ('approuver', 'refuser'):
+            return approuve_pour(obj.missionnaire, user)
+        return True                                 # avance, décompte, régularisation : les rôles de la comptabilité
+
+    def initial(self, request):
+        moi, jour = fiche(request.user), s.aujourd_hui()
+        return {'date_debut': jour, 'date_fin': jour, **({'missionnaire': moi.pk} if moi else {}), **super().initial(request)}
+
+    def formulaire(self, form, request, obj):
+        salaries = Tiers.objects.filter(type='SALARIE', actif=True)
+        form.fields['missionnaire'].queryset = salaries if gestionnaire(request.user) else salaries.filter(utilisateur=request.user)
+        for champ in ('centre_cout', 'zone'):
+            form.fields[champ].queryset = form.fields[champ].queryset.filter(actif=True)
+
+    def liens(self, obj):
+        if obj.statut != 'APPROUVE':
+            return []
+        return [('Saisir une note de frais de la mission',
+                 reverse('creer', args=['notes-frais']) + f'?collaborateur={obj.missionnaire_id}&mission={obj.pk}')]
+
+    def contexte(self, obj, request):
+        per_diem, hebergement = obj.per_diem, obj.hebergement
+        if obj.statut == 'BROUILLON':               # pas encore demandée : le barème du jour, à titre indicatif
+            per_diem, hebergement = ms.bareme_pour(obj.missionnaire, obj.zone_destination, obj.jours(obj.date_fin), obj.date_debut)
+        jours, nuits = obj.jours(obj.date_fin), obj.nuits(obj.date_fin)
+        attendus = None
+        if obj.statut == 'SOUMIS':
+            attendus = ', '.join(u.get_full_name() or u.username for u in approbateurs(obj.missionnaire)) or 'la direction'
+        return {'per_diem': per_diem, 'hebergement': hebergement, 'jours': jours, 'nuits': nuits,
+                'prevues': per_diem * jours + hebergement * nuits + obj.frais_transport, 'attendus': attendus,
+                'solde': obj.solde(), 'complement': -obj.solde(),
+                'paie_prevue': mois_en_lettres(obj.element.mois_debut) if obj.element_id else ''}
+
+
 # ---------------------------------------------------------------- Paramétrage
+
+class ParametragePaie(Ressource):
+    """Paramétrage de la paie et des missions : tenu par le service RH, consulté par la comptabilité et la direction."""
+    groupe = P
+
+    def peut_agir(self, user):
+        return gestionnaire(user)
+
+    def peut_voir(self, user):
+        return paie.voit_la_paie(user)
+
+    def autorise(self, action, obj, user):
+        return gestionnaire(user)
+
+
+@enregistrer
+class Rubriques(ParametragePaie):
+    """§ 7.3.1 et 7.3.2 — rubriques de paie ; leur mode de calcul vit dans des versions datées (RG-7.4)."""
+    modele = RubriquePaie
+    slug = 'rubriques-paie'
+    colonnes = ('sequence', 'code', 'libelle', 'nature', 'categorie', 'calcul', 'actif')
+    recherche = ('code', 'libelle')
+    filtres = ('nature', 'categorie', 'actif')
+    champs = ['code', 'libelle', 'nature', 'categorie', 'sequence', 'soumis_cotisations', 'soumis_impot', 'affichage',
+              'compte_charge', 'compte_tiers', 'par_salarie', 'actif']
+    sections = [('Rubrique', ['code', 'libelle', 'nature', 'categorie', 'sequence', 'calcul', 'actif']),
+                ('Assujettissement et affichage', ['soumis_cotisations', 'soumis_impot', 'affichage']),
+                ('Comptabilisation', ['compte_charge', 'compte_tiers', 'par_salarie'])]
+    lignes = [Lignes('Versions — mode de calcul par date d\'effet', 'versions',
+                     ('date_effet', 'mode', 'montant', 'taux', 'base', 'plafond', 'formule'),
+                     champs=['date_effet', 'mode', 'montant', 'taux', 'base', 'plafond', 'formule'])]
+    gabarit = 'rh/_rubrique.html'
+
+    def queryset(self, request):
+        return RubriquePaie.objects.prefetch_related('versions')
+
+    def contexte(self, obj, request):
+        precedentes = RubriquePaie.objects.filter(sequence__lt=obj.sequence).values_list('code', 'libelle')
+        return {'donnees': DONNEES_PAIE.items(), 'agregats': AGREGATS.items(), 'fonctions': FONCTIONS_PAIE.items(),
+                'precedentes': precedentes, 'structures': obj.structures.all()}
+
+
+@enregistrer
+class Structures(ParametragePaie):
+    """§ 7.3.2 — structures de paie : les rubriques appliquées à une catégorie de collaborateurs."""
+    modele = StructurePaie
+    slug = 'structures-paie'
+    colonnes = ('code', 'libelle', 'mode', 'par_defaut', 'actif')
+    champs = ['code', 'libelle', 'mode', 'par_defaut', 'rubriques', 'actif']
+    sections = [('Structure de paie', ['code', 'libelle', 'mode', 'par_defaut', 'actif'])]
+    lignes = [Lignes('Rubriques, dans l\'ordre du calcul', 'rubriques', ('sequence', 'code', 'libelle', 'nature', 'calcul'))]
+
+    def formulaire(self, form, request, obj):
+        form.fields['rubriques'].widget.attrs['size'] = 16
+        form.fields['rubriques'].queryset = RubriquePaie.objects.filter(actif=True)
+
+
+def _libre(bareme):
+    return not bareme.utilise()
+
+
+@enregistrer
+class BaremesImpot(ParametragePaie):
+    """§ 7.3.3 — barème de l'impôt sur les traitements et salaires et réduction pour charges de famille, par date d'effet."""
+    modele = BaremeImpot
+    slug = 'baremes-impot'
+    colonnes = ('date_effet', 'libelle', 'utilise')
+    champs = ['date_effet', 'libelle']
+    sections = [('Barème', ['libelle', 'date_effet', 'utilise'])]
+    lignes = [Lignes('Tranches mensuelles', 'tranches', ('plancher', 'taux'), champs=['plancher', 'taux'], editable=_libre),
+              Lignes('Réduction d\'impôt pour charges de famille', 'reductions', ('parts', 'montant'), champs=['parts', 'montant'],
+                     editable=_libre)]
+    actions = [Action('dupliquer', 'Préparer le barème suivant', paie.dupliquer_bareme,
+                      champs=[('date', 'Date d\'effet', 'date', True), ('libelle', 'Libellé — la loi de finances', 'text', True)])]
+    suppression = True
+    gabarit = 'rh/_bareme.html'
+
+    def modifiable(self, obj):
+        return _libre(obj)
+
+
+@enregistrer
+class BaremeMissions(ParametragePaie):
+    """§ 7.4.2 — barème des indemnités de mission selon la catégorie, la destination et la durée."""
+    modele = BaremeMission
+    slug = 'bareme-missions'
+    colonnes = ('destination', 'categorie', 'duree_min', 'per_diem', 'hebergement')
+    filtres = ('destination', 'categorie')
+    champs = ['destination', 'categorie', 'duree_min', 'per_diem', 'hebergement']
+    suppression = True
+
 
 @enregistrer
 class Postes(RessourceRH):
@@ -395,3 +801,8 @@ page(G, 'Soldes de congés', 'rh-soldes', s.encadre)
 page(G, 'Calendrier de présence', 'rh-calendrier', s.encadre)
 page(G, 'Registre des absences', 'rh-registre', gestionnaire)
 page(G, 'Borne de pointage', 'rh-borne', lambda u: gestionnaire(u) or a_role(u, [BORNE]))
+page(GP, 'Journal de paie', 'rh-journal-paie', paie.voit_la_paie)
+page(GP, 'Déclarations sociales et fiscale', 'rh-declarations', paie.voit_la_paie)
+page(GP, 'Masse salariale', 'rh-masse-salariale', paie.voit_les_couts)
+page(GP, 'Suivi des avances de mission', 'rh-avances-missions', ms.voit_les_avances)
+page(GP, 'Coût des missions', 'rh-cout-missions', paie.voit_les_couts)

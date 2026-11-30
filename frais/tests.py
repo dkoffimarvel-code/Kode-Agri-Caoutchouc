@@ -670,16 +670,23 @@ class Ecrans(TestCase):
                           self.client.get('/e/collaborateurs/').status_code), (200, 404, 403))
         self.connecter('rh')                                             # le service RH voit tout
         self.assertEqual(self.client.get('/e/collaborateurs/').context['page_obj'].paginator.count, 9)
-        self.assertEqual(self.client.get('/e/notes-frais/').context['page_obj'].paginator.count, 6)
+        self.assertEqual(self.client.get('/e/notes-frais/').context['page_obj'].paginator.count, 7)
         # La fiche tient le compte du collaborateur (§ 8.5) : ce qui lui reste dû et ses écritures, lettrées une fois payées.
+        # Sur le compte des frais : la note de Serge reste due ; Awa a été remboursée de sa tournée, et les frais de sa
+        # mission ont été imputés sur son avance.
+        def frais(contexte):
+            return [l for l in contexte['ecritures'] if l.compte.numero == '4286']
         fiches = {nom: self.client.get(f'/e/collaborateurs/{Tiers.objects.get(nom=nom).pk}/').context
                   for nom in ('Serge Aka', 'Awa Koné')}
-        self.assertEqual({nom: (c['du'], len(c['ecritures']), all(l.lettrage for l in c['ecritures'])) for nom, c in fiches.items()},
-                         {'Serge Aka': (82000, 1, False), 'Awa Koné': (0, 2, True)})
+        self.assertEqual({nom: (c['du'], len(frais(c)), all(l.lettrage for l in frais(c))) for nom, c in fiches.items()},
+                         {'Serge Aka': (82000, 1, False), 'Awa Koné': (0, 4, True)})
+        # Le même compte réunit salaires, avances de mission et acomptes : celui d'Awa porte l'avance de sa tournée en cours.
+        en_cours = [l for l in fiches['Awa Koné']['ecritures'] if not l.lettrage]
+        self.assertEqual([(l.compte.numero, l.debit) for l in en_cours], [('4211', 80000)])
 
     def test_le_controle_de_gestion_corrige_l_imputation_d_une_note_comptabilisee(self):
         self.connecter('controle')
-        n = self.note('REMBOURSEE')                                      # la tournée d'Awa, imputée à la collecte
+        n = self.note('REMBOURSEE', mission__isnull=True)                # la tournée d'Awa, imputée à la collecte
         plein = n.depenses.get(categorie__code='CARBURANT')
         admin = CentreCout.objects.get(code='ADMIN')
         self.client.post(f'/e/notes-frais/{n.pk}/lignes/depenses/{plein.pk}/action/imputer/', {'centre_cout': admin.pk})

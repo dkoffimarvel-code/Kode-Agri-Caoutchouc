@@ -12,13 +12,13 @@ planteur au conteneur embarqué et à sa traduction comptable :
 | Module 4 — Production et qualité | OF de mélange, de production et d'essai, paniers, colis sérialisés de 1 260 kg, consommation au DRC de référence et magasin « Écart DRC », laboratoire et classement TSR10 / TSR20 / OFFSPECS, déclassement, reconditionnement, clôture et coût de revient, contrôles qualité |
 | Module 5 — Logistique et vente | Contrats Spot / Long terme, sous-contrats, ordres de voyage et conteneurs, empotage, contrôle à libération, bon d'expédition, transfert au port, départ navire, DUS et parafiscalité, facture export, clôture documentaire |
 | Module 6 — Notes de frais | Fiches des collaborateurs avec leur hiérarchie, catégories de dépenses rattachées à un compte de charge, saisie de la note et de ses justificatifs, soumission, approbation par le responsable hiérarchique, refus motivé, comptabilisation de la charge, de la TVA récupérable et de la dette envers le salarié, imputation analytique par centre de coûts, zone ou campagne, correction d'imputation propagée, remboursement groupé par collaborateur, confidentialité des données RH |
-| Module 7 — Ressources humaines (première livraison) | Fiche employé et contrats de travail avec avenants (poste, site, compte analytique, horaire théorique, rémunération, période d'essai), pointage dans KODE, à une borne en mode kiosque ou reçu d'un logiciel de pointage par une interface (API), feuilles de pointage rapprochées de l'horaire théorique (retards, départs anticipés, heures supplémentaires, oublis), arbitrage des anomalies, contrôle puis validation avant la paie, types de congé, de permission et d'absence paramétrables, acquisition mensuelle et soldes de congés, demandes avec leur circuit de validation (responsable hiérarchique puis service RH), barème de maintien du salaire en maladie, calendrier des jours fériés, calendrier de présence, registre des absences, espace personnel du collaborateur |
+| Module 7 — Ressources humaines (personnel, temps, paie et missions) | Fiche employé et contrats de travail avec avenants (poste, site, compte analytique, horaire théorique, rémunération, période d'essai), pointage dans KODE, à une borne en mode kiosque ou reçu d'un logiciel de pointage par une interface (API), feuilles de pointage rapprochées de l'horaire théorique (retards, départs anticipés, heures supplémentaires, oublis), arbitrage des anomalies, contrôle puis validation avant la paie, types de congé, de permission et d'absence paramétrables, acquisition mensuelle et soldes de congés, demandes avec leur circuit de validation (responsable hiérarchique puis service RH), barème de maintien du salaire en maladie, calendrier des jours fériés, calendrier de présence, registre des absences, espace personnel du collaborateur ; **paie** : rubriques de gain, de retenue et de charge patronale dont le calcul (montant fixe, pourcentage d'une base plafonnée, formule) vit dans des versions datées, structures de paie au mois et à l'heure, cotisations CNPS et barème de l'ITS paramétrables, éléments individuels et acomptes, paie du mois calculée par le service RH, soumise puis validée par la direction, comptabilisée avec son imputation analytique et payée, bulletin imprimable, journal de paie, déclarations sociales et fiscale, masse salariale ; **missions** : ordre de mission, barème des indemnités, approbation hiérarchique, avance, décompte au retour avec les notes de frais rattachées, régularisation par la trésorerie ou par la paie, suivi des avances et coût des missions |
 | Module 8 — Comptabilité et finance | Écritures automatiques dont le journal et les comptes se paramètrent tous (règles de comptabilisation, positions fiscales, compte de tiers par fiche), compte d'attente « biens reçus non facturés », facture fournisseur sur réception avec rapprochement à trois niveaux, factures clients de vente locale avec TVA collectée, règlements et encaissements avec écarts de change, comptes de caisse et de banque, rapprochement bancaire avec un format de relevé par banque, planning de trésorerie mensuel et hebdomadaire, position de change, régularisations avec extourne automatique, abonnements, charges à répartir, provisions, verrou de période, balance générale, grand livre, balance âgée clients |
 | Module 9 — Contrôle de gestion | Journal analytique alimenté par tous les modules (activité, grade, campagne, site, zone de collecte), routine d'import et réconciliation avec la comptabilité générale, correction des affectations, unités d'œuvre et répartition mensuelle des charges indirectes par compte général, cascade du coût de revient FOB et du coût complet, compte de résultat de gestion (mois, cumul, budget, exercice précédent), reporting des coûts par grade, site et zone, coûts standards et écarts, budget en deux couches (maquette depuis les réalisés, import Excel, validation en deux temps, verrouillage, révisions), suivi budget / réalisé avec écarts sur quantité et sur prix, bons à budgétiser CAPEX, indicateurs clés et alertes, tableau de trésorerie glissant sur treize semaines, business plan et scénarios |
 
-Restent à développer : la suite du module 7 (paie, missions, recrutement, formation et carrière) et les modules 10
-et 11. Dans le module 9, la paie, la maintenance et le parc automobile alimenteront le journal analytique à leur
-arrivée, par le même mécanisme que les modules existants.
+Restent à développer : la fin du module 7 (recrutement, formation et carrière) et les modules 10 et 11. Dans le
+module 9, la paie et les missions alimentent désormais le journal analytique ; la maintenance et le parc automobile
+le feront à leur arrivée, par le même mécanisme que les modules existants.
 
 ## Démarrage
 
@@ -59,6 +59,14 @@ congé, est validée ; celle de Koffi est contrôlée et attend le service RH ; 
 et un badge en double à arbitrer. Côté congés : une demande de `logistique` attend la validation de `rh`, une
 permission saisie pour le chauffeur attend `collecte`, un congé de `collecte` a été refusé, `production` a un brouillon.
 Toutes ces dates sont calculées par rapport au jour de l'initialisation.
+
+Pour la paie, la paie d'il y a deux mois est payée (neuf bulletins) ; celle du mois dernier est en préparation au
+service RH : sept bulletins sont calculés, ceux de Koffi et de Lassina attendent la validation de leur feuille de
+pointage. Elle reprend un acompte versé au chauffeur et le trop-perçu d'une mission écourtée de `logistique` ; un
+acompte reste à verser. Côté missions : une tournée de collecte est clôturée (avance, note de frais rattachée,
+complément versé), une autre est terminée et attend son décompte par `compta`, l'avance d'une mission de `rh` reste à
+verser, la demande saisie pour le chauffeur attend l'accord de `collecte`. Les montants du barème des missions sont
+des exemples.
 
 Sans `--demo`, seule la base de paramétrage est créée (souches, articles, comptes, grille des grades…).
 En production : définir `KODE_SECRET_KEY`, `KODE_DEBUG=0`, `KODE_HOSTS` et les variables `KODE_DB_*` (PostgreSQL).
@@ -102,6 +110,14 @@ employé → Ajuster un solde de congé → Solde de reprise). Pour une borne, c
 profil « Borne de pointage » ; pour un logiciel de pointage, déclarez le terminal et générez son jeton (voir
 « Interface de pointage » ci-dessous).
 
+À l'arrivée de la paie et des missions (deuxième livraison du module 7), `initialiser` crée les comptes du personnel et
+des organismes sociaux, le journal de paie, six règles de comptabilisation, vingt-huit rubriques de paie avec leur
+version au 1er janvier 2024, deux structures de paie (au mois, à l'heure) et le barème de l'impôt sur les salaires :
+**faites relire taux, plafonds, formules et comptes par votre comptable** (Paramétrage → Rubriques de paie, Barèmes de
+l'impôt). Reste à saisir : le barème des indemnités de mission (livré vide), les éléments de paie propres à chaque
+salarié (indemnité de logement, saisie-arrêt…), la situation de famille et le numéro CNPS sur les fiches. Une feuille
+de pointage ne se valide désormais qu'une fois son mois terminé.
+
 ```bash
 python manage.py test
 ```
@@ -115,7 +131,9 @@ python manage.py test
 - Le journal analytique vit dans le socle : `core.models.ecrire` impute chaque ligne de charge ou de produit au moment
   où elle est comptabilisée ; un module précise ses axes (centre, grade, site, zone, quantité) sur la ligne elle-même.
 - `core/hierarchie.py` — la hiérarchie des salariés, qui alimente les circuits de validation (notes de frais, congés,
-  pointages) et la confidentialité des données RH.
+  pointages, missions) et la confidentialité des données RH.
+- `rh/paie.py`, `rh/missions.py` — règles de la paie et des missions ; `rh/formules.py` — le langage des formules de
+  paie : une formule est analysée puis calculée, jamais exécutée comme du code.
 - `core/fabrique.py` — fabriques de données réservées aux tests.
 
 ### Interface de pointage
@@ -273,7 +291,8 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   banque ou mobile money en FCFA. Il solde et lettre la dette de chaque note, et ne crée qu'un mouvement de trésorerie,
   comme sur le relevé bancaire. Les notes dues figurent au planning de trésorerie, à la nature « Personnel ». La fiche
   du collaborateur tient son compte : ce qui lui reste dû et ses écritures, lettrées une fois payées (§ 8.5).
-- **Limites connues** : dépenses en FCFA seulement ; pas d'avance sur frais ni d'ordre de mission (module 7) ; pas de
+- **Limites connues** : dépenses en FCFA seulement ; l'avance et l'ordre de mission relèvent du module 7, qui reprend
+  les notes rattachées à une mission dans son décompte ; pas de
   plafond par catégorie ni d'indemnité kilométrique ; les justificatifs sont joints à la note, pas à chaque ligne ; une
   note se rembourse en entier ; pas de notification par courriel (les notes à traiter s'affichent à l'accueil) ; une
   note comptabilisée ne s'annule pas depuis le module.
@@ -304,8 +323,9 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   supplémentaires après l'heure de fin (un jour de repos ou férié travaillé compte en entier en heures
   supplémentaires). Un jour ouvré passé sans pointage, une entrée sans sortie sont des anomalies de la feuille : elles
   se lèvent par une régularisation motivée (jamais par l'intéressé) ou par une absence approuvée. Le responsable
-  hiérarchique **contrôle** la feuille quand elle n'a plus d'anomalie, le service RH la **valide** : elle est alors
-  figée et transmise à la paie ; le service RH peut la rouvrir.
+  hiérarchique **contrôle** la feuille quand elle n'a plus d'anomalie, le service RH la **valide** une fois le mois
+  terminé (ou le contrat, s'il s'arrête avant) : elle est alors figée et transmise à la paie. Le service RH peut la
+  rouvrir tant que la paie du mois est en préparation.
 - **Interface de pointage** (§ 7.2.2) : chaque terminal a son jeton. L'événement est rapproché de l'employé par son
   badge ou son matricule, puis contrôlé comme un pointage saisi ; un identifiant inconnu reste « reçu » jusqu'à ce que
   le service RH le rattache à un employé. Les modes « temps réel » et « par lot » sont le même échange, avec un ou
@@ -327,8 +347,8 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   congé de moins de quatorze jours consécutifs est un fractionnement : il est accepté si une tranche de quatorze jours
   est déjà posée dans la période de référence, ou reste possible avec le solde restant et les jours encore à acquérir
   d'ici la fin de la période. La demande déposée par le collaborateur vaut son accord au fractionnement. À la fin du
-  contrat, KODE annonce les jours acquis et non pris à indemniser ; le montant de l'indemnité compensatrice sera
-  calculé par la paie (prochaine livraison).
+  contrat, KODE annonce les jours acquis et non pris à indemniser ; l'indemnité compensatrice figure sur le dernier
+  bulletin de paie.
 - **RG-7.3** : les permissions familiales (mariage, naissance, décès — un type par événement, avec sa durée maximale)
   ne touchent pas au solde de congés et sont rémunérées dans la limite de dix jours par an (paramètre général), tous
   événements confondus ; au-delà, la permission est accordée sans rémunération. Un type distinct, non rémunéré, sert
@@ -358,7 +378,91 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   venir ; une absence approuvée après coup ne recalcule pas une acquisition déjà créditée (ajustement manuel) ; les
   fêtes mobiles se saisissent chaque année au calendrier ; pas de planning d'équipes tournantes (un horaire par
   contrat, modifiable par avenant) ; pas de notification par courriel (les décisions à prendre s'affichent à l'accueil) ;
-  la paie, les missions (qui suspendront l'obligation de pointage), le recrutement et la formation suivent.
+  le recrutement et la formation suivent.
+
+### Module 7 — Ressources humaines (deuxième livraison : paie et missions)
+
+- **Rubriques et versions** (§ 7.3.1, 7.3.2, RG-7.4) : une rubrique est un gain, une retenue ou une charge patronale ;
+  elle porte sa catégorie, sa séquence de calcul, son assujettissement aux cotisations et à l'impôt, son affichage sur
+  le bulletin et ses comptes. Son **mode de calcul vit dans des versions datées** : montant fixe, pourcentage d'une
+  base (plafonnée ou non), formule, ou montant saisi pour chaque salarié. La version appliquée à une paie est la plus
+  récente dont la date d'effet n'est pas postérieure au premier jour du mois. Une version qui a servi à un bulletin
+  validé ne se modifie ni ne se supprime : un changement se saisit comme une nouvelle version. Même règle pour le
+  barème de l'impôt, qui se duplique à la date d'effet de la loi de finances suivante.
+- **Formules** : nombres, données du mois, opérations, comparaisons, « a if condition else b », `min`, `max`, `abs`,
+  `arrondi`, et pour l'impôt `ITS(base)` et `RICF(parts)`. Une formule s'appuie sur les données listées à l'écran de
+  la rubrique, sur les totaux déjà calculés (BRUT, BRUT_COTISABLE, NET_IMPOSABLE…) et sur les rubriques de séquence
+  inférieure ; elle est vérifiée à la saisie. Ce n'est pas du code : tout ce qui n'est pas un calcul est refusé.
+- **Structures de paie** : deux sont livrées — personnel au mois, personnel à l'heure — sur un socle commun de primes,
+  de cotisations et d'impôt. Le contrat désigne sa structure ; à défaut, celle de son mode de rémunération.
+- **Cascade du bulletin** (§ 7.3.2) : salaire de base, primes et indemnités, brut, cotisations salariales sur le brut
+  soumis, net imposable (brut imposable moins cotisations salariales), impôt, autres retenues, net à payer ; les
+  charges patronales à part. Chaque rubrique est arrondie au franc. Une rubrique sans montant n'apparaît pas. Un net
+  négatif arrête le calcul.
+- **Données du mois** : salaire mensuel ou taux horaire du contrat (173,33 heures par mois, paramètre général) ;
+  prorata calendaire pour une entrée ou une sortie en cours de mois ; congés payés (leur absence et leur indemnité
+  s'annulent : le salaire est maintenu) et absences non rémunérées, au prorata des jours du mois dans le décompte du
+  type ; pour un salarié soumis au pointage, les heures de sa **feuille validée** (RG-7.1), sans laquelle son bulletin
+  ne se calcule pas ; pour un salarié à l'heure, les heures pointées, les heures d'absence maintenues, les jours fériés
+  chômés et les jours de mission, payés à son horaire. Ancienneté et parts fiscales sont celles de la fin du mois.
+- **Valeurs livrées, à faire confirmer** : heures supplémentaires majorées de 15 % pour les six premières de la semaine,
+  de 50 % au-delà, de 75 % les jours de repos et fériés (elles se mesurent par rapport à l'horaire théorique du
+  contrat, comme sur la feuille de pointage) ; prime d'ancienneté de 1 % du salaire de base par année à partir de deux
+  ans, plafonnée à 25 % ; indemnité de transport de 30 000 F, non soumise ; CNPS retraite 6,3 % et 7,7 % sous
+  1 647 315 F, prestations familiales 5 % et accidents du travail 2 % sous 70 000 F (le taux des accidents du travail
+  dépend du secteur) ; taxe d'apprentissage 0,4 % et taxe de formation professionnelle continue 1,2 %, dues au FDFP,
+  sur le brut imposable (§ 7.6.1) ; barème mensuel de l'ITS de la réforme de 2024 et réduction pour charges de famille de 5 500 F
+  par demi-part au-delà d'une part, cinq parts au plus. L'impôt est calculé sur le net imposable, comme la cascade du
+  cahier des charges l'indique.
+- **Éléments individuels et acomptes** : un élément attache un montant à un salarié pour une rubrique « saisie », sans
+  limite de durée ou pour quelques mois. Négatif, il reprend un gain versé à tort (rubrique « Rappel ou reprise de
+  salaire ») — c'est ainsi que se régularise une absence connue après la validation de la paie du mois. L'acompte est
+  demandé au service RH, versé par la comptabilité et retenu sur la paie du mois choisi ; il n'est pas versé si cette
+  retenue ne pourra pas être reprise (paie déjà soumise, salarié sorti, rubrique absente de sa structure).
+- **Circuit de la paie** (écran 7.3) : le service RH ouvre la paie du mois, calcule les bulletins (ceux qu'une feuille
+  de pointage non validée retient sont listés avec leur motif), contrôle le journal, puis **soumet** la paie ; la
+  direction la **valide** — ses bulletins sont figés — ou la renvoie en préparation ; la comptabilité la
+  **comptabilise** puis **paie** les salaires. Qui prépare ne valide pas. Un bulletin dont le calcul ne donnerait plus
+  le même résultat (acompte versé, absence approuvée, feuille rouverte, situation de famille ou paramètre modifiés
+  depuis) bloque la soumission et la validation : il n'est jamais recalculé en silence, le service RH relance le calcul.
+- **Écriture de paie** : les charges sont débitées par compte et par imputation du contrat (compte analytique, site,
+  zone de collecte) et regroupées, de sorte que le journal analytique ne laisse pas lire un salaire individuel ; les
+  cotisations et l'impôt sont crédités aux organismes ; le net est dû au nom de chaque salarié. Le paiement solde et
+  lettre chaque dette en un seul mouvement de trésorerie. Acomptes et avances de mission repris par la paie soldent
+  leur compte, qui se lettre.
+- **Sortie d'un salarié** (RG-7.2) : son dernier bulletin acquiert le mois de sortie puis indemnise les jours de congé
+  acquis et non pris, au salaire mensuel divisé par 26 (paramètre général) ; la validation de la paie les retire de son
+  compte de congés.
+- **États** (§ 7.3.5) : bulletins par période, par établissement ou par collaborateur ; journal des rubriques avec
+  leurs bases ; déclarations du mois — cotisations et taxes par organisme (CNPS, FDFP), état nominatif, impôt retenu —
+  sur la paie validée ;
+  masse salariale et charges de personnel par compte analytique, site et zone.
+- **Confidentialité** : la paie du mois et ses états sont ouverts au service RH, à la direction et à la comptabilité ;
+  les bulletins et les éléments individuels au service RH et à la direction ; chaque salarié voit ses propres bulletins
+  une fois validés. Un responsable d'équipe ne voit pas la paie de ses collaborateurs. Le contrôle de gestion voit la
+  masse salariale et le coût des missions, pas les bulletins.
+- **Ordre de mission** (§ 7.4.1, 7.4.2) : le collaborateur demande sa mission (le service RH saisit pour un salarié
+  sans compte) ; les indemnités prévues — per diem par jour, hébergement par nuit, forfait de transport — viennent du
+  **barème** : la ligne de sa catégorie professionnelle, à défaut la ligne commune, pour la destination (quatre zones)
+  et la durée la plus longue atteinte. Elles sont arrêtées à la demande. L'avance demandée ne dépasse pas les
+  indemnités prévues. Le responsable hiérarchique approuve ; personne n'approuve sa propre mission. Une mission ne
+  chevauche ni une autre mission ni une absence du même salarié, et réciproquement.
+- **Avance, décompte, régularisation** (§ 7.4.3, RG-7.5) : la comptabilité verse l'avance sur le compte « avances sur
+  missions » du salarié. Au retour, le décompte constate les indemnités dues jusqu'à la date de retour effective, en
+  charge sur le compte analytique, la zone et la campagne de la mission ; les notes de frais rattachées, une fois
+  comptabilisées, s'imputent sur l'avance au lieu d'être remboursées à part. L'écart se régularise par la caisse ou la
+  banque, ou par la paie d'un mois (retenue du trop-perçu, ou complément versé avec le salaire) : la mission n'est
+  **clôturée** qu'une fois son avance soldée — au décompte s'il tombe juste, à la régularisation, ou quand la paie qui
+  la porte est comptabilisée. Une mission dont l'avance est versée ne s'annule qu'en faisant rembourser l'avance.
+- **Effets** : les jours d'une mission approuvée n'attendent pas de pointage et ne sont pas des absences (§ 7.2.6) ; le
+  calendrier de présence les distingue. Une note de frais ne se rattache qu'à la mission approuvée, pas encore
+  décomptée, de son collaborateur ; annulée, la mission rend ses notes au circuit ordinaire.
+- **Limites connues** : pas de calcul rétroactif — une absence, un avenant ou un changement de situation connus après
+  la validation d'une paie se régularisent par un rappel ou une reprise sur la paie suivante ; un avenant en cours de
+  mois s'applique au mois entier ; pas de prêt au personnel avec échéancier (un élément
+  borné dans le temps en tient lieu) ; pas de provision pour congés payés ; pas de fichier de virement ni de
+  télédéclaration : les états se lisent à l'écran et s'impriment ; pas d'état annuel (DISA, état 301) ; une seule
+  avance par mission, en FCFA ; le véhicule de mission est une immatriculation libre en attendant le module 11.
 
 ### Module 9 — Contrôle de gestion
 

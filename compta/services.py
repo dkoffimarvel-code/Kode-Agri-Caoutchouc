@@ -525,7 +525,7 @@ FLUX_FDT, FLUX_EXPORT, FLUX_EXPOSITION, FLUX_LOCAL = ('Achats fond de tasse', 'V
                                                        'Ventes locales')
 FLUX_IMMOBILISATIONS = 'Acquisitions d\'immobilisations'             # engagées ou facturées (§ 8.6)
 FLUX_CESSIONS = 'Cessions d\'immobilisations'                         # prix de cession restant à encaisser
-FLUX_PERSONNEL = 'Personnel'                                          # notes de frais en attente de remboursement
+FLUX_PERSONNEL = 'Personnel'                                          # notes de frais, salaires nets, avances de mission
 
 
 def flux_prevus(aujourdhui):
@@ -546,8 +546,15 @@ def flux_prevus(aujourdhui):
         flux.append((f.echeance, rubrique, nature, f.reste() * f.taux_change, f.devise, f.reste()))
     for c in ChargeLogistique.objects.filter(statut='A_FACTURER', factures__isnull=True):
         flux.append((c.date + delai, 'CHARGES', 'Transport et services extérieurs', c.montant, 'XOF', c.montant))
-    for n in NoteFrais.objects.filter(statut='COMPTABILISEE').prefetch_related('depenses'):       # dues au personnel
+    # Dues au personnel : notes de frais à rembourser (celles d'une mission se règlent à son décompte), salaires nets
+    # des paies validées, avances des missions approuvées.
+    for n in NoteFrais.objects.filter(statut='COMPTABILISEE', mission__isnull=True).prefetch_related('depenses'):
         flux.append((n.date_comptable, 'CHARGES', FLUX_PERSONNEL, n.total(), 'XOF', n.total()))
+    from rh.models import OrdreMission, PeriodePaie
+    for p in PeriodePaie.objects.filter(statut__in=('VALIDEE', 'COMPTABILISEE')):
+        flux.append((p.fin(), 'CHARGES', FLUX_PERSONNEL, p.net_a_payer(), 'XOF', p.net_a_payer()))
+    for m in OrdreMission.objects.filter(statut='APPROUVE', avance_versee=0, avance_demandee__gt=0):
+        flux.append((m.date_debut, 'CHARGES', FLUX_PERSONNEL, m.avance_demandee, 'XOF', m.avance_demandee))
     for lr in LigneReception.objects.filter(reception__statut='VALIDEE', factures__isnull=True, quantite_recue__gt=0) \
             .select_related('reception__commande', 'ligne'):
         cmd = lr.reception.commande
