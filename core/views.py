@@ -50,6 +50,8 @@ def accueil(request):
     from rh.services import taches as taches_rh
     taches += taches_rh(request.user) + paie.taches(request.user) + missions.taches(request.user) + recrutement.taches(request.user) \
         + carriere.taches(request.user)
+    from maintenance.indicateurs import taches as taches_maintenance
+    taches += taches_maintenance(request.user)
     q_fdt, v_fdt = stock(article__code='FDT', entrepot__type='FDT')
     # § 9.5.3 : les alertes de gestion sont notifiées aux responsables dès leur page d'accueil.
     alertes_gestion = []

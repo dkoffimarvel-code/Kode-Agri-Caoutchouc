@@ -18,7 +18,7 @@ from .models import Historique, PieceJointe, journaliser, param_texte
 REGISTRE = {}        # slug -> Ressource
 PAR_MODELE = {}      # modèle -> Ressource
 PAGES = []           # pages hors ressources : (groupe, titre, nom d'URL, rôles)
-GROUPES = ['Planteurs et coopératives', 'Achats et stock', 'Immobilisations', 'Production', 'Qualité', 'Logistique et vente',
+GROUPES = ['Planteurs et coopératives', 'Achats et stock', 'Immobilisations', 'Production', 'Qualité', 'Maintenance', 'Logistique et vente',
            'Notes de frais', 'Ressources humaines', 'Paie et missions', 'Recrutement et carrière', 'Comptabilité et trésorerie', 'Contrôle de gestion', 'Stock et comptabilité',
            'Paramétrage']
 
@@ -253,7 +253,9 @@ def formater(v):
 # ---------------------------------------------------------------- Formulaires
 
 def _champ_formulaire(champ, **kwargs):
-    if isinstance(champ, models.DateField):
+    if isinstance(champ, models.DateTimeField):
+        kwargs['widget'] = forms.DateTimeInput(attrs={'type': 'datetime-local'}, format='%Y-%m-%dT%H:%M')
+    elif isinstance(champ, models.DateField):
         kwargs['widget'] = forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d')
     elif isinstance(champ, models.TimeField):
         kwargs['widget'] = forms.TimeInput(attrs={'type': 'time'}, format='%H:%M')

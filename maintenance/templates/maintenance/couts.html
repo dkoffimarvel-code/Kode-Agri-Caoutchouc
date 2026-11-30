@@ -1,0 +1,24 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Coûts de maintenance{% endblock %}
+{% block contenu %}
+<div class="entete"><div><h1>Coûts de maintenance</h1><p class="sous-titre">Main-d'œuvre valorisée au coût horaire standard des techniciens, pièces sorties du magasin et sous-traitance, chacune à sa date ; un équipement cumule ce qui s'y rattache.</p></div></div>
+<form class="filtres" method="get">Du <input type="date" name="du" value="{{ du|date:'Y-m-d' }}"> au <input type="date" name="au" value="{{ au|date:'Y-m-d' }}"><button class="btn">Afficher</button></form>
+<div class="kpis">
+<div class="kpi"><div class="v">{{ c.total|fcfa }}</div><div class="l">Coût total de la période (FCFA)</div></div>
+<div class="kpi"><div class="v">{{ c.detail.main_oeuvre|fcfa }}</div><div class="l">Main-d'œuvre</div></div>
+<div class="kpi"><div class="v">{{ c.detail.pieces|fcfa }}</div><div class="l">Pièces et consommables</div></div>
+<div class="kpi"><div class="v">{{ c.detail.sous_traitance|fcfa }}</div><div class="l">Sous-traitance</div></div>
+</div>
+<div class="deux">
+<div class="carte"><h2>Par site</h2><table><thead><tr><th>Site</th><th class="num">Main-d'œuvre</th><th class="num">Pièces</th><th class="num">Sous-traitance</th><th class="num">Total</th></tr></thead>
+{% for l in c.sites %}<tr><td>{{ l.usine }}</td><td class="num">{{ l.main_oeuvre|fcfa }}</td><td class="num">{{ l.pieces|fcfa }}</td><td class="num">{{ l.sous_traitance|fcfa }}</td><td class="num">{{ l.total|fcfa }}</td></tr>
+{% empty %}<tr><td colspan="5" class="vide">Aucun coût sur la période.</td></tr>{% endfor %}</table></div>
+<div class="carte"><h2>Par atelier</h2><table><thead><tr><th>Atelier</th><th class="num">Main-d'œuvre</th><th class="num">Pièces</th><th class="num">Sous-traitance</th><th class="num">Total</th></tr></thead>
+{% for l in c.ateliers %}<tr><td>{{ l.atelier|default:'Hors atelier (utilités)' }}</td><td class="num">{{ l.main_oeuvre|fcfa }}</td><td class="num">{{ l.pieces|fcfa }}</td><td class="num">{{ l.sous_traitance|fcfa }}</td><td class="num">{{ l.total|fcfa }}</td></tr>
+{% empty %}<tr><td colspan="5" class="vide">Aucun coût sur la période.</td></tr>{% endfor %}</table></div>
+</div>
+<h2>Par équipement</h2>
+<div class="tableau"><table><thead><tr><th>Équipement</th><th>Niveau</th><th class="num">Main-d'œuvre</th><th class="num">Pièces</th><th class="num">Sous-traitance</th><th class="num">Total</th></tr></thead>
+{% for l in c.equipements %}<tr><td><a href="{% url 'detail' 'equipements' l.equipement.pk %}">{{ l.equipement.chemin }}</a></td><td>{{ l.equipement.get_niveau_display }}</td><td class="num">{{ l.main_oeuvre|fcfa }}</td><td class="num">{{ l.pieces|fcfa }}</td><td class="num">{{ l.sous_traitance|fcfa }}</td><td class="num">{{ l.total|fcfa }}</td></tr>
+{% empty %}<tr><td colspan="6" class="vide">Aucun coût sur la période.</td></tr>{% endfor %}</table></div>
+<p class="note">La main-d'œuvre est une valorisation de gestion : les salaires sont déjà comptabilisés par la paie. Les pièces sont imputées au centre de coûts de l'équipement par leur bon de sortie (comptabilité et analytique).</p>
+{% endblock %}

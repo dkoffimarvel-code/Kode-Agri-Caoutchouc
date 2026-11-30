@@ -4,7 +4,7 @@
 """
 import csv
 import io
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal as D
 from pathlib import Path
 
@@ -56,6 +56,7 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('CAN', 'Candidature', 'CAN-', 'AAAA', 4, 'ANNUELLE'),
     ('SFO', 'Session de formation', 'SFO-', 'AAAA', 4, 'ANNUELLE'),
     ('ENT', 'Entretien de carrière', 'ENT-', 'AAAA', 4, 'ANNUELLE'),
+    ('DI', 'Demande d\'intervention', 'DI-', 'AAAA', 4, 'ANNUELLE'), ('OT', 'Ordre de travail', 'OT-', 'AAAA', 4, 'ANNUELLE'),
 ]
 def _pdf(texte):
     """Un PDF d'une page portant une ligne de texte : justificatif factice du jeu de démonstration."""
@@ -130,6 +131,17 @@ CATEGORIES_IMMOBILISATIONS = [  # code, libellé, durée, immobilisation, en cou
 ACTIVITES_COMPTES = {'6032': 'ACHAT_FDT', '7078': 'ACHAT_FDT', '6033': 'USINAGE', '6041': 'USINAGE', '6042': 'USINAGE',
                      '6043': 'USINAGE', '605': 'USINAGE', '624': 'USINAGE', '6813': 'USINAGE', '6181': 'MISE_A_FOB', '676': 'FRAIS_VENTE',
                      '776': 'FRAIS_VENTE', '7021': 'CA', '7022': 'CA', '736': 'STOCK_PF'}
+TYPES_MAINTENANCE = [  # code, libellé, famille, déclencheur, objet (§ 10.2)
+    ('SYSTEMATIQUE', 'Préventive systématique', 'PREVENTIF', 'CALENDRIER', 'Entretien planifié : graissage, vidange, remplacement d\'usure'),
+    ('CONDITIONNELLE', 'Préventive conditionnelle', 'PREVENTIF', 'COMPTEUR', 'Intervention au seuil atteint (ex. révision toutes les 500 h)'),
+    ('CORRECTIVE', 'Corrective', 'CORRECTIF', 'PANNE', 'Remise en état après arrêt ou dysfonctionnement'),
+    ('AMELIORATIVE', 'Améliorative', 'AMELIORATIF', 'DECISION', 'Modification pour fiabiliser ou augmenter la performance'),
+    ('REGLEMENTAIRE', 'Réglementaire', 'REGLEMENTAIRE', 'ECHEANCE', 'Contrôle obligatoire : appareils sous pression, levage, électricité'),
+]
+CAUSES_DEFAILLANCE = [('USURE', 'Usure normale'), ('MECANIQUE', 'Casse ou défaut mécanique'), ('ELECTRIQUE', 'Défaut électrique'),
+                      ('HYDRAULIQUE', 'Fuite ou défaut hydraulique ou pneumatique'), ('THERMIQUE', 'Surchauffe ou défaut de combustion'),
+                      ('CORPS_ETRANGER', 'Corps étranger dans la matière'), ('UTILISATION', 'Mauvaise utilisation ou réglage'),
+                      ('GRAISSAGE', 'Défaut de graissage ou d\'entretien'), ('AUTRE', 'Autre cause')]
 CENTRES_COUT = [  # code, libellé, type, activité, centre de gestion, usine
     ('ACHSTK', 'Achats stockés', 'STOCK', '', None, None), ('STK-FDT', 'Stock de fond de tasse', 'STOCK', '', None, None),
     ('STK-PF', 'Stock de produits finis', 'STOCK', '', None, None),
@@ -320,6 +332,16 @@ class Command(BaseCommand):
             TypeContaminant.objects.get_or_create(libelle=lib)
         for nom, jours, bmc in (('MAERSK', 13, True), ('CMA CGM', 30, False), ('MSC', 30, False)):
             Armateur.objects.get_or_create(nom=nom, defaults=dict(jours_detention=jours, bmc_obligatoire=bmc))
+        self.referentiel_maintenance()
+
+    def referentiel_maintenance(self):
+        """Module 10 : les cinq natures d'intervention (§ 10.2) et les causes de défaillance de l'analyse de fiabilité."""
+        from maintenance.models import CauseDefaillance, TypeMaintenance
+        for code, libelle, famille, declencheur, objet in TYPES_MAINTENANCE:
+            TypeMaintenance.objects.get_or_create(code=code, defaults=dict(libelle=libelle, famille=famille, declencheur=declencheur,
+                                                                           objet=objet))
+        for code, libelle in CAUSES_DEFAILLANCE:
+            CauseDefaillance.objects.get_or_create(code=code, defaults=dict(libelle=libelle))
 
     # ------------------------------------------------------------ Démonstration
 
@@ -501,10 +523,199 @@ class Command(BaseCommand):
         self.demo_rh(admin, auj, mdp)
         self.demo_paie(admin, auj)
         self.demo_carriere(admin, auj)
+        self.demo_maintenance(admin, mdp)
         self.stdout.write(self.style.SUCCESS(
             f'Données de démonstration créées. Comptes (mot de passe « {mdp} ») : admin, collecte, production, labo, '
-            f'logistique, magasin, compta, dg, achats, magasinier, controle, rh, borne (borne de pointage).\n'
+            f'logistique, magasin, compta, dg, achats, magasinier, controle, rh, maintenance, technicien, borne (borne de pointage).\n'
             f'Fichier de pesées à importer : {exemples / "pesees_a_importer.csv"}'))
+
+    def demo_maintenance(self, admin, mdp):
+        """Module 10 : le parc de l'usine 1, ses plans préventifs, un mois d'interventions et la journée en cours — une
+        presse à l'arrêt, un brûleur en attente de pièce, une amélioration à clôturer, une panne signalée à qualifier."""
+        from core.ecrans import MAINT, RESP_MAINT
+        from core.models import CategorieArticle
+        from immobilisations.models import Immobilisation
+        from maintenance import services as ms
+        from maintenance.models import (CauseDefaillance, Compteur, DemandeIntervention, Equipement, OrdreTravail, PieceCritique,
+                                        PieceOT, PiecePlan, PlanPreventif, Releve, Technicien, TempsPasse, TypeMaintenance)
+        from production.models import CentreCharge, PosteCharge
+        maintenant = timezone.now()
+        auj = timezone.localdate(maintenant)
+        a = lambda jours, h, m=0: timezone.make_aware(datetime.combine(auj - timedelta(days=jours), time(h, m)))   # noqa: E731
+        comptes = {}
+        for login, role, prenom in (('maintenance', RESP_MAINT, 'Didier (responsable maintenance)'),
+                                    ('technicien', MAINT, 'Ali (technicien de maintenance)')):
+            u = User.objects.create_user(login, password=mdp, first_name=prenom)
+            u.groups.add(Group.objects.get(name=role))
+            CentreGestion.objects.get(code='DIRECTION').utilisateurs.add(u)
+            comptes[login] = u
+        resp, tech, prod = comptes['maintenance'], comptes['technicien'], User.objects.get(username='production')
+        didier = Technicien.objects.create(nom='Didier Yao', utilisateur=resp, specialite='Mécanique', taux_horaire=5000)
+        ali = Technicien.objects.create(nom='Ali Konaté', utilisateur=tech, specialite='Électromécanique', taux_horaire=3500)
+        bamba = Technicien.objects.create(nom='Bamba Soro', specialite='Électricité', taux_horaire=3000)
+        u1, prod_u1, maint_u1 = Usine.objects.get(code='U01'), CentreCout.objects.get(code='PROD-U01'), CentreCout.objects.get(code='MAINT-U01')
+        atelier = lambda code: CentreCharge.objects.get(usine=u1, code=code)          # noqa: E731
+        poste = lambda code: PosteCharge.objects.get(centre__usine=u1, code=code)         # noqa: E731
+        immo = lambda designation: Immobilisation.objects.filter(designation=designation).first()          # noqa: E731
+        types = TypeMaintenance.objects.in_bulk(field_name='code')
+        cause = lambda code: CauseDefaillance.objects.get(code=code)           # noqa: E731
+
+        # Le parc : deux lignes et le groupe électrogène.
+        ls1 = Equipement.objects.create(code='LS1', designation='Ligne de séchage et de pressage', niveau='LIGNE', usine=u1,
+                                        atelier=atelier('CC03'), centre_cout=prod_u1)
+        sechoir = Equipement.objects.create(code='SECH-01', designation='Séchoir 1', parent=ls1, poste_charge=poste('PCC03-01'),
+                                            criticite='CRITIQUE', immobilisation=immo('Séchoir 1'), marque='Rubbertec', modele='RT-2500',
+                                            puissance='110 kW', capacite='2,5 t/h', annee_mise_en_service=auj.year - 6,
+                                            numero_serie='RT25-1188')
+        bruleur = Equipement.objects.create(code='SECH-01-BRU', designation='Brûleur du séchoir 1', niveau='SOUS_ENSEMBLE', parent=sechoir,
+                                            criticite='CRITIQUE', marque='Riello', puissance='450 kW')
+        ventilateur = Equipement.objects.create(code='SECH-01-VEN', designation='Ventilateur de soufflage du séchoir 1',
+                                                niveau='SOUS_ENSEMBLE', parent=sechoir, criticite='IMPORTANT', puissance='37 kW')
+        Equipement.objects.create(code='SECH-02', designation='Séchoir 2', parent=ls1, poste_charge=poste('PCC03-02'), criticite='CRITIQUE',
+                                  immobilisation=immo('Séchoir 2'), marque='Rubbertec', modele='RT-3000', annee_mise_en_service=auj.year - 1)
+        presse = Equipement.objects.create(code='PRESSE-01', designation='Presse à balles', parent=ls1, poste_charge=poste('PCC03-03'),
+                                           criticite='IMPORTANT', immobilisation=immo('Presse à balles'), puissance='22 kW',
+                                           capacite='35 kg par balle')
+        lh1 = Equipement.objects.create(code='LH1', designation='Ligne de granulation', niveau='LIGNE', usine=u1, atelier=atelier('CC02'),
+                                        centre_cout=prod_u1)
+        shredder = Equipement.objects.create(code='SHRED-01', designation='Shredder à granuler', parent=lh1, poste_charge=poste('PCC02-06'),
+                                             criticite='CRITIQUE', puissance='75 kW')
+        crepeuse = Equipement.objects.create(code='CREP-03', designation='Crêpeuse 3', parent=lh1, poste_charge=poste('PCC02-07'),
+                                             criticite='IMPORTANT', puissance='55 kW')
+        groupe = Equipement.objects.create(code='GE-01', designation='Groupe électrogène 250 kVA', usine=u1, centre_cout=maint_u1,
+                                           criticite='CRITIQUE', immobilisation=immo('Groupe électrogène 250 kVA'), puissance='250 kVA')
+        heures_sechoir = Compteur.objects.create(equipement=sechoir, type='HEURES')
+        heures_groupe = Compteur.objects.create(equipement=groupe, type='HEURES')
+        cycles_presse = Compteur.objects.create(equipement=presse, type='CYCLES')
+        for compteur, releves in ((heures_sechoir, ((60, 4820), (30, 5380), (2, 5935))), (heures_groupe, ((40, 1180),)),
+                                  (cycles_presse, ((3, 182400),))):
+            for jours, valeur in releves:
+                Releve.objects.create(compteur=compteur, date=auj - timedelta(days=jours), valeur=valeur, saisi_par=tech)
+
+        # Les pièces : un joint de brûleur sans stock ; roulements et courroies reçus au magasin (module 2).
+        joint = Article.objects.create(code='JOINT-BRU', designation='Joint de porte de brûleur', categorie='FG',
+                                       famille=CategorieArticle.objects.get(code='PIECES'), unite='u', poids_unitaire=D('0.4'))
+        roulement, courroie, couteau, tamis = (Article.objects.get(code=c) for c in ('ROUL-6308', 'COUR-B75', 'COUT-SHR', 'TAMIS-GR'))
+        for article, minimum, reappro, equipements in ((roulement, 12, 24, [sechoir]), (courroie, 6, 20, [sechoir]),
+                                                       (couteau, 8, 40, [shredder]), (tamis, 2, 6, [shredder]), (joint, 2, 4, [bruleur])):
+            critique = PieceCritique.objects.create(article=article, usine=u1, stock_minimum=minimum, quantite_reappro=reappro)
+            critique.equipements.set(equipements)
+
+        # Les plans préventifs.
+        graissage = PlanPreventif.objects.create(
+            equipement=sechoir, libelle='Graissage des paliers et contrôle des courroies', type=types['SYSTEMATIQUE'], periodicite=1,
+            unite_periode='MOIS', prochaine_echeance=auj - timedelta(days=21), duree_estimee=3,
+            gamme='1. Consigner le séchoir (cadenas)\n2. Graisser les paliers du ventilateur et du convoyeur\n'
+                  '3. Contrôler la tension et l\'usure des courroies\n4. Remettre en service et contrôler les vibrations')
+        PiecePlan.objects.create(plan=graissage, article=courroie, quantite=2)
+        PlanPreventif.objects.create(
+            equipement=bruleur, libelle='Révision du brûleur : électrodes, gicleur, réglage de combustion', type=types['CONDITIONNELLE'],
+            compteur=heures_sechoir, intervalle=1000, prochain_seuil=6400, duree_estimee=6,
+            gamme='1. Démonter et nettoyer la tête de combustion\n2. Remplacer les électrodes et le gicleur\n3. Régler la combustion (analyse des fumées)')
+        PlanPreventif.objects.create(
+            equipement=groupe, libelle='Vidange, filtres à huile et à gazole', type=types['CONDITIONNELLE'], compteur=heures_groupe,
+            intervalle=250, prochain_seuil=1250, duree_estimee=2, gamme='Vidange, remplacement des filtres, contrôle des niveaux')
+        PlanPreventif.objects.create(
+            equipement=presse, libelle='Contrôle réglementaire du circuit hydraulique sous pression', type=types['REGLEMENTAIRE'],
+            periodicite=12, unite_periode='MOIS', prochaine_echeance=auj + timedelta(days=45), duree_estimee=4,
+            gamme='Inspection par l\'organisme agréé : accumulateurs, flexibles, soupapes de sûreté')
+        PlanPreventif.objects.create(
+            equipement=shredder, libelle='Retournement et affûtage des couteaux', type=types['SYSTEMATIQUE'], periodicite=2,
+            unite_periode='SEMAINES', prochaine_echeance=auj + timedelta(days=3), duree_estimee=2,
+            gamme='Retourner les couteaux, affûter la face usée, contrôler l\'entrefer')
+
+        def ot(equipement, type_, description, **champs):
+            return OrdreTravail.objects.create(equipement=equipement, type=types[type_], description=description,
+                                               priorite=ms.PRIORITE_DE[equipement.criticite], **champs)
+
+        def realise(ordre, temps, cloture=None):
+            for technicien, jour, heures in temps:
+                TempsPasse.objects.create(ordre=ordre, technicien=technicien, date=jour, heures=heures)
+            OrdreTravail.objects.filter(pk=ordre.pk).update(statut='CLOTURE', valide_par=resp, date_cloture=cloture or timezone.localdate(ordre.fin))
+
+        # Le mois écoulé : le graissage du séchoir 1 et une panne de son brûleur.
+        precedent = ot(sechoir, 'SYSTEMATIQUE', graissage.gamme, origine='PLAN', plan=graissage, duree_estimee=3, technicien=ali,
+                       date=auj - timedelta(days=21), date_prevue=auj - timedelta(days=21), debut=a(21, 7), fin=a(21, 10), arret_prevu_debut=a(21, 7),
+                       arret_prevu_fin=a(21, 10), arret_debut=a(21, 7), arret_fin=a(21, 10), observations='Courroies en bon état.')
+        realise(precedent, [(ali, auj - timedelta(days=21), 3)])
+        graissage.prochaine_echeance = graissage.suivante(auj - timedelta(days=21))
+        graissage.save()
+        panne = DemandeIntervention.objects.create(equipement=bruleur, date=a(20, 6, 40), emetteur=prod, urgence='URGENTE', arret=True,
+                                                   symptome='Le brûleur du séchoir 1 se met en sécurité en cours de cycle.')
+        ms.accepter(panne, resp)
+        reparation = panne.ordre
+        reparation.date = reparation.date_prevue = auj - timedelta(days=20)
+        reparation.technicien, reparation.debut, reparation.fin, reparation.arret_fin = ali, a(20, 7), a(20, 10, 30), a(20, 10, 30)
+        reparation.cause, reparation.remede = cause('THERMIQUE'), 'Électrodes d\'allumage remplacées, combustion réglée.'
+        reparation.save()
+        realise(reparation, [(ali, auj - timedelta(days=20), D('3.5'))], cloture=auj - timedelta(days=19))
+
+        # Ce matin : le ventilateur réparé avec deux roulements sortis du magasin.
+        vibrations = DemandeIntervention.objects.create(equipement=ventilateur, date=maintenant - timedelta(hours=5), emetteur=prod,
+                                                        symptome='Vibrations anormales du ventilateur de soufflage.')
+        ms.accepter(vibrations, resp)
+        ventilation = vibrations.ordre
+        ventilation.technicien, ventilation.date_prevue = ali, auj
+        ventilation.arret_prevu_debut, ventilation.arret_prevu_fin = maintenant - timedelta(hours=4), maintenant - timedelta(hours=1)
+        ventilation.save()
+        PieceOT.objects.create(ordre=ventilation, article=roulement, quantite_prevue=2)
+        ms.planifier(ventilation, resp)
+        ventilation.debut = ventilation.arret_debut = maintenant - timedelta(hours=4)
+        ventilation.save()
+        ms.demarrer(ventilation, tech)
+        ms.sortir_pieces(ventilation, tech)
+        for technicien, heures in ((ali, 2), (bamba, 1)):
+            TempsPasse.objects.create(ordre=ventilation, technicien=technicien, date=auj, heures=heures)
+        ventilation.fin = ventilation.arret_fin = maintenant - timedelta(hours=1)
+        ventilation.cause, ventilation.remede = cause('USURE'), 'Roulements du palier côté moteur remplacés, alignement contrôlé.'
+        ventilation.save()
+        ms.terminer(ventilation, tech)
+        ms.cloturer(ventilation, resp)
+
+        # En cours : la presse fuit, à l'arrêt depuis ce matin.
+        fuite = DemandeIntervention.objects.create(equipement=presse, date=maintenant - timedelta(hours=2), emetteur=prod, urgence='URGENTE',
+                                                   arret=True, symptome='Fuite d\'huile au vérin principal de la presse.')
+        ms.accepter(fuite, resp)
+        verin = fuite.ordre
+        verin.technicien, verin.date_prevue, verin.duree_estimee = didier, auj, 3
+        verin.save()
+        ms.planifier(verin, resp)
+        verin.debut = maintenant - timedelta(hours=1)
+        verin.save()
+        ms.demarrer(verin, resp)
+        TempsPasse.objects.create(ordre=verin, technicien=didier, date=auj, heures=1)
+
+        # En attente de pièce : le joint de porte du brûleur (demande d'achat émise).
+        porte = ot(bruleur, 'CORRECTIVE', 'Remplacer le joint de la porte du brûleur : fuite de chaleur.', technicien=ali,
+                   date_prevue=auj + timedelta(days=2), duree_estimee=D('1.5'))
+        PieceOT.objects.create(ordre=porte, article=joint, quantite_prevue=1)
+        ms.planifier(porte, resp)
+
+        # À clôturer : l'amélioration du shredder.
+        detecteur = ot(shredder, 'AMELIORATIVE', 'Poser un détecteur de métaux en amont du shredder.', technicien=bamba,
+                       date_prevue=auj - timedelta(days=1), duree_estimee=5)
+        ms.planifier(detecteur, resp)
+        detecteur.debut = a(1, 8)
+        detecteur.save()
+        ms.demarrer(detecteur, tech)
+        TempsPasse.objects.create(ordre=detecteur, technicien=bamba, date=auj - timedelta(days=1), heures=5)
+        detecteur.fin = a(1, 13)
+        detecteur.save()
+        ms.terminer(detecteur, tech)
+
+        # Le relevé du groupe électrogène franchit le seuil de sa vidange ; les plans échus génèrent leurs OT.
+        ms.enregistrer_releve(heures_groupe, auj, 1260, tech)
+        ms.generer_ot_preventifs(resp)
+        prochain = graissage.ordres.get(statut='A_PLANIFIER')
+        prochain.technicien = ali
+        prochain.arret_prevu_debut = timezone.make_aware(datetime.combine(prochain.date_prevue, time(6)))
+        prochain.arret_prevu_fin = timezone.make_aware(datetime.combine(prochain.date_prevue, time(9)))
+        prochain.save()
+        ms.planifier(prochain, resp)
+
+        # Une panne signalée ce matin par la production, à qualifier.
+        DemandeIntervention.objects.create(equipement=crepeuse, date=maintenant - timedelta(minutes=30), emetteur=prod,
+                                           symptome='Cliquetis au démarrage de la crêpeuse 3.')
 
     def referentiel_rh(self):
         """Module 7 : catégories professionnelles (période d'essai maximale, RG-7.7) et horaires théoriques de départ."""

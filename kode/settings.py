@@ -48,6 +48,7 @@ INSTALLED_APPS = [
     "immobilisations",
     "frais",
     "rh",
+    "maintenance",
 ]
 
 MIDDLEWARE = [

@@ -25,6 +25,8 @@ class DemandeAchat(Document):
     objet = models.CharField('Objet du besoin', max_length=200)
     date_besoin = models.DateField('Date de besoin', null=True, blank=True)
     entrepot = models.ForeignKey(Entrepot, on_delete=models.PROTECT, verbose_name='Entrepôt destinataire')
+    ordre_travail = models.ForeignKey('maintenance.OrdreTravail', null=True, blank=True, on_delete=models.PROTECT,
+                                      related_name='demandes_achat', editable=False, verbose_name='Ordre de travail (maintenance)')
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
 
     class Meta:
@@ -380,6 +382,8 @@ class SortieStock(Document):
     centre_cout = models.ForeignKey(CentreCout, on_delete=models.PROTECT, verbose_name='Centre de coûts destinataire',
                                     limit_choices_to={'type__in': ('PRINCIPAL', 'INDIRECT')})
     motif = models.CharField('Motif / destinataire', max_length=150, blank=True)
+    ordre_travail = models.ForeignKey('maintenance.OrdreTravail', null=True, blank=True, on_delete=models.PROTECT,
+                                      related_name='sorties', editable=False, verbose_name='Ordre de travail (maintenance)')
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
 
     class Meta:

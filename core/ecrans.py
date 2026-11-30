@@ -10,7 +10,8 @@ COLLECTE, PROD, LABO, LOG, MAG, COMPTA, DG, ADMIN, ACHATS, MAGASIN, CDG = (
     'Collecte', 'Production', 'Laboratoire', 'Logistique export', 'Magasin produit fini', 'Comptabilité',
     'Direction', 'Administration', 'Achats', 'Magasin général', 'Contrôle de gestion')
 BORNE = 'Borne de pointage'                          # compte d'une borne en mode kiosque : il ne sert qu'à pointer (§ 7.2.1)
-ROLES = [COLLECTE, PROD, LABO, LOG, MAG, COMPTA, DG, ADMIN, ACHATS, MAGASIN, CDG, BORNE]
+MAINT, RESP_MAINT = 'Maintenance', 'Responsable maintenance'     # module 10 : techniciens, et qui planifie et clôture
+ROLES = [COLLECTE, PROD, LABO, LOG, MAG, COMPTA, DG, ADMIN, ACHATS, MAGASIN, CDG, BORNE, MAINT, RESP_MAINT]
 SPECS = ['p0_min', 'pri_min', 'ml_min', 'ml_max', 'imp_max', 'vm_max', 'azote_max', 'cendres_max',
          'accepte_defaut_texture']
 

@@ -15,10 +15,11 @@ planteur au conteneur embarqué et à sa traduction comptable :
 | Module 7 — Ressources humaines | Fiche employé et contrats de travail avec avenants (poste, site, compte analytique, horaire théorique, rémunération, période d'essai), pointage dans KODE, à une borne en mode kiosque ou reçu d'un logiciel de pointage par une interface (API), feuilles de pointage rapprochées de l'horaire théorique (retards, départs anticipés, heures supplémentaires, oublis), arbitrage des anomalies, contrôle puis validation avant la paie, types de congé, de permission et d'absence paramétrables, acquisition mensuelle et soldes de congés, demandes avec leur circuit de validation (responsable hiérarchique puis service RH), barème de maintien du salaire en maladie, calendrier des jours fériés, calendrier de présence, registre des absences, espace personnel du collaborateur ; **paie** : rubriques de gain, de retenue et de charge patronale dont le calcul (montant fixe, pourcentage d'une base plafonnée, formule) vit dans des versions datées, structures de paie au mois et à l'heure, cotisations CNPS et barème de l'ITS paramétrables, éléments individuels et acomptes, paie du mois calculée par le service RH, soumise puis validée par la direction, comptabilisée avec son imputation analytique et payée, bulletin imprimable, journal de paie, déclarations sociales et fiscale, masse salariale ; **missions** : ordre de mission, barème des indemnités, approbation hiérarchique, avance, décompte au retour avec les notes de frais rattachées, régularisation par la trésorerie ou par la paie, suivi des avances et coût des missions ; **recrutement** : demande de personnel et son circuit d'approbation, ouverture du poste, pipeline des candidatures par étapes paramétrables avec évaluations partagées, proposition et décision d'embauche bornée par la période d'essai de la catégorie, création de la fiche employé et du contrat sans ressaisie, suivi de la prise de fonction (déclaration CNPS, visite médicale, certificat d'aptitude) ; **formation et carrière** : plan de formation, sessions, séances et présences, résultats et mise à jour des compétences, référentiel et matrice des compétences, entretiens de carrière et leur calendrier, contributions et financements du FDFP |
 | Module 8 — Comptabilité et finance | Écritures automatiques dont le journal et les comptes se paramètrent tous (règles de comptabilisation, positions fiscales, compte de tiers par fiche), compte d'attente « biens reçus non facturés », facture fournisseur sur réception avec rapprochement à trois niveaux, factures clients de vente locale avec TVA collectée, règlements et encaissements avec écarts de change, comptes de caisse et de banque, rapprochement bancaire avec un format de relevé par banque, planning de trésorerie mensuel et hebdomadaire, position de change, régularisations avec extourne automatique, abonnements, charges à répartir, provisions, verrou de période, balance générale, grand livre, balance âgée clients |
 | Module 9 — Contrôle de gestion | Journal analytique alimenté par tous les modules (activité, grade, campagne, site, zone de collecte), routine d'import et réconciliation avec la comptabilité générale, correction des affectations, unités d'œuvre et répartition mensuelle des charges indirectes par compte général, cascade du coût de revient FOB et du coût complet, compte de résultat de gestion (mois, cumul, budget, exercice précédent), reporting des coûts par grade, site et zone, coûts standards et écarts, budget en deux couches (maquette depuis les réalisés, import Excel, validation en deux temps, verrouillage, révisions), suivi budget / réalisé avec écarts sur quantité et sur prix, bons à budgétiser CAPEX, indicateurs clés et alertes, tableau de trésorerie glissant sur treize semaines, business plan et scénarios |
+| Module 10 — Maintenance des engins et des machines | Parc d'équipements en arborescence (site, atelier, ligne, machine, sous-ensemble) rattaché aux postes de charge de la production et aux immobilisations, compteurs et relevés, cinq types de maintenance paramétrables, plans préventifs à date ou sur compteur qui génèrent leurs ordres de travail, demandes d'intervention qualifiées par le responsable maintenance (traitement en urgence d'un équipement critique à l'arrêt), ordre de travail planifié (technicien, pièces réservées, arrêt négocié avec la production), exécuté (temps passés, pièces sorties du magasin, cause et remède) puis clôturé, demande d'achat et attente de pièce, coûts par équipement, atelier, site et période, disponibilité, MTBF, MTTR et part du préventif, causes récurrentes, plan de charge, pièces critiques et réapprovisionnement, arbitrage réparer ou remplacer |
 
-Restent à développer : les modules 10 et 11. Dans le module 9, la paie et les missions alimentent désormais le journal
-analytique ; la maintenance et le parc automobile le feront à leur arrivée, par le même mécanisme que les modules
-existants.
+Restent à développer : le module 11 (parc automobile) et, dans le module 10, les contrats de maintenance et la
+sous-traitance (deuxième livraison). Dans le module 9, la paie, les missions et les pièces consommées par la maintenance
+alimentent le journal analytique ; le parc automobile le fera à son arrivée, par le même mécanisme.
 
 ## Démarrage
 
@@ -30,8 +31,8 @@ python manage.py runserver
 ```
 
 Puis ouvrir http://localhost:8000. Comptes de démonstration (mot de passe `kode2026`) : `admin`, `collecte`,
-`production`, `labo`, `logistique`, `magasin`, `compta`, `dg`, `achats`, `magasinier`, `controle`, `rh`, et `borne`, le
-compte d'une borne de pointage, qui n'ouvre que la borne. Des fichiers d'essai
+`production`, `labo`, `logistique`, `magasin`, `compta`, `dg`, `achats`, `magasinier`, `controle`, `rh`, `maintenance`,
+`technicien`, et `borne`, le compte d'une borne de pointage, qui n'ouvre que la borne. Des fichiers d'essai
 sont créés dans `exemples/` : `pesees_a_importer.csv` (pont-bascule), `releve_bancaire.csv` et
 `releve_bancaire_debit_credit.csv` (le même relevé dans deux formats de banque, pour le rapprochement bancaire),
 `budget_a_importer.xlsx` (le budget de l'exercice au format d'import).
@@ -74,6 +75,15 @@ de séchoir — cinq candidatures, dont une proposition en attente de l'embauche
 pesée, demandée par `collecte`, attend la direction (`dg`). Pour la formation, la session « Sécurité incendie » du mois
 dernier est validée (une participante acquise, un résultat en attente), une conduite défensive est programmée ;
 l'entretien de carrière de la responsable de la collecte est réalisé, deux premiers entretiens à six mois sont échus.
+
+Pour la maintenance, le parc de l'usine 1 compte deux lignes (séchage et pressage, granulation) et un groupe
+électrogène, rattachés aux postes de charge et aux immobilisations ; `maintenance` est le responsable maintenance,
+`technicien` un technicien. Le mois dernier : le graissage du séchoir 1 et une panne de son brûleur ; ce matin, le
+ventilateur du séchoir réparé avec deux roulements sortis du magasin. En cours : la presse à balles fuit et est à
+l'arrêt, le joint de porte du brûleur attend sa pièce (demande d'achat émise), la pose d'un détecteur de métaux sur le
+shredder est à clôturer, une panne de la crêpeuse 3 signalée par `production` est à qualifier. Le relevé du groupe
+électrogène a franchi le seuil de sa vidange ; deux plans à date ont généré leur ordre de travail, dont le graissage du
+séchoir, planifié avec son arrêt négocié.
 
 Sans `--demo`, seule la base de paramétrage est créée (souches, articles, comptes, grille des grades…).
 En production : définir `KODE_SECRET_KEY`, `KODE_DEBUG=0`, `KODE_HOSTS` et les variables `KODE_DB_*` (PostgreSQL).
@@ -130,6 +140,16 @@ des candidatures et l'échelle des niveaux de compétence ; le référentiel de 
 Les entretiens de carrière se préparent depuis le registre des entretiens (bouton du service RH) : sans historique, un
 collaborateur reçoit l'entretien de son échéance la plus proche, sans rattrapage des années passées.
 
+À l'arrivée de la maintenance (module 10), `initialiser` crée les cinq types de maintenance, neuf causes de
+défaillance, les rôles « Maintenance » (techniciens) et « Responsable maintenance » et les souches des demandes
+d'intervention et des ordres de travail. Le parc, les compteurs, les plans préventifs, les techniciens (avec leur coût
+horaire standard) et les pièces critiques se saisissent ensuite. Les ordres de travail préventifs à date se génèrent
+depuis le plan de charge (bouton du responsable) ou chaque jour par une tâche planifiée :
+
+```bash
+python manage.py maintenance_preventive
+```
+
 ```bash
 python manage.py test
 ```
@@ -137,8 +157,8 @@ python manage.py test
 ## Organisation du code
 
 - `core/` — socle : numérotation, tiers, stock, comptabilité, et `crud.py`, le cadre générique des écrans.
-- `planteurs/`, `achats/`, `immobilisations/`, `production/`, `ventes/`, `frais/`, `rh/`, `compta/`, `gestion/` — un
-  dossier par module : `models.py` (données), `services.py` (règles de gestion, référencées par leur numéro RG-x.y),
+- `planteurs/`, `achats/`, `immobilisations/`, `production/`, `ventes/`, `frais/`, `rh/`, `compta/`, `gestion/`,
+  `maintenance/` — un dossier par module : `models.py` (données), `services.py` (règles de gestion, référencées par leur numéro RG-x.y),
   `ecrans.py` (écrans), `views.py` (pages spécifiques).
 - Le journal analytique vit dans le socle : `core.models.ecrire` impute chaque ligne de charge ou de produit au moment
   où elle est comptabilisée ; un module précise ses axes (centre, grade, site, zone, quantité) sur la ligne elle-même.
@@ -147,6 +167,10 @@ python manage.py test
 - `rh/paie.py`, `rh/missions.py` — règles de la paie et des missions ; `rh/formules.py` — le langage des formules de
   paie : une formule est analysée puis calculée, jamais exécutée comme du code ; `rh/recrutement.py`,
   `rh/carriere.py` — recrutement, formation et suivi de carrière.
+- `maintenance/services.py` — règles du module 10 (relevés et plans préventifs, ordre de travail, pièces, demandes
+  d'intervention) ; `maintenance/indicateurs.py` — coûts, fiabilité, plan de charge et pièces critiques. Le module 2
+  signale chaque réception validée (`achats/signals.py`) : les OT en attente de pièce reprennent sans que les achats
+  connaissent la maintenance.
 - `core/fabrique.py` — fabriques de données réservées aux tests.
 
 ### Interface de pointage
@@ -585,3 +609,55 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   charges − investissements) ; le business plan ne détaille pas le financement au-delà du besoin de campagne saisi.
 - **Numérotation** : un document antidaté sur une période précédente reprend la suite de sa période (exemple : une
   écriture de décembre passée après l'extourne du 1ᵉʳ janvier), sans jamais réutiliser un numéro.
+
+### Module 10 — Maintenance (première livraison : parc, préventif et ordres de travail)
+
+- **Parc d'équipements** (§ 10.1) : une fiche par équipement — code, désignation, numéro de série, marque, modèle,
+  puissance, capacité, année de mise en service, criticité (critique, important, secondaire), centre de coûts (l'axe
+  analytique de ses coûts), immobilisation associée (module 3) et temps requis par jour (base de la disponibilité : par
+  défaut les postes de l'atelier, huit heures chacun, sinon 24 heures). L'arborescence suit le cahier : site → atelier
+  (centre de charge de la production) → ligne → machine → sous-ensemble ; une machine se rattache à son poste de charge
+  (module 4) et un sous-ensemble hérite du site, de l'atelier et du centre de coûts de sa machine. Photo, manuels,
+  plans, garanties et contrats se joignent à la fiche.
+- **Compteurs** : heures de marche, tonnage traité ou cycles, relevés en cumul ; un relevé ne recule pas, ne dépasse
+  pas un relevé plus récent et ne se date pas dans le futur.
+- **Types de maintenance** (§ 10.2) : préventive systématique (calendrier), préventive conditionnelle (compteur),
+  corrective (panne), améliorative (décision), réglementaire (échéance légale) — paramétrables.
+- **Plans préventifs** (§ 10.3, RG-10.1) : opération, périodicité en jours, semaines ou mois, ou intervalle de
+  compteur ; gamme opératoire, pièces et durée estimée. L'ordre de travail est créé quinze jours avant l'échéance
+  (paramètre général), ou dès le relevé qui franchit le seuil — le plan d'un sous-ensemble peut suivre le compteur de sa
+  machine. Un seul OT ouvert par plan. L'échéance suivante part de la réalisation (fin de l'intervention, ou relevé à
+  la remise en service) ; annuler l'OT d'un plan fait sauter l'occurrence.
+- **Demande d'intervention** (§ 10.5) : la production, le laboratoire, les magasins ou la maintenance signalent une
+  panne (symptôme, urgence, équipement à l'arrêt). Le responsable maintenance la convertit en ordre de travail — à
+  planifier, ou traité en urgence si l'équipement est critique et à l'arrêt — ou la rejette avec un motif. La priorité
+  suit la criticité de l'équipement, relevée d'un cran pour une demande urgente.
+- **Ordre de travail** (§ 10.4) : planifié par le responsable (technicien, date, fenêtre d'arrêt négociée avec la
+  production, pièces réservées), exécuté par l'équipe (début, temps passés, pièces sorties, observations), terminé —
+  une panne se documente : cause et remède — puis clôturé par le responsable (validation technique, relevé du
+  compteur, échéance suivante du plan) ou renvoyé en exécution. Un OT non démarré s'annule avec un motif. L'équipement
+  est « à l'arrêt » de la panne signalée, ou du début de l'arrêt planifié, jusqu'à sa remise en service ; une machine
+  l'est aussi quand l'un de ses sous-ensembles l'est, une ligne quand l'une de ses machines l'est.
+- **Pièces** (RG-10.2) : la planification réserve les pièces disponibles au magasin du site (son stock, diminué des
+  pièces prévues par les OT planifiés ou en cours) ; elles sortent par un bon de sortie magasin (module 2) au centre de
+  coûts de l'équipement, qui porte la charge en comptabilité et en analytique. Une pièce indisponible déclenche une
+  demande d'achat soumise au circuit du module 2 et met l'OT en attente ; la réception de la commande le libère
+  automatiquement, les plus urgents d'abord.
+- **Coûts et indicateurs** (§ 10.7) : coût de l'OT = main-d'œuvre (heures × coût horaire standard du technicien, figé
+  au jour de la saisie) + pièces sorties ; il se consolide par équipement (avec ce qui s'y rattache), atelier, site et
+  période, chaque coût à sa date. Disponibilité = (temps requis − arrêts) / temps requis ; MTBF = temps de marche /
+  nombre de pannes ; MTTR = durée moyenne des réparations ; part du préventif = préventif et réglementaire face au
+  correctif, parmi les OT démarrés dans la période ; causes récurrentes des pannes. Réparer ou remplacer : au-delà de la
+  valeur nette comptable de l'immobilisation, le coût de maintenance des douze derniers mois signale un remplacement à
+  étudier.
+- **États** (§ 10.8) : plan de charge (heures estimées par technicien et par semaine, OT ouverts par priorité,
+  calendrier préventif, arrêts négociés, disponibilité des postes de charge pour la production), carnet de santé sur la
+  fiche machine, coûts, fiabilité, pièces critiques (stock, réservé, disponible, minimum, en commande) avec leur
+  demande de réapprovisionnement.
+- **Rôles** : « Responsable maintenance » (qualification, planification, clôture, plans, paramétrage) et
+  « Maintenance » (techniciens : exécution et relevés). La production suit le parc, les OT et le plan de charge ; le
+  contrôle de gestion, les coûts et la fiabilité.
+- **Limites connues** : la main-d'œuvre est une valorisation de gestion, sans écriture (les salaires sont déjà
+  comptabilisés par la paie) ; les compteurs se relèvent à la main ou à la clôture d'un OT, pas encore depuis les
+  déclarations de production ; le disponible au magasin est calculé, sans réservation physique ; les contrats de
+  maintenance et la sous-traitance arrivent avec la deuxième livraison.

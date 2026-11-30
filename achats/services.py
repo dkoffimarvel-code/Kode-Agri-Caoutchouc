@@ -8,6 +8,7 @@ from django.utils import timezone
 from core.models import (ZERO, Article, CentreCout, EcritureAnalytique, ErreurMetier, PieceJointe, comptabiliser,
                          corriger_imputation, deverser, journaliser, mouvement, param, param_texte, stock)
 from .models import CommandeAchat, DossierImport, LigneCommande, LigneInventaire, LigneOffre, LigneReception, Reception
+from .signals import reception_validee
 
 CENT = Decimal('0.01')
 
@@ -241,6 +242,7 @@ def valider_reception(rec, user=None, data=None):
             dossier.save()
         message += ' La commande est soldée.'
     journaliser(user, rec, 'Validation', 'partielle' if reliquat else 'complète')
+    reception_validee.send(sender=Reception, reception=rec)
     return message
 
 

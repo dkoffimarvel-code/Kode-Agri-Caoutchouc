@@ -87,6 +87,7 @@ PARAMS_DEFAUT = {
     'FDFP_RUBRIQUES': ('FDFP — codes des rubriques de paie de la taxe d\'apprentissage et de la formation continue', 'FDFP_TA,FDFP_FPC'),
     'CONGES_MOIS_REFERENCE': ('Congés — premier mois de la période de référence (1 : janvier)', '1'),
     'PERMISSIONS_JOURS_REMUNERES_AN': ('Permissions familiales — jours rémunérés par an (RG-7.3)', '10'),
+    'MAINTENANCE_ANTICIPATION': ('Maintenance — jours d\'anticipation des OT préventifs à date (RG-10.1)', '15'),
 }
 
 
@@ -1341,7 +1342,7 @@ def journaliser(user, obj, action, detail=''):
 class PieceJointe(models.Model):
     TYPES = [('FACTURE', 'Facture fournisseur'), ('BL', 'Bon de livraison'), ('DEVIS', 'Devis / offre'),
              ('CONTRAT', 'Contrat'), ('CERTIFICAT', 'Certificat'), ('DOUANE', 'Justificatif douanier'),
-             ('PHOTO', 'Photo'), ('AUTRE', 'Autre')]
+             ('PHOTO', 'Photo'), ('MANUEL', 'Manuel'), ('PLAN', 'Plan'), ('GARANTIE', 'Garantie'), ('AUTRE', 'Autre')]
     objet_type = models.CharField(max_length=60)
     objet_id = models.PositiveIntegerField()
     fichier = models.FileField('Fichier', upload_to='pieces/%Y/%m/')
