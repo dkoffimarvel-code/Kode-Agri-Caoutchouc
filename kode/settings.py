@@ -169,3 +169,6 @@ EMAIL_BACKEND = ('django.core.mail.backends.smtp.EmailBackend' if EMAIL_HOST
                  else 'django.core.mail.backends.console.EmailBackend')
 # Adresse de l'ERP vue des utilisateurs : les liens des courriels y pointent.
 KODE_URL = os.environ.get('KODE_URL', 'http://localhost:8000')
+
+# Facture normalisée électronique : clé API de votre espace FNE (onglet Paramétrage), jamais conservée dans la base.
+KODE_FNE_API_KEY = os.environ.get('KODE_FNE_API_KEY', '')

@@ -1,0 +1,17 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Suivi de la certification FNE{% endblock %}
+{% block contenu %}
+<h1>Suivi de la certification FNE</h1>
+<p class="sous-titre">Factures, avoirs et bordereaux d'achat validés dans KODE qui attendent leur certification par la plateforme de la DGI.</p>
+<div class="kpis">
+<div class="kpi"><div class="v">{{ config.get_mode_display }}</div><div class="l">Mode — <a href="{% url 'liste' 'configuration-fne' %}">configuration</a></div></div>
+<div class="kpi"><div class="v">{{ config.cle }}</div><div class="l">Clé API</div></div>
+<div class="kpi"><div class="v">{% if config.solde_stickers is not None %}{{ config.solde_stickers }}{% else %}—{% endif %}</div><div class="l">Stickers restants{% if config.solde_le %} au {{ config.solde_le|date:'d/m/Y H:i' }}{% endif %}</div></div>
+<div class="kpi"><div class="v">{{ documents|length }}</div><div class="l">Documents à certifier</div></div>
+</div>
+{% if config.alerte_stickers %}<p class="note"><span class="badge ko">Alerte</span> Stock de stickers bas : rechargez-le dans votre espace FNE.</p>{% endif %}
+<div class="carte"><h2>À certifier</h2>{% if documents %}<table><thead><tr><th>Document</th><th>Date</th><th>État</th><th>Dernier message</th></tr></thead>
+{% for d, url in documents %}<tr><td><a href="{{ url }}">{{ d|capfirst }}</a> <span class="note">{{ d|nature_fne }}</span></td><td>{{ d.date|date:'d/m/Y' }}</td><td><span class="badge {% if d.fne_statut == 'ECHEC' %}ko{% else %}attente{% endif %}">{{ d.get_fne_statut_display }}</span></td><td class="note">{{ d.fne_message }}</td></tr>{% endfor %}</table>
+{% if automatique %}<form method="post" style="margin-top:12px">{% csrf_token %}<input type="hidden" name="transmettre" value="1"><button class="btn primaire">Transmettre maintenant à la FNE</button></form>
+{% else %}<p class="note" style="margin-top:12px">Mode manuel : certifiez chaque document sur la plateforme de la DGI, puis saisissez son numéro depuis sa fiche.</p>{% endif %}
+{% else %}<p class="note">Rien n'attend de certification.</p>{% endif %}</div>
+{% endblock %}

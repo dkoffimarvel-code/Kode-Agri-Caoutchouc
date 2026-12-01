@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Sum
 
-from core.models import ZERO, Document, Tiers, Usine, stock
+from core.models import ZERO, CertifiableFNE, Document, Tiers, Usine, stock
 
 APPORTEURS = {'type__in': Tiers.APPORTEURS}
 
@@ -241,7 +241,7 @@ class RepartitionCoop(models.Model):
             raise ValidationError('Ce planteur n\'est pas membre de la coopérative du ticket.')
 
 
-class FactureAchatFDT(Document):
+class FactureAchatFDT(Document, CertifiableFNE):
     """Décompte de livraisons : consolide les commandes d'une période pour un fournisseur."""
     SOUCHE = 'FAF'
     STATUTS = [('VALIDEE', 'À payer'), ('EN_PAIEMENT', 'En ordre de paiement'), ('PAYEE', 'Payée')]

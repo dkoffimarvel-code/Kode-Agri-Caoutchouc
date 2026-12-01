@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Sum
 
-from core.models import ZERO, CentreCout, Compte, CompteTresorerie, Document, MouvementTresorerie, Tiers, param
+from core.models import ZERO, CentreCout, CertifiableFNE, Compte, CompteTresorerie, Document, MouvementTresorerie, Tiers, param
 
 CENT = Decimal('0.01')
 FOURNISSEURS = {'type__in': ('FRAIS_GENERAUX', 'TRANSITAIRE')}
@@ -161,7 +161,7 @@ class LigneFacture(models.Model):
 
 # ---------------------------------------------------------------- Facture client (ventes locales)
 
-class FactureClient(Document):
+class FactureClient(Document, CertifiableFNE):
     """Facture de vente locale en FCFA : colis vendus depuis le stock et lignes libres, avec TVA collectée."""
     SOUCHE = 'FC'
     STATUTS = [('BROUILLON', 'Brouillon'), ('VALIDEE', 'Validée — à encaisser'), ('SOLDEE', 'Encaissée')]

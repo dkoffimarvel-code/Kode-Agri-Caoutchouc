@@ -104,3 +104,25 @@ def mes_notifications(request):
     return render(request, 'notifications.html', {
         'profil': p, 'champs': champs, 'courriels': request.user.courriels.all()[:20],
         'heure': n.param_texte('HEURE_RECAPITULATIF'), 'serveur': bool(settings.EMAIL_HOST)})
+
+
+@login_required
+def fne_suivi(request):
+    """Documents qui attendent leur certification FNE, raccordement et stock de stickers ; transmission groupée."""
+    from django.contrib import messages
+    from django.shortcuts import redirect
+    from . import fne
+    from .crud import REGISTRE, role_requis
+    from .ecrans import ADMIN, COMPTA
+    role_requis(request.user, [COMPTA, ADMIN])
+    if request.method == 'POST' and 'transmettre' in request.POST:
+        certifies, echecs = fne.retransmettre(request.user)
+        (messages.success if not echecs else messages.warning)(
+            request, f'{certifies} document(s) certifié(s), {echecs} en échec.')
+        return redirect('fne-suivi')
+    ecrans = {'compta.factureclient': 'factures-clients', 'ventes.facturevente': 'factures-export',
+              'planteurs.factureachatfdt': 'factures-fdt', 'compta.avoir': 'avoirs'}
+    documents = [(d, REGISTRE[ecrans[d._meta.label_lower]].url(d)) for d in fne.documents_en_attente()
+                 if ecrans.get(d._meta.label_lower) in REGISTRE]
+    return render(request, 'fne_suivi.html', {'config': fne.config(), 'documents': documents,
+                                              'automatique': fne.config().automatique()})

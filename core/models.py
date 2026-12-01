@@ -212,6 +212,29 @@ def prochain_numero(code, d=None):
         return s._formater(d, n)
 
 
+class CertifiableFNE(models.Model):
+    """Document certifié par la plateforme de facture normalisée électronique (FNE) de la DGI : facture de vente, facture
+    d'avoir, bordereau d'achat de produits agricoles. Les identifiants rendus par la plateforme sont conservés."""
+    FNE_STATUTS = [('', 'Hors FNE'), ('A_CERTIFIER', 'À certifier'), ('CERTIFIEE', 'Certifiée par la FNE'),
+                   ('MANUELLE', 'Certifiée sur la plateforme de la DGI (numéro saisi)'), ('ECHEC', 'Échec — à retransmettre')]
+    fne_statut = models.CharField('Certification FNE', max_length=12, choices=FNE_STATUTS, default='', blank=True,
+                                  editable=False)
+    fne_reference = models.CharField('Numéro FNE', max_length=40, blank=True, editable=False)
+    fne_token = models.CharField('Lien de vérification (QR code)', max_length=300, blank=True, editable=False)
+    fne_id = models.CharField('Identifiant FNE', max_length=60, blank=True, editable=False)
+    fne_items = models.JSONField('Articles certifiés', default=dict, blank=True, editable=False)
+    fne_date = models.DateTimeField('Certifié le', null=True, blank=True, editable=False)
+    fne_message = models.TextField('Message de la FNE', blank=True, editable=False)
+
+    class Meta:
+        abstract = True
+
+    def certifiee(self):
+        return self.fne_statut in ('CERTIFIEE', 'MANUELLE')
+    certifiee.short_description = 'Certifié FNE'
+    certifiee.boolean = True
+
+
 class Document(models.Model):
     """Base des documents numérotés par souche."""
     SOUCHE = None
@@ -560,6 +583,11 @@ class Tiers(Specifications):
     ncc = models.CharField('N° de compte contribuable (NCC)', max_length=20, blank=True,
                            help_text='Identifiant fiscal ivoirien ; exigé sur les factures aux entreprises (B2B).')
     rccm = models.CharField('N° RCCM', max_length=40, blank=True)
+    type_client_fne = models.CharField('Modèle de facturation FNE', max_length=3, blank=True,
+                                       choices=[('B2B', 'B2B — entreprise ou professionnel avec NCC'),
+                                                ('B2C', 'B2C — particulier'), ('B2G', 'B2G — administration publique'),
+                                                ('B2F', 'B2F — client à l\'international')],
+                                       help_text='Vide : B2F à l\'étranger, B2B avec un NCC, B2C sinon.')
     mode_reglement = models.CharField('Mode de règlement', max_length=10, choices=MODES, default='VIREMENT')
     banque = models.CharField('Banque', max_length=100, blank=True)
     rib = models.CharField('RIB / IBAN', max_length=50, blank=True)
@@ -794,6 +822,11 @@ class PositionFiscale(models.Model):
                                                    verbose_name='Compte de TVA récupérable sur immobilisations',
                                                    help_text='Vide : le compte de TVA déductible des achats.')
     taux_tva_ventes = models.DecimalField('TVA ventes (%)', max_digits=5, decimal_places=2, default=ZERO)
+    code_fne = models.CharField('Code de taxe FNE des ventes', max_length=4, blank=True,
+                                choices=[('TVA', 'TVA — taux normal de 18 %'), ('TVAB', 'TVAB — taux réduit de 9 %'),
+                                         ('TVAC', 'TVAC — exonération conventionnelle (0 %)'),
+                                         ('TVAD', 'TVAD — exonération légale (0 %), TEE et RME')],
+                                help_text='Vide : selon le taux (18 % : TVA, 9 % : TVAB, 0 % : TVAC).')
     compte_tva_collectee = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
                                              verbose_name='Compte de TVA collectée')
 
@@ -1625,14 +1658,106 @@ class Societe(models.Model):
 
     def logo_data_uri(self):
         """Le logo incorporé à la page imprimée : aucune configuration du serveur de fichiers n\'est nécessaire."""
-        if not self.logo:
-            return ''
-        import base64
-        import mimetypes
-        try:
-            with self.logo.open('rb') as f:
-                contenu = f.read()
-        except (OSError, ValueError):
-            return ''
-        type_ = mimetypes.guess_type(self.logo.name)[0] or 'image/png'
-        return f'data:{type_};base64,' + base64.b64encode(contenu).decode()
+        return _data_uri(self.logo)
+
+
+def _data_uri(fichier):
+    """Une image incorporée à la page : data:<type>;base64,…"""
+    if not fichier:
+        return ''
+    import base64
+    import mimetypes
+    try:
+        with fichier.open('rb') as f:
+            contenu = f.read()
+    except (OSError, ValueError):
+        return ''
+    type_ = mimetypes.guess_type(fichier.name)[0] or 'image/png'
+    return f'data:{type_};base64,' + base64.b64encode(contenu).decode()
+
+
+# ---------------------------------------------------------------- Facture normalisée électronique (FNE)
+
+class ConfigurationFNE(models.Model):
+    """Raccordement à la plateforme FNE de la DGI. La clé API, secrète, se définit dans l'environnement du serveur
+    (KODE_FNE_API_KEY) : elle n'est ni saisie ni conservée dans la base."""
+    MODES = [('DESACTIVEE', 'Désactivée — aucune certification'),
+             ('MANUELLE', 'Manuelle — certification sur la plateforme de la DGI, numéro saisi dans KODE'),
+             ('TEST', 'Automatique — environnement de test de la DGI'),
+             ('PRODUCTION', 'Automatique — production')]
+    mode = models.CharField('Mode', max_length=12, choices=MODES, default='MANUELLE')
+    url_test = models.CharField('Adresse de l\'environnement de test', max_length=200, default='http://54.247.95.108/ws')
+    url_production = models.CharField('Adresse de production', max_length=200, blank=True,
+                                      help_text='Transmise par la DGI après validation de vos spécimens de factures.')
+    etablissement = models.CharField('Établissement', max_length=100, blank=True,
+                                     help_text='Tel que déclaré dans votre espace FNE.')
+    point_de_vente = models.CharField('Point de vente', max_length=100, blank=True,
+                                      help_text='Tel que déclaré dans votre espace FNE.')
+    montants_devise = models.BooleanField('Factures export : montants transmis dans la devise de la facture', default=False,
+                                          help_text='Sinon en FCFA, au cours de la facture. À confirmer lors des essais '
+                                                    'avec la DGI.')
+    visuel = models.FileField('Visuel FNE', upload_to='fne/', blank=True,
+                              validators=[FileExtensionValidator(['png', 'jpg', 'jpeg', 'svg'])],
+                              help_text='Le visuel officiel fourni par la DGI, imprimé à côté du QR code.')
+    delai = models.PositiveSmallIntegerField('Délai d\'attente de la plateforme (secondes)', default=30)
+    solde_stickers = models.IntegerField('Stickers restants', null=True, blank=True, editable=False)
+    alerte_stickers = models.BooleanField('Alerte de stock de stickers', default=False, editable=False)
+    solde_le = models.DateTimeField('Solde relevé le', null=True, blank=True, editable=False)
+
+    class Meta:
+        verbose_name = 'Configuration FNE'
+        verbose_name_plural = 'Configuration FNE'
+
+    def __str__(self):
+        return f'FNE — {self.get_mode_display()}'
+
+    @classmethod
+    def courante(cls):
+        return cls.objects.order_by('pk').first() or cls.objects.create()
+
+    def active(self):
+        return self.mode != 'DESACTIVEE'
+
+    def automatique(self):
+        return self.mode in ('TEST', 'PRODUCTION')
+
+    def url(self):
+        return (self.url_test if self.mode == 'TEST' else self.url_production).strip().rstrip('/')
+
+    def cle(self):
+        return 'Définie' if getattr(settings, 'KODE_FNE_API_KEY', '') else 'Absente (variable KODE_FNE_API_KEY)'
+    cle.short_description = 'Clé API'
+
+    def clean(self):
+        if self.mode == 'PRODUCTION' and not self.url_production.strip():
+            raise ValidationError({'url_production': 'Indiquez l\'adresse de production transmise par la DGI.'})
+        if self.automatique() and not (self.etablissement.strip() and self.point_de_vente.strip()):
+            raise ValidationError('L\'établissement et le point de vente sont exigés par la FNE.')
+
+    def visuel_data_uri(self):
+        return _data_uri(self.visuel)
+
+
+class EchangeFNE(models.Model):
+    """Journal des échanges avec la plateforme FNE (surveillance des transactions demandée par la DGI)."""
+    OPERATIONS = [('SIGN', 'Certification'), ('REFUND', 'Avoir')]
+    date = models.DateTimeField('Date', auto_now_add=True)
+    document = models.CharField('Document', max_length=150)
+    objet_type = models.CharField(max_length=60)
+    objet_id = models.CharField(max_length=40)
+    operation = models.CharField('Opération', max_length=6, choices=OPERATIONS)
+    url = models.CharField('Adresse', max_length=300)
+    requete = models.JSONField('Requête', default=dict)
+    statut_http = models.PositiveSmallIntegerField('Statut HTTP', null=True, blank=True)
+    reponse = models.TextField('Réponse', blank=True)
+    succes = models.BooleanField('Réussi', default=False)
+    utilisateur = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                    verbose_name='Utilisateur')
+
+    class Meta:
+        verbose_name = 'Échange avec la FNE'
+        verbose_name_plural = 'Échanges avec la FNE'
+        ordering = ['-date', '-id']
+
+    def __str__(self):
+        return f'{self.get_operation_display()} — {self.document}'

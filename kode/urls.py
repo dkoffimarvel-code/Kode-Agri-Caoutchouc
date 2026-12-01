@@ -26,6 +26,7 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('tracabilite/', core_views.tracabilite, name='tracabilite'),
     path('notifications/', core_views.mes_notifications, name='mes-notifications'),
+    path('fne/', core_views.fne_suivi, name='fne-suivi'),
     path('planteurs/import/', pv.import_tickets, name='import_tickets'),
     path('planteurs/import/modele/', pv.modele_import, name='modele_import'),
     path('planteurs/generation/', pv.generation_factures, name='generation_factures'),

@@ -112,6 +112,10 @@ class Ressource:
     def apres_enregistrement(self, obj, request):
         pass
 
+    def apres_action(self, action, obj, request):
+        """Après une action réussie depuis la fiche (transmission à la FNE après validation…)."""
+        pass
+
     def contexte(self, obj, request):
         return {}
 
@@ -461,6 +465,7 @@ def action(request, slug, pk, code):
     if not r.autorise(a, obj, request.user):
         raise PermissionDenied('Cette opération ne vous revient pas pour ce document.')
     if _executer(request, a.fn, obj, request.user, request.POST):
+        r.apres_action(a, obj, request)
         from .notifications import apres_action
         apres_action(r, a, obj, request.user, request.POST)
     if not r.modele.objects.filter(pk=pk).exists():

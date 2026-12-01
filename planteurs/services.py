@@ -9,6 +9,7 @@ from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 
+from core import fne
 from core.models import (ZERO, Article, ErreurMetier, Parcelle, Tiers, Usine, comptabiliser, compte_tresorerie, entrepot,
                          journaliser, lettrer, mouvement_tresorerie,
                          mouvement)
@@ -254,8 +255,10 @@ def generer_receptions_factures(debut, fin, date_compta, user=None):
 
     for tiers, cmds in par_tiers.items():
         livraisons = sum((c.montant for c in cmds), ZERO)
-        f = FactureAchatFDT.objects.create(tiers=tiers, date=date_compta, periode_debut=debut, periode_fin=fin,
-                                           montant_livraisons=livraisons)
+        f = FactureAchatFDT(tiers=tiers, date=date_compta, periode_debut=debut, periode_fin=fin,
+                            montant_livraisons=livraisons)
+        fne.a_certifier(f)              # bordereau d'achat de produits agricoles à certifier (FNE)
+        f.save()
         for c in cmds:
             c.facture = f
             c.save()

@@ -1,6 +1,7 @@
 """Écrans du module 1."""
 from django.urls import reverse
 
+from core import fne
 from core.crud import Action, Lignes, Ressource, enregistrer, page
 from core.ecrans import ADMIN, COLLECTE, COMPTA, DG, RessourceTiers
 from . import services as s
@@ -138,13 +139,15 @@ class Factures(Ressource):
     filtres = ('statut',)
     sections = [('Décompte', ['numero', 'tiers', 'date', 'periode_debut', 'periode_fin', 'poids', 'statut', 'ordre']),
                 ('Net à payer = livraisons + primes − avances − retenues',
-                 ['montant_livraisons', 'montant_primes', 'montant_avances', 'montant_retenues', 'net_a_payer'])]
+                 ['montant_livraisons', 'montant_primes', 'montant_avances', 'montant_retenues', 'net_a_payer']),
+                ('Bordereau d\'achat — facture normalisée électronique (FNE)', fne.SECTION[1])]
     lignes = [
         Lignes('Livraisons', 'commandes', ('numero', 'date', 'ticket', 'ticket__lot', 'poids', 'prix_unitaire', 'montant')),
         Lignes('Primes acquises', 'primes', ('type', 'mois', 'base_kg', 'montant')),
         Lignes('Avances récupérées', 'recuperations', ('avance', 'avance__type', 'montant')),
         Lignes('Retenues', 'retenues', ('nature', 'montant')),
     ]
+    actions = fne.actions(EQUIPE + [COMPTA])
     roles = EQUIPE
     lecteurs = LECTEURS
 

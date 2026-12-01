@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Sum
 
-from core.models import ZERO, Article, Document, Specifications, Tiers, Usine, param
+from core.models import ZERO, Article, CertifiableFNE, Document, Specifications, Tiers, Usine, param
 
 EMBALLAGES = [('GPS5', 'Metal box GPS5'), ('MB5', 'Metal box MB5'), ('PALETTE', 'Palette en plastique'), ('VRAC', 'En vrac')]
 PAIEMENTS = [('PREFINANCEMENT', 'Préfinancement'), ('REMISE_DOC', 'Paiement contre remise documentaire')]
@@ -428,7 +428,7 @@ class ChargeLogistique(Document):
         ordering = ['-id']
 
 
-class FactureVente(Document):
+class FactureVente(Document, CertifiableFNE):
     SOUCHE = 'FEX'
     sous_contrat = models.OneToOneField(SousContrat, on_delete=models.PROTECT, related_name='facture',
                                         verbose_name='Sous-contrat')

@@ -12,4 +12,5 @@
 <p class="mentions">Arrêtée la présente facture à la somme de {{ f.total_ttc|en_lettres:'XOF' }}.</p>
 <p class="mentions">Règlement : {{ f.client.get_mode_reglement_display }} — échéance le {{ f.echeance|date:'d/m/Y' }}.
 {% if societe.banque or societe.rib %}<br>Coordonnées bancaires : {{ societe.banque }}{% if societe.rib %} — RIB {{ societe.rib }}{% endif %}{% if societe.swift %} — SWIFT {{ societe.swift }}{% endif %}{% endif %}</p>
+{% include '_fne.html' with doc=f %}
 {% endblock %}

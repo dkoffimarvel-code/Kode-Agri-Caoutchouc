@@ -290,6 +290,8 @@ def valider_facture_client(f, user=None, data=None):
     comptabiliser('SORTIE_PF', f.date, f'Sortie de stock — {f.numero}', cout, piece=f.numero,
                   analytique_debit=ventilation_par_grade(sortis), analytique_credit=ventilation_par_grade(sortis, -1))
     f.statut = 'VALIDEE'
+    from core import fne
+    fne.a_certifier(f)              # facture normalisée électronique
     f.save()
     journaliser(user, f, 'Validation', f'{ht + tva} FCFA TTC')
     return f'Facture {f.numero} comptabilisée : {ht + tva:.0f} FCFA TTC.'

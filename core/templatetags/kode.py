@@ -136,3 +136,18 @@ def en_lettres(montant, devise='XOF'):
     """Montant en toutes lettres : « un million quatre cent seize mille francs CFA »."""
     from core.lettres import en_lettres as lettres
     return lettres(montant or 0, devise or 'XOF')
+
+
+@register.simple_tag
+def qr_svg(contenu, echelle=3):
+    """QR code en SVG incorporé (lien de vérification de la facture normalisée)."""
+    if not contenu:
+        return ''
+    import segno
+    from django.utils.safestring import mark_safe
+    return mark_safe(segno.make(contenu, error='m').svg_inline(scale=echelle, border=2))
+
+
+@register.filter
+def nature_fne(doc):
+    return doc._meta.verbose_name

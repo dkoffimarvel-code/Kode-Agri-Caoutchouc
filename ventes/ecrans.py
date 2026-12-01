@@ -1,6 +1,7 @@
 """Écrans du module 5."""
 from django.urls import reverse
 
+from core import fne
 from core.crud import Action, Lignes, Ressource, enregistrer
 from core.ecrans import ADMIN, COMPTA, DG, LABO, LOG, MAG, SPECS, RessourceTiers
 from . import services as s
@@ -20,11 +21,12 @@ class Clients(RessourceTiers):
     types = ('CLIENT',)
     colonnes = ('code', 'nom', 'localite', 'nom_position', 'devise', 'incoterm', 'conditions_paiement', 'resume_specs',
                 'actif')
-    champs = ['code', 'type', 'nom', 'telephone', 'courriel', 'localite', 'adresse_livraison', 'ncc', 'rccm', 'position_fiscale',
+    champs = ['code', 'type', 'nom', 'telephone', 'courriel', 'localite', 'adresse_livraison', 'ncc', 'rccm', 'type_client_fne',
+              'position_fiscale',
               'compte_tiers',
               'devise', 'incoterm', 'conditions_paiement', 'documents_requis'] + SPECS + ['centre_gestion', 'actif']
     sections = [('Identité', ['code', 'nom', 'telephone', 'courriel', 'localite', 'adresse_livraison', 'centre_gestion', 'actif']),
-                ('Identifiants fiscaux', ['ncc', 'rccm']),
+                ('Identifiants fiscaux', ['ncc', 'rccm', 'type_client_fne']),
                 ('Conditions commerciales', ['nom_position', 'compte_tiers', 'devise', 'incoterm', 'conditions_paiement',
                                              'documents_requis']),
                 ('Spécifications contractuelles (7 tests)', SPECS)]
@@ -159,6 +161,10 @@ class SousContrats(Ressource):
             return self.champs
         return [] if obj.statut == 'CLOTURE' else SousContrat.SUIVI
 
+    def apres_action(self, action, obj, request):
+        if action.code == 'facturer':           # la facture export part aussitôt à la FNE (B2F)
+            fne.apres_validation(request, FactureVente.objects.filter(sous_contrat=obj).first())
+
     def liens(self, obj):
         liens = []
         if obj.statut != 'BROUILLON' and obj.lignes.exists():
@@ -277,10 +283,11 @@ class FacturesExport(Ressource):
                 'reste', 'soldee')
     champs = ['echeance']
     sections = [('', ['numero', 'date', 'client', 'sous_contrat', 'poids', 'montant_devise', 'devise', 'taux_change',
-                      'montant_fcfa', 'echeance', 'encaisse', 'reste', 'soldee'])]
+                      'montant_fcfa', 'echeance', 'encaisse', 'reste', 'soldee']), fne.SECTION]
     lignes = [Lignes('Encaissements', 'reglements', ('numero', 'date', 'compte_tresorerie', 'montant', 'taux_change',
                                                      'ecart_change', 'statut'))]
     creation = False
+    actions = fne.actions([COMPTA])
     roles = [COMPTA]
     lecteurs = [LOG]
 

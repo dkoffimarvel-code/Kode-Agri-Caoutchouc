@@ -1,6 +1,7 @@
 """Module 8 — tâches de l'accueil, selon le rôle de l'utilisateur."""
 from django.urls import reverse
 
+from core import fne
 from core.crud import a_role
 from core.ecrans import ADMIN, COMPTA, DG
 
@@ -29,5 +30,6 @@ def taches(user):
                   ('Règlements à valider', Reglement.objects.filter(statut='BROUILLON').count(),
                    reverse('liste', args=['reglements']) + '?statut=BROUILLON'),
                   ('Lignes de relevé bancaire en suspens', LigneReleve.objects.filter(mouvement__isnull=True).count(),
-                   reverse('liste', args=['releves']))]
+                   reverse('liste', args=['releves'])),
+                  ('Documents à certifier par la FNE', len(fne.documents_en_attente()), reverse('fne-suivi'))]
     return liste

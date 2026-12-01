@@ -413,10 +413,13 @@ def facturer_sous_contrat(sc, user=None, data=None):
     prix_tonne = sc.montant() / sc.quantite() * 1000
     montant = (poids / 1000 * prix_tonne).quantize(CENT)
     d = _date(data)
-    f = FactureVente.objects.create(sous_contrat=sc, client=sc.client(), date=d, poids=poids, devise=sc.devise(),
-                                    montant_devise=montant, taux_change=sc.taux_change,
-                                    montant_fcfa=(montant * sc.taux_change).quantize(Decimal('1')),
-                                    echeance=d + timedelta(days=int(param('DELAI_PAIEMENT'))))
+    f = FactureVente(sous_contrat=sc, client=sc.client(), date=d, poids=poids, devise=sc.devise(),
+                     montant_devise=montant, taux_change=sc.taux_change,
+                     montant_fcfa=(montant * sc.taux_change).quantize(Decimal('1')),
+                     echeance=d + timedelta(days=int(param('DELAI_PAIEMENT'))))
+    from core import fne
+    fne.a_certifier(f)                  # facture normalisée électronique (B2F)
+    f.save()
     comptabiliser('FACTURE_VENTE', d, f'Facture export {f.numero} — {f.client.nom}', f.montant_fcfa, f.client, f.numero,
                   compte_debit=f.client.compte_tiers,
                   analytique_credit={'grade': sc.grade, 'usine': sc.usine, 'quantite': poids})

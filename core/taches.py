@@ -9,7 +9,7 @@ from importlib import import_module
 from django.urls import reverse
 
 from .crud import a_role
-from .ecrans import ADMIN, CDG, DG, LOG, MAG, PROD
+from .ecrans import ADMIN, CDG, COMPTA, DG, LOG, MAG, PROD
 
 # Dans l'ordre des modules du cahier des charges.
 FOURNISSEURS = [
@@ -29,6 +29,7 @@ FOURNISSEURS = [
 DETENTION = [LOG, MAG, DG, ADMIN]          # conteneurs vides : la logistique et l'empotage agissent, la direction suit
 GESTION = [CDG, DG, ADMIN]                 # § 9.5.3 : alertes de gestion notifiées aux responsables
 LABO_PRODUCTION = [PROD, ADMIN]            # résultats du laboratoire attendus par la production
+FNE = [COMPTA, ADMIN]                      # stock de stickers de la facture normalisée électronique
 
 
 def taches(user):
@@ -89,4 +90,12 @@ def alertes(user, cache=None):
                               'message': f'Résultats du laboratoire disponibles — {c.panier} : P0 {c.p0}, PRI {c.pri}.'}
                              for c in prs.notifications_production()]
         liste += cache['labo']
+    if a_role(user, FNE):
+        if 'fne' not in cache:
+            from .models import ConfigurationFNE
+            c = ConfigurationFNE.courante()
+            cache['fne'] = [{'cle': 'FNE-STICKERS', 'url': reverse('fne-suivi'),
+                             'message': f'Stock de stickers FNE bas : {c.solde_stickers} restant(s). Rechargez-le dans votre '
+                                        'espace FNE.'}] if c.alerte_stickers else []
+        liste += cache['fne']
     return liste

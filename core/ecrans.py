@@ -1,8 +1,9 @@
 """Écrans du socle : paramétrage, stock, comptabilité."""
-from .crud import Action, Lignes, Ressource, a_role, enregistrer
+from .crud import Action, Lignes, Ressource, a_role, enregistrer, page
 from django.db.models import Case, IntegerField, Value, When
 
-from .models import (SANS_JOURNAL, SCHEMAS, Article, Campagne, CategorieArticle, CentreCout, CentreGestion, Compte, Courriel,
+from .models import (SANS_JOURNAL, SCHEMAS, Article, Campagne, CategorieArticle, CentreCout, CentreGestion, Compte,
+                     ConfigurationFNE, Courriel, EchangeFNE,
                      Ecriture,
                      Entrepot, FormatReleve, Historique, Journal, MouvementStock, Parametre, PositionFiscale, RegleComptable,
                      Societe, Souche, Tiers, Usine, ZoneCollecte, centres_visibles, filtrer_par_centre)
@@ -217,9 +218,9 @@ class Positions(Ressource):
     slug = 'positions-fiscales'
     groupe = P
     colonnes = ('code', 'libelle', 'etranger', 'par_defaut', 'taux_tva_achats', 'compte_tva_deductible',
-                'compte_tva_immobilisations', 'taux_tva_ventes', 'compte_tva_collectee')
+                'compte_tva_immobilisations', 'taux_tva_ventes', 'compte_tva_collectee', 'code_fne')
     champs = ['code', 'libelle', 'etranger', 'par_defaut', 'taux_tva_achats', 'compte_tva_deductible',
-              'compte_tva_immobilisations', 'taux_tva_ventes', 'compte_tva_collectee']
+              'compte_tva_immobilisations', 'taux_tva_ventes', 'compte_tva_collectee', 'code_fne']
     roles = [COMPTA, ADMIN]
 
 
@@ -356,3 +357,49 @@ class Identite(Ressource):
     def queryset(self, request):
         Societe.courante()
         return Societe.objects.all()
+
+
+@enregistrer
+class ConfigurationFne(Ressource):
+    """Raccordement à la plateforme FNE de la DGI : mode, adresses, établissement, point de vente. La clé API se définit
+    dans l'environnement du serveur (KODE_FNE_API_KEY)."""
+    modele = ConfigurationFNE
+    slug = 'configuration-fne'
+    groupe = P
+    titre = 'Facture normalisée électronique (FNE)'
+    colonnes = ('mode', 'etablissement', 'point_de_vente', 'cle', 'solde_stickers', 'solde_le')
+    champs = ['mode', 'url_test', 'url_production', 'etablissement', 'point_de_vente', 'montants_devise', 'delai', 'visuel']
+    sections = [('Raccordement', ['mode', 'url_test', 'url_production', 'cle', 'delai']),
+                ('Émetteur déclaré à la DGI', ['etablissement', 'point_de_vente']),
+                ('Factures', ['montants_devise', 'visuel']),
+                ('Stickers', ['solde_stickers', 'alerte_stickers', 'solde_le'])]
+    creation = False
+    roles = [COMPTA, ADMIN]
+
+    def queryset(self, request):
+        ConfigurationFNE.courante()
+        return ConfigurationFNE.objects.all()
+
+    def liens(self, obj):
+        from django.urls import reverse
+        return [('Suivi de la certification', reverse('fne-suivi'))]
+
+
+@enregistrer
+class EchangesFne(Ressource):
+    """Journal des échanges avec la plateforme FNE : chaque requête, sa réponse et son statut."""
+    modele = EchangeFNE
+    slug = 'echanges-fne'
+    groupe = P
+    titre = 'Échanges avec la FNE'
+    colonnes = ('date', 'operation', 'document', 'statut_http', 'succes', 'utilisateur')
+    filtres = ('operation', 'succes')
+    recherche = ('document',)
+    sections = [('', ['date', 'operation', 'document', 'url', 'statut_http', 'succes', 'utilisateur']),
+                ('Requête et réponse', ['requete', 'reponse'])]
+    creation = False
+    roles = [COMPTA, ADMIN]
+    lecteurs = []
+
+
+page(P, 'Suivi de la certification FNE', 'fne-suivi', [COMPTA, ADMIN])

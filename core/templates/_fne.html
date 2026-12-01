@@ -1,0 +1,4 @@
+{% load kode %}{% if doc.certifiee %}<div class="fne"><div>{% qr_svg doc.fne_token %}</div><div>{% if config_fne.visuel %}<img class="fne-visuel" src="{{ config_fne.visuel_data_uri }}" alt="FNE">{% endif %}
+<b>{{ intitule|default:'Facture normalisée électronique' }}</b><br>N° {{ doc.fne_reference }}<br>
+<span class="note">Certifié{% if doc.fne_date %} le {{ doc.fne_date|date:'d/m/Y à H:i' }}{% endif %} — vérifiable par le QR code sur la plateforme de la DGI.</span></div></div>
+{% elif doc.fne_statut %}<div class="fne-non-certifie">Document non certifié par la DGI (facture normalisée électronique) — à ne pas remettre au client.</div>{% endif %}

@@ -1,6 +1,7 @@
 """Écrans du module 8."""
 from django.urls import reverse
 
+from core import fne
 from core.crud import Action, Choix, Lignes, Ressource, a_role, enregistrer, page
 from core.ecrans import ADMIN, COMPTA, DG, LABO, LOG, MAG
 from core.models import CompteTresorerie, MouvementTresorerie, Tiers
@@ -83,7 +84,7 @@ class FacturesClients(Ressource):
     filtres = ('statut',)
     champs = ['client', 'date', 'echeance', 'objet', 'taux_tva']
     sections = [('Facture', ['numero', 'client', 'client__nom_position', 'date', 'echeance', 'objet', 'statut']),
-                ('Montants', ['poids', 'total_ht', 'taux_tva', 'tva', 'total_ttc', 'encaisse', 'reste'])]
+                ('Montants', ['poids', 'total_ht', 'taux_tva', 'tva', 'total_ttc', 'encaisse', 'reste']), fne.SECTION]
     lignes = [
         Lignes('Lignes de la facture', 'lignes', ('libelle', 'compte', 'quantite', 'prix_unitaire', 'montant'),
                champs=['libelle', 'compte', 'quantite', 'prix_unitaire'], editable=lambda f: f.statut == 'BROUILLON'),
@@ -92,12 +93,17 @@ class FacturesClients(Ressource):
     gabarit = 'compta/_vente_locale.html'
     actions = [Action('valider', 'Valider la facture', s.valider_facture_client, lambda f: f.statut == 'BROUILLON',
                       style='primaire', roles=EQUIPE,
-                      confirmer='Valider ? Les colis sortiront du stock et la facture sera comptabilisée avec sa TVA.')]
+                      confirmer='Valider ? Les colis sortiront du stock et la facture sera comptabilisée avec sa TVA.')] \
+        + fne.actions(EQUIPE)
     roles = EQUIPE + [LOG]
     lecteurs = [MAG, LABO]
 
     def modifiable(self, obj):
         return obj.statut == 'BROUILLON'
+
+    def apres_action(self, action, obj, request):
+        if action.code == 'valider':
+            fne.apres_validation(request, obj)
 
     def formulaire(self, form, request, obj):
         # Les colis proposés dépendent des exigences du client : il ne change plus une fois la facture ouverte.

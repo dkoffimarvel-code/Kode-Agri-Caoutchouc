@@ -8,4 +8,5 @@
 <tfoot><tr><td colspan="2">Total à payer</td><td class="num">{{ f.montant_devise|num }} {{ f.devise }}</td></tr></tfoot></table>
 <p class="mentions">Arrêtée la présente facture à la somme de {{ f.montant_devise|en_lettres:f.devise }}.</p>
 <p class="note">Contre-valeur : {{ f.montant_fcfa|num }} FCFA au taux de {{ f.taux_change }}. Banque de domiciliation : {{ sc.banque_domiciliation|default:'—' }}.</p>
+{% include '_fne.html' with doc=f %}
 {% endblock %}
