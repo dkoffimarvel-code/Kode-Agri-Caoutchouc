@@ -319,7 +319,7 @@ def valider_sortie(s, user=None, data=None):
         # La consommation quitte le centre des achats stockés pour le centre consommateur.
         f = l.article.famille
         conso = {'centre_cout': s.centre_cout, 'article': l.article, 'usine': _site(s.centre_cout, s.entrepot),
-                 'quantite': l.quantite}
+                 'quantite': l.quantite, 'zone': s.zone}
         stocke = {'centre_cout': l.article.centre_cout, 'article': l.article, 'usine': s.entrepot.usine,
                   'quantite': -l.quantite}
         if perm:

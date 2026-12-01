@@ -5,10 +5,11 @@ from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 
 from core.crud import a_role
-from core.ecrans import ADMIN, MAINT, RESP_MAINT
+from core.ecrans import ADMIN, MAINT, PARC, RESP_MAINT
 from core.models import ZERO, ErreurMetier, entrepot, journaliser, param, stock
 from .models import (PRIORITES, DemandeIntervention, OrdreTravail, PieceOT, PlanPreventif, Releve, Technicien,
                      TypeMaintenance, quantite)
@@ -92,7 +93,8 @@ def technicien_de(user):
 def enregistrer_releve(compteur, jour, valeur, user=None):
     """Relevé cumulé d'un compteur. S'il franchit le seuil d'un plan conditionnel, l'OT préventif est créé aussitôt
     (RG-10.1). Renvoie les OT créés."""
-    _exiger_equipe(user, 'Le relevé des compteurs')
+    _exiger(de_l_equipe(user) or (compteur.equipement.niveau == 'VEHICULE' and a_role(user, [PARC])),
+            'Le relevé des compteurs revient à l\'équipe de maintenance (au parc automobile pour un véhicule).')
     valeur, unite = Decimal(valeur), compteur.unite()
     _exiger(jour <= aujourd_hui(), 'Un relevé ne se date pas dans le futur.')
     avant = compteur.releves.filter(date__lte=jour).order_by('-date', '-id').first()
@@ -126,9 +128,11 @@ def _ouvert(plan):
 
 
 def _echus_sur(compteur):
+    """Plans du compteur dont le seuil, avancé de leur anticipation, est atteint."""
     valeur = compteur.valeur()
-    return [p for p in compteur.plans.filter(actif=True, equipement__actif=True, type__declencheur='COMPTEUR', prochain_seuil__lte=valeur)
-            if not _ouvert(p)]
+    plans = compteur.plans.filter(actif=True, equipement__actif=True, type__declencheur='COMPTEUR').annotate(
+        declenchement=F('prochain_seuil') - F('avance'))
+    return [p for p in plans.filter(declenchement__lte=valeur) if not _ouvert(p)]
 
 
 def plans_echus(jour=None):
@@ -138,7 +142,8 @@ def plans_echus(jour=None):
     echus = []
     for plan in PlanPreventif.objects.filter(actif=True, equipement__actif=True).select_related('type', 'compteur'):
         if plan.sur_compteur():
-            atteint = plan.compteur_id is not None and plan.prochain_seuil is not None and plan.compteur.valeur() >= plan.prochain_seuil
+            atteint = (plan.compteur_id is not None and plan.prochain_seuil is not None
+                       and plan.compteur.valeur() >= plan.prochain_seuil - plan.avance)
         else:
             atteint = plan.prochaine_echeance is not None and plan.prochaine_echeance <= horizon
         if atteint and not _ouvert(plan):

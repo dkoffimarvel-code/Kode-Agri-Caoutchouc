@@ -54,7 +54,8 @@ def ajouter_mois(jour, n):
 class Equipement(models.Model):
     """Écran 10.1 — fiche machine. Le parc est une arborescence : site → atelier → ligne → machine → sous-ensemble ; un
     sous-ensemble (le brûleur d'un séchoir) reçoit ses interventions et consolide ses coûts sur sa machine."""
-    NIVEAUX = [('LIGNE', 'Ligne de production'), ('MACHINE', 'Machine'), ('SOUS_ENSEMBLE', 'Sous-ensemble')]
+    NIVEAUX = [('LIGNE', 'Ligne de production'), ('MACHINE', 'Machine'), ('SOUS_ENSEMBLE', 'Sous-ensemble'),
+               ('VEHICULE', 'Véhicule ou engin (parc automobile)')]
     code = models.CharField('Code équipement', max_length=20, unique=True)
     designation = models.CharField('Désignation', max_length=120)
     niveau = models.CharField('Niveau', max_length=13, choices=NIVEAUX, default='MACHINE')
@@ -107,8 +108,8 @@ class Equipement(models.Model):
         erreurs = {}
         parent = self.parent if self.parent_id else None
         attendu = {'LIGNE': None, 'MACHINE': 'LIGNE', 'SOUS_ENSEMBLE': 'MACHINE'}.get(self.niveau)
-        if self.niveau == 'LIGNE' and parent is not None:
-            erreurs['parent'] = 'Une ligne de production se rattache directement à son atelier.'
+        if self.niveau in ('LIGNE', 'VEHICULE') and parent is not None:
+            erreurs['parent'] = 'Une ligne de production se rattache directement à son atelier ; un véhicule, à rien.'
         elif self.niveau == 'SOUS_ENSEMBLE' and (parent is None or parent.niveau != 'MACHINE'):
             erreurs['parent'] = 'Un sous-ensemble appartient à une machine.'
         elif self.niveau == 'MACHINE' and parent is not None and parent.niveau != attendu:
@@ -192,8 +193,8 @@ class Equipement(models.Model):
 
 class Compteur(models.Model):
     """Compteur de la machine — base des plans préventifs conditionnels."""
-    TYPES = [('HEURES', 'Heures de marche'), ('TONNES', 'Tonnage traité'), ('CYCLES', 'Cycles')]
-    UNITES = {'HEURES': 'h', 'TONNES': 't', 'CYCLES': 'cycles'}
+    TYPES = [('HEURES', 'Heures de marche'), ('TONNES', 'Tonnage traité'), ('CYCLES', 'Cycles'), ('KM', 'Kilométrage')]
+    UNITES = {'HEURES': 'h', 'TONNES': 't', 'CYCLES': 'cycles', 'KM': 'km'}
     equipement = models.ForeignKey(Equipement, on_delete=models.CASCADE, related_name='compteurs', verbose_name='Équipement')
     type = models.CharField('Compteur', max_length=6, choices=TYPES)
 
@@ -312,6 +313,8 @@ class PlanPreventif(models.Model):
     intervalle = models.DecimalField('Intervalle', max_digits=10, decimal_places=1, null=True, blank=True,
                                      help_text='Plan sur compteur : toutes les … heures, tonnes ou cycles.')
     prochain_seuil = models.DecimalField('Prochain seuil', max_digits=12, decimal_places=1, null=True, blank=True)
+    avance = models.DecimalField('Anticiper de', max_digits=10, decimal_places=1, default=ZERO,
+                                 help_text='Plan sur compteur : l\'OT naît ce nombre d\'unités avant le seuil (1 000 km avant une vidange).')
     gamme = models.TextField('Gamme opératoire', blank=True)
     duree_estimee = models.DecimalField('Durée estimée (heures)', max_digits=6, decimal_places=2)
     actif = models.BooleanField('Actif', default=True)
@@ -340,6 +343,8 @@ class PlanPreventif(models.Model):
                 erreurs['compteur'] = 'Ce compteur n\'est ni celui de l\'équipement, ni celui de la machine qui le porte.'
             if (self.intervalle or 0) <= 0:
                 erreurs['intervalle'] = 'Indiquez l\'intervalle entre deux interventions.'
+            elif not ZERO <= (self.avance or ZERO) < self.intervalle:
+                erreurs['avance'] = 'L\'anticipation est positive et reste sous l\'intervalle entre deux interventions.'
             if self.prochain_seuil is None:
                 erreurs['prochain_seuil'] = 'Indiquez le seuil de la prochaine intervention.'
         elif self.type_id:

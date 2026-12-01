@@ -386,6 +386,10 @@ class SortieStock(Document):
     motif = models.CharField('Motif / destinataire', max_length=150, blank=True)
     ordre_travail = models.ForeignKey('maintenance.OrdreTravail', null=True, blank=True, on_delete=models.PROTECT,
                                       related_name='sorties', editable=False, verbose_name='Ordre de travail (maintenance)')
+    vehicule = models.ForeignKey('parc.Vehicule', null=True, blank=True, on_delete=models.PROTECT, related_name='sorties',
+                                 verbose_name='Véhicule', help_text='Pneumatiques, lubrifiants ou carburant sortis pour un véhicule.')
+    zone = models.ForeignKey('core.ZoneCollecte', null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                             verbose_name='Zone de collecte', help_text='Vide : celle du centre de coûts.')
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
 
     class Meta:

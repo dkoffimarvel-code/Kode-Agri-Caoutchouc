@@ -3,7 +3,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from core.crud import Action, Choix, Lignes, Ressource, a_role, enregistrer, page
-from core.ecrans import ADMIN, CDG, COMPTA, DG, LABO, MAG, MAGASIN, ACHATS, MAINT, P, PROD, RESP_MAINT
+from core.ecrans import ADMIN, CDG, COMPTA, DG, LABO, MAG, MAGASIN, ACHATS, MAINT, P, PARC, PROD, RESP_MAINT
 from core.models import Article, CentreCout, Tiers
 from production.models import CentreCharge, PosteCharge
 from . import contrats as ct
@@ -15,7 +15,7 @@ G = 'Maintenance'
 RESPONSABLES = [RESP_MAINT, ADMIN]
 EQUIPE = [MAINT, RESP_MAINT, ADMIN]
 LECTEURS = [PROD, CDG, DG]                               # la production suit ses machines, le contrôle de gestion les coûts
-SIGNALEMENT = [PROD, LABO, MAG, MAINT, RESP_MAINT, ADMIN]           # qui signale une panne
+SIGNALEMENT = [PROD, LABO, MAG, MAINT, RESP_MAINT, PARC, ADMIN]     # qui signale une panne
 
 
 def _types_qualification():
@@ -59,6 +59,7 @@ class Equipements(Ressource):
         return Equipement.avec_etat(Equipement.objects.select_related('parent', 'usine', 'atelier', 'poste_charge', 'centre_cout'))
 
     def formulaire(self, form, request, obj):
+        form.fields['niveau'].choices = [c for c in Equipement.NIVEAUX if c[0] != 'VEHICULE']   # un véhicule naît au parc automobile
         form.fields['parent'].queryset = Equipement.objects.filter(niveau__in=('LIGNE', 'MACHINE'), actif=True).exclude(
             pk=obj.pk if obj else None)
         form.fields['atelier'].queryset = CentreCharge.objects.select_related('usine')
@@ -84,9 +85,9 @@ class PlansPreventifs(Ressource):
     recherche = ('libelle', 'equipement__code', 'equipement__designation')
     filtres = ('type', 'actif')
     champs = ['equipement', 'libelle', 'type', 'periodicite', 'unite_periode', 'prochaine_echeance', 'compteur', 'intervalle',
-              'prochain_seuil', 'gamme', 'duree_estimee', 'actif']
+              'prochain_seuil', 'avance', 'gamme', 'duree_estimee', 'actif']
     sections = [('Plan', ['equipement', 'libelle', 'type', 'actif']),
-                ('Déclenchement', ['frequence', 'echeance', 'compteur']),
+                ('Déclenchement', ['frequence', 'echeance', 'compteur', 'avance']),
                 ('Gamme opératoire', ['gamme', 'duree_estimee'])]
     lignes = [Lignes('Pièces et consommables requis', 'pieces', ('article', 'quantite'), champs=['article', 'quantite']),
               Lignes('Ordres de travail générés', 'ordres', ('numero', 'date', 'date_prevue', 'technicien', 'statut'), ajout=False)]

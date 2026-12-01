@@ -58,6 +58,7 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('ENT', 'Entretien de carrière', 'ENT-', 'AAAA', 4, 'ANNUELLE'),
     ('DI', 'Demande d\'intervention', 'DI-', 'AAAA', 4, 'ANNUELLE'), ('OT', 'Ordre de travail', 'OT-', 'AAAA', 4, 'ANNUELLE'),
     ('CTM', 'Contrat de maintenance', 'CTM-', 'AAAA', 4, 'ANNUELLE'),
+    ('PLN', 'Plein de carburant', 'PLN-', 'AAAA', 5, 'ANNUELLE'), ('RCB', 'Relevé de carte carburant', 'RCB-', 'AAAA', 4, 'ANNUELLE'),
 ]
 def _pdf(texte):
     """Un PDF d'une page portant une ligne de texte : justificatif factice du jeu de démonstration."""
@@ -138,6 +139,12 @@ TYPES_MAINTENANCE = [  # code, libellé, famille, déclencheur, objet (§ 10.2)
     ('CORRECTIVE', 'Corrective', 'CORRECTIF', 'PANNE', 'Remise en état après arrêt ou dysfonctionnement'),
     ('AMELIORATIVE', 'Améliorative', 'AMELIORATIF', 'DECISION', 'Modification pour fiabiliser ou augmenter la performance'),
     ('REGLEMENTAIRE', 'Réglementaire', 'REGLEMENTAIRE', 'ECHEANCE', 'Contrôle obligatoire : appareils sous pression, levage, électricité'),
+]
+TYPES_DOCUMENTS = [  # code, libellé, véhicules concernés, à échéance, obligatoire (§ 11.4)
+    ('CARTE_GRISE', 'Carte grise', 'ROUTIERS', False, True), ('ASSURANCE', 'Assurance', 'TOUS', True, True),
+    ('VISITE_TECHNIQUE', 'Visite technique', 'ROUTIERS', True, True), ('VIGNETTE', 'Vignette', 'ROUTIERS', True, True),
+    ('CARTE_TRANSPORT', 'Autorisation de transport', 'ROUTIERS', True, False),
+    ('VGP', 'Vérification périodique des engins de levage', 'ENGINS', True, True),
 ]
 CAUSES_DEFAILLANCE = [('USURE', 'Usure normale'), ('MECANIQUE', 'Casse ou défaut mécanique'), ('ELECTRIQUE', 'Défaut électrique'),
                       ('HYDRAULIQUE', 'Fuite ou défaut hydraulique ou pneumatique'), ('THERMIQUE', 'Surchauffe ou défaut de combustion'),
@@ -268,7 +275,8 @@ class Command(BaseCommand):
                 ('INTRANTS', 'Intrants chimiques', 'STOCKABLE', '331', '6041', None),
                 ('EMBALLAGES', 'Emballages', 'STOCKABLE', '335', '6043', None),
                 ('CONSO', 'Consommables non stockés', 'CONSOMMABLE', None, '605', 'ADMIN'),
-                ('TRAVAUX', 'Maintenance et travaux', 'SERVICE', None, '624', 'MAINT-U01')):
+                ('TRAVAUX', 'Maintenance et travaux', 'SERVICE', None, '624', 'MAINT-U01'),
+                ('CARBURANT', 'Carburants et lubrifiants', 'STOCKABLE', '331', '6053', None)):
             CategorieArticle.objects.get_or_create(code=code, defaults=dict(
                 libelle=lib, type_achat=type_, compte_stock=c(stock_) if stock_ else None, compte_charge=c(charge),
                 compte_variation=c('6033') if stock_ else None, centre_cout=CentreCout.objects.filter(code=centre).first()))
@@ -334,6 +342,18 @@ class Command(BaseCommand):
         for nom, jours, bmc in (('MAERSK', 13, True), ('CMA CGM', 30, False), ('MSC', 30, False)):
             Armateur.objects.get_or_create(nom=nom, defaults=dict(jours_detention=jours, bmc_obligatoire=bmc))
         self.referentiel_maintenance()
+        self.referentiel_parc()
+
+    def referentiel_parc(self):
+        """Module 11 : le gasoil de la cuve et les documents réglementaires des véhicules et des engins (§ 11.4)."""
+        from core.models import CategorieArticle
+        from parc.models import TypeDocument
+        if not Article.objects.filter(code='GASOIL').exists():
+            Article.objects.create(code='GASOIL', designation='Gasoil', categorie='FG', unite='L',
+                                   famille=CategorieArticle.objects.get(code='CARBURANT'))
+        for code, libelle, concerne, a_echeance, obligatoire in TYPES_DOCUMENTS:
+            TypeDocument.objects.get_or_create(code=code, defaults=dict(libelle=libelle, concerne=concerne, a_echeance=a_echeance,
+                                                                        obligatoire=obligatoire))
 
     def referentiel_maintenance(self):
         """Module 10 : les cinq natures d'intervention (§ 10.2) et les causes de défaillance de l'analyse de fiabilité."""
@@ -525,10 +545,147 @@ class Command(BaseCommand):
         self.demo_paie(admin, auj)
         self.demo_carriere(admin, auj)
         self.demo_maintenance(admin, mdp)
+        self.demo_parc(mdp)
         self.stdout.write(self.style.SUCCESS(
             f'Données de démonstration créées. Comptes (mot de passe « {mdp} ») : admin, collecte, production, labo, '
-            f'logistique, magasin, compta, dg, achats, magasinier, controle, rh, maintenance, technicien, borne (borne de pointage).\n'
+            f'logistique, magasin, compta, dg, achats, magasinier, controle, rh, maintenance, technicien, parc, '
+            f'borne (borne de pointage).\n'
             f'Fichier de pesées à importer : {exemples / "pesees_a_importer.csv"}'))
+
+    def demo_parc(self, mdp):
+        """Module 11 : la flotte de l'usine 1 — deux camions de collecte, un 4×4 de liaison et un chariot élévateur —, leurs
+        documents, deux mois de pleins à la cuve et à la carte Petro Ivoire, le relevé du mois dernier rapproché et facturé,
+        celui du mois en cours avec un plein oublié, la vidange du premier camion arrivée à échéance, une consommation en dérive,
+        le second camion en panne et le 4×4 dont la visite technique est échue."""
+        import io
+        from achats import services as acs
+        from achats.models import LigneSortie, SortieStock
+        from compta import services as cs
+        from core.ecrans import PARC
+        from core.models import CategorieArticle, ZoneCollecte, mouvement
+        from immobilisations.models import Immobilisation
+        from maintenance import services as ms
+        from maintenance.models import DemandeIntervention, PlanPreventif, TypeMaintenance
+        from parc import services as ps
+        from parc.models import DocumentVehicule, Plein, ReleveCarburant, TypeDocument, Vehicule
+        gestionnaire = User.objects.create_user('parc', password=mdp, first_name='Mariam (gestionnaire de flotte)')
+        gestionnaire.groups.add(Group.objects.get(name=PARC))
+        CentreGestion.objects.get(code='DIRECTION').utilisateurs.add(gestionnaire)
+        resp, compta = User.objects.get(username='maintenance'), User.objects.get(username='compta')
+        auj, u1, magasin = timezone.localdate(), Usine.objects.get(code='U01'), Entrepot.objects.get(code='U01-MAGA')
+        jour = lambda n: auj - timedelta(days=n)          # noqa: E731
+        gasoil = Article.objects.get(code='GASOIL')
+        mouvement(jour(75), gasoil, magasin, 9000, 5850000, 'STOCK-INIT', 'Cuve de gasoil de l\'usine — stock initial')
+        pieces = CategorieArticle.objects.get(code='PIECES')
+        pneu = Article.objects.create(code='PNEU-315', designation='Pneu 315/80 R22.5', categorie='FG', famille=pieces, unite='u')
+        mouvement(jour(75), pneu, magasin, 8, 1440000, 'STOCK-INIT', 'Stock initial')
+        petro = Tiers.objects.create(type='FRAIS_GENERAUX', nom='Petro Ivoire', localite='Abidjan, Plateau')
+        zones = {z.code: z for z in ZoneCollecte.objects.all()}
+        ibrahim, awa, lassina = (Tiers.objects.get(type='SALARIE', nom=n) for n in ('Ibrahim Sanogo', 'Awa Koné', 'Lassina Ouattara'))
+        centre = lambda code: CentreCout.objects.get(code=code)          # noqa: E731
+        CentreCout.objects.create(code='VH0002', libelle='Camion de collecte VH0002', type='INDIRECT', unite_oeuvre='km',
+                                  zone=zones['BONOUA'])
+        CentreCout.objects.create(code='VL0001', libelle='Véhicule de liaison VL0001', type='INDIRECT', unite_oeuvre='km')
+        flotte = {}
+        for code, champs in (
+                ('4521 JK 01', dict(type='CAMION', categorie='COLLECTE', marque='Renault', modele='Kerax 380', annee=auj.year - 4,
+                                    capacite=19, reservoir=300, consommation_reference=32, centre_cout=centre('VH0001'),
+                                    zone=zones['ABOISSO'], criticite='CRITIQUE', conducteur=ibrahim, numero_chassis='VF622GVA000112233',
+                                    immobilisation=Immobilisation.objects.filter(designation='Camion de collecte VH0001').first())),
+                ('5120 KL 01', dict(type='CAMION', categorie='COLLECTE', marque='Mercedes-Benz', modele='Actros 1840', annee=auj.year - 7,
+                                    capacite=18, reservoir=390, consommation_reference=34, centre_cout=centre('VH0002'),
+                                    zone=zones['BONOUA'], criticite='CRITIQUE')),
+                ('2210 GH 01', dict(type='4X4', categorie='LIAISON', marque='Toyota', modele='Hilux double cabine', annee=auj.year - 3,
+                                    capacite=1, reservoir=80, consommation_reference=11, centre_cout=centre('VL0001'), conducteur=awa)),
+                ('CHAR-02', dict(type='CHARIOT', categorie='MANUTENTION', compteur='HEURES', marque='Toyota', modele='8FD30',
+                                 annee=auj.year - 1, capacite=3, reservoir=60, consommation_reference=4, centre_cout=centre('PROD-U01'),
+                                 conducteur=lassina))):
+            flotte[code] = Vehicule.objects.create(immatriculation=code, usine=u1, carburant=gasoil, **champs)
+        camion, camion2, hilux, chariot = flotte.values()
+        for vehicule, valeur in ((camion, 84000), (camion2, 132400), (hilux, 61200), (chariot, 1180)):
+            ms.enregistrer_releve(vehicule.compteur_principal(), jour(62), valeur, gestionnaire)
+
+        # Les documents réglementaires : la visite technique du 4×4 est échue, celle du premier camion et la vérification du
+        # chariot sont à renouveler.
+        def document(vehicule, code, echeance=None, montant=0, numero=''):
+            type_ = TypeDocument.objects.get(code=code)
+            debut = (echeance - timedelta(days=364)) if echeance else None
+            DocumentVehicule.objects.create(vehicule=vehicule, type=type_, numero=numero, date_debut=debut, date_echeance=echeance,
+                                            montant=montant, delivre_par={'ASSURANCE': 'NSIA Assurances', 'VGP': 'Bureau Veritas'}.get(code, ''))
+        for vehicule, echeances in ((camion, {'ASSURANCE': (200, 1460000), 'VISITE_TECHNIQUE': (18, 45000), 'VIGNETTE': (120, 73000),
+                                              'CARTE_TRANSPORT': (240, 60000)}),
+                                    (camion2, {'ASSURANCE': (150, 1380000), 'VISITE_TECHNIQUE': (95, 45000), 'VIGNETTE': (120, 73000)}),
+                                    (hilux, {'ASSURANCE': (90, 650000), 'VISITE_TECHNIQUE': (-6, 25000), 'VIGNETTE': (120, 40000)}),
+                                    (chariot, {'ASSURANCE': (300, 240000), 'VGP': (12, 85000)})):
+            if not vehicule.engin():
+                document(vehicule, 'CARTE_GRISE', numero=f'CG-{vehicule.immatriculation.replace(" ", "")}')
+            for code, (dans, montant) in echeances.items():
+                document(vehicule, code, auj + timedelta(days=dans), montant)
+
+        # Les plans d'entretien sur compteur (RG-11.1) : la vidange du premier camion approche.
+        conditionnelle = TypeMaintenance.objects.get(code='CONDITIONNELLE')
+        for vehicule, libelle, intervalle, seuil, avance, duree in (
+                (camion, 'Vidange moteur, filtres à huile et à gasoil', 10000, 90000, 1000, 3),
+                (camion, 'Permutation et contrôle des pneumatiques', 20000, 100000, 1000, 2),
+                (camion2, 'Vidange moteur, filtres à huile et à gasoil', 10000, 140000, 1000, 3),
+                (hilux, 'Révision constructeur', 10000, 70000, 500, 4),
+                (chariot, 'Entretien périodique (500 heures)', 500, 1500, 50, 3)):
+            PlanPreventif.objects.create(equipement=vehicule.equipement, libelle=libelle, type=conditionnelle, intervalle=intervalle,
+                                         compteur=vehicule.compteur_principal(), prochain_seuil=seuil, avance=avance, duree_estimee=duree)
+
+        # Deux mois de pleins : à la cuve de l'usine et à la carte Petro Ivoire ; le dernier plein du camion est en dérive.
+        def plein(vehicule, n, compteur, litres, source='CUVE', prix=None, complet=True):
+            p = Plein.objects.create(vehicule=vehicule, date=jour(n), compteur=compteur, quantite=litres, source=source, complet=complet,
+                                     fournisseur=petro if source == 'CARTE' else None, carte=f'PI-{vehicule.pk:04d}' if source == 'CARTE' else '',
+                                     prix_unitaire=prix, conducteur=vehicule.conducteur)
+            ps.valider_plein(p, gestionnaire)
+            return p
+        km = 84000
+        for i, (n, parcouru, litres) in enumerate(((60, 0, 150), (53, 800, 254), (46, 820, 262), (39, 760, 245), (32, 790, 250),
+                                                   (25, 800, 258), (18, 810, 261), (11, 780, 250), (4, 650, 262))):
+            km += parcouru
+            plein(camion, n, km, litres, *(('CARTE', 715) if i % 2 == 0 else ('CUVE',)))
+        km = 132400
+        for n, parcouru, litres in ((58, 0, 200), (49, 900, 305), (40, 880, 300), (31, 910, 312), (22, 870, 296), (13, 900, 305)):
+            km += parcouru
+            plein(camion2, n, km, litres)
+        km = 61200
+        for n, parcouru, litres in ((61, 0, 60), (47, 640, 70), (33, 610, 66), (19, 655, 72), (5, 590, 64)):
+            km += parcouru
+            plein(hilux, n, km, litres, 'CARTE', 720)
+        heures = 1180
+        for n, travail, litres in ((60, 0, 40), (50, 11, 45), (40, 12, 47), (30, 11, 45), (20, 12, 49), (10, 11, 44), (2, 12, 48)):
+            heures += travail
+            plein(chariot, n, heures, litres)
+
+        # Les pneumatiques avant du premier camion, sortis du magasin pour lui.
+        bon = SortieStock.objects.create(date=jour(35), entrepot=magasin, centre_cout=camion.centre_cout, vehicule=camion,
+                                         motif='Remplacement des pneumatiques avant')
+        LigneSortie.objects.create(sortie=bon, article=pneu, quantite=2)
+        acs.valider_sortie(bon, gestionnaire)
+
+        # Le relevé de la carte du mois dernier, rapproché puis facturé ; celui du mois en cours, avec un plein oublié.
+        def releve(reference, pleins, de_plus=()):
+            r = ReleveCarburant.objects.create(fournisseur=petro, reference=reference, date=max([p.date for p in pleins] + [jour(1)]))
+            lignes = [f'{p.date:%d/%m/%Y};{p.vehicule.immatriculation};{p.carte};{p.quantite};{p.montant}' for p in pleins] + list(de_plus)
+            ps.importer_releve(r, io.StringIO('date;immatriculation;carte;litres;montant\n' + '\n'.join(lignes)), gestionnaire)
+            ps.rapprocher(r, gestionnaire)
+            return r
+        ce_mois = auj.replace(day=1)
+        a_la_carte = Plein.objects.filter(source='CARTE').order_by('date', 'id')
+        precedent = [p for p in a_la_carte if (ce_mois - timedelta(days=1)).replace(day=1) <= p.date < ce_mois]
+        if precedent:
+            r = releve(f'PI-{precedent[0].date:%Y%m}', precedent)
+            ps.facturer(r, compta)
+            cs.valider_facture(r.facture, compta)
+        releve(f'PI-{auj:%Y%m}', [p for p in a_la_carte if p.date >= ce_mois],
+               [f'{jour(1):%d/%m/%Y};2210 GH 01;PI-{hilux.pk:04d};35;25200'])
+
+        # Le second camion est en panne depuis hier : la panne signalée par le parc est prise en urgence par l'atelier.
+        panne = DemandeIntervention.objects.create(equipement=camion2.equipement, date=timezone.now() - timedelta(hours=26),
+                                                   emetteur=gestionnaire, urgence='URGENTE', arret=True,
+                                                   symptome='L\'embrayage patine en charge sur la piste de Bonoua.')
+        ms.accepter(panne, resp)
 
     def demo_maintenance(self, admin, mdp):
         """Module 10 : le parc de l'usine 1, ses plans préventifs, un mois d'interventions et la journée en cours — une

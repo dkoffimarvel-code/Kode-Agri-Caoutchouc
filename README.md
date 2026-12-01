@@ -16,10 +16,11 @@ planteur au conteneur embarqué et à sa traduction comptable :
 | Module 8 — Comptabilité et finance | Écritures automatiques dont le journal et les comptes se paramètrent tous (règles de comptabilisation, positions fiscales, compte de tiers par fiche), compte d'attente « biens reçus non facturés », facture fournisseur sur réception avec rapprochement à trois niveaux, factures clients de vente locale avec TVA collectée, règlements et encaissements avec écarts de change, comptes de caisse et de banque, rapprochement bancaire avec un format de relevé par banque, planning de trésorerie mensuel et hebdomadaire, position de change, régularisations avec extourne automatique, abonnements, charges à répartir, provisions, verrou de période, balance générale, grand livre, balance âgée clients |
 | Module 9 — Contrôle de gestion | Journal analytique alimenté par tous les modules (activité, grade, campagne, site, zone de collecte), routine d'import et réconciliation avec la comptabilité générale, correction des affectations, unités d'œuvre et répartition mensuelle des charges indirectes par compte général, cascade du coût de revient FOB et du coût complet, compte de résultat de gestion (mois, cumul, budget, exercice précédent), reporting des coûts par grade, site et zone, coûts standards et écarts, budget en deux couches (maquette depuis les réalisés, import Excel, validation en deux temps, verrouillage, révisions), suivi budget / réalisé avec écarts sur quantité et sur prix, bons à budgétiser CAPEX, indicateurs clés et alertes, tableau de trésorerie glissant sur treize semaines, business plan et scénarios |
 | Module 10 — Maintenance des engins et des machines | Parc d'équipements en arborescence (site, atelier, ligne, machine, sous-ensemble) rattaché aux postes de charge de la production et aux immobilisations, compteurs et relevés, cinq types de maintenance paramétrables, plans préventifs à date ou sur compteur qui génèrent leurs ordres de travail, demandes d'intervention qualifiées par le responsable maintenance (traitement en urgence d'un équipement critique à l'arrêt), ordre de travail planifié (technicien, pièces réservées, arrêt négocié avec la production), exécuté (temps passés, pièces sorties du magasin, cause et remède) puis clôturé, demande d'achat et attente de pièce, coûts par équipement, atelier, site et période, disponibilité, MTBF, MTTR et part du préventif, causes récurrentes, plan de charge, pièces critiques et réapprovisionnement, arbitrage réparer ou remplacer ; **sous-traitance** : contrats de maintenance (périmètre, durée, coût forfaitaire ou à l'intervention, visites périodiques) signés par la direction, ordre de travail confié à un prestataire par l'un des trois circuits d'achat (demande pré-remplie au tarif du contrat convertie en commande à son approbation, appel d'offres sans contrat, commande de la visite contractuelle qui crée l'OT), clôture de l'OT qui vaut réception de la prestation, facture rapprochée de la commande et bloquée au-delà de la tolérance jusqu'à la validation du responsable maintenance, forfait facturé par période avec les OT pour justificatifs, suivi des factures et coût de sous-traitance par équipement |
+| Module 11 — Parc automobile (première livraison) | Fiche véhicule ou engin (identité, catégorie d'usage, compteur kilométrique ou heures-moteur, capacité, conducteur titulaire et son historique, immobilisation, centre de coûts), documents réglementaires paramétrables avec échéances, alertes et conformité, entretien sur compteur par les plans et les ordres de travail du module 10 (déclenchés à l'approche du seuil), pleins de carburant à la cuve (sortie de stock), à la carte, au bon ou en espèces, consommation aux 100 km ou à l'heure et dérives, relevés des cartes carburant importés, rapprochés des pleins puis facturés, imputation par véhicule et par zone de collecte, coût de revient au kilomètre ou à l'heure par véhicule et par catégorie |
 
-Reste à développer : le module 11 (parc automobile). Dans le module 9, la paie, les missions, les pièces consommées et
-les prestations reçues par la maintenance alimentent le journal analytique ; le parc automobile le fera à son arrivée, par
-le même mécanisme.
+Reste à développer, dans le module 11 : les affectations des conducteurs et les missions, et les prestations confiées à
+un garage ou à un transporteur (deuxième livraison). Dans le module 9, la paie, les missions, les pièces consommées, les
+prestations reçues par la maintenance et le carburant des véhicules alimentent le journal analytique.
 
 ## Démarrage
 
@@ -32,7 +33,7 @@ python manage.py runserver
 
 Puis ouvrir http://localhost:8000. Comptes de démonstration (mot de passe `kode2026`) : `admin`, `collecte`,
 `production`, `labo`, `logistique`, `magasin`, `compta`, `dg`, `achats`, `magasinier`, `controle`, `rh`, `maintenance`,
-`technicien`, et `borne`, le compte d'une borne de pointage, qui n'ouvre que la borne. Des fichiers d'essai
+`technicien`, `parc`, et `borne`, le compte d'une borne de pointage, qui n'ouvre que la borne. Des fichiers d'essai
 sont créés dans `exemples/` : `pesees_a_importer.csv` (pont-bascule), `releve_bancaire.csv` et
 `releve_bancaire_debit_credit.csv` (le même relevé dans deux formats de banque, pour le rapprochement bancaire),
 `budget_a_importer.xlsx` (le budget de l'exercice au format d'import).
@@ -89,6 +90,13 @@ remplacée sous contrat et clôturée ce matin, a une facture 10 % au-dessus du 
 Énergie Services entretient le groupe électrogène au forfait mensuel (facture du mois dernier comptabilisée, dépannage du
 démarreur pour justificatif, vidange à venir confiée au prestataire) ; le rebobinage du moteur de la presse attend
 l'appel d'offres des achats.
+
+Pour le parc automobile, `parc` est la gestionnaire de flotte. Quatre véhicules : le camion de collecte 4521 JK 01 (sa
+vidange est arrivée à échéance et son ordre de travail attend l'atelier, son dernier plein est en dérive, sa visite
+technique est à renouveler), le camion 5120 KL 01 (en panne depuis hier, pris en urgence par l'atelier), le 4×4 de
+liaison 2210 GH 01 (visite technique échue : non conforme) et le chariot élévateur CHAR-02 (vérification des engins de
+levage à renouveler). Deux mois de pleins à la cuve de l'usine et à la carte Petro Ivoire ; le relevé de la carte du
+mois dernier est rapproché et facturé, celui du mois en cours porte un plein du 4×4 qui n'a pas été saisi.
 
 Sans `--demo`, seule la base de paramétrage est créée (souches, articles, comptes, grille des grades…).
 En production : définir `KODE_SECRET_KEY`, `KODE_DEBUG=0`, `KODE_HOSTS` et les variables `KODE_DB_*` (PostgreSQL).
@@ -156,6 +164,12 @@ depuis le plan de charge (bouton du responsable) ou chaque jour par une tâche p
 python manage.py maintenance_preventive
 ```
 
+À l'arrivée du parc automobile (module 11), `initialiser` crée le rôle « Parc automobile », la famille « Carburants et
+lubrifiants » et l'article Gasoil (la cuve de l'usine se gère au magasin), les six documents réglementaires (carte
+grise, assurance, visite technique, vignette, autorisation de transport, vérification des engins de levage) et les
+souches des pleins et des relevés de cartes carburant. Les véhicules se saisissent ensuite au parc ; leurs plans
+d'entretien, au kilométrage ou aux heures-moteur, se créent dans la maintenance.
+
 ```bash
 python manage.py test
 ```
@@ -179,6 +193,9 @@ python manage.py test
   ses événements (`achats/signals.py` : demande approuvée, commande créée, commande validée, réception validée) : les OT
   en attente de pièce reprennent, la prestation d'un contrat se commande et la visite contractuelle crée son OT sans que
   les achats connaissent la maintenance.
+- `parc/` — module 11 : `models.py` (véhicule, documents, pleins, relevés de cartes), `services.py` (pleins, relevés,
+  facture du carburant), `indicateurs.py` (consommation, échéancier, coût de revient). Un véhicule est aussi un
+  équipement du module 10 (niveau « véhicule ») : ses compteurs, ses plans d'entretien et ses ordres de travail y vivent.
 - `core/fabrique.py` — fabriques de données réservées aux tests.
 
 ### Interface de pointage
@@ -700,3 +717,53 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   prestataire, un périmètre et un tarif, sans barème par nature d'intervention ; les visites d'un forfait se planifient
   par un plan préventif, et l'OT se confie alors au prestataire du forfait ; la facture d'un forfait se saisit pour un
   mois (pour un forfait trimestriel ou annuel, le premier mois de la période), rapprochée du montant du forfait.
+
+### Module 11 — Parc automobile (première livraison : flotte, documents, carburant, entretien et coût de revient)
+
+- **Fiche véhicule** (§ 11.1) : immatriculation, type (camion, 4×4, véhicule léger, chariot élévateur, chargeur, engin de
+  cour), catégorie d'usage (collecte du fond de tasse, liaison, manutention usine, cour), marque, modèle, châssis, année,
+  compteur (kilomètres, ou heures-moteur pour un engin), capacité (charge utile ou capacité de levage), carburant,
+  réservoir, consommation de référence, site, centre de coûts, zone de collecte habituelle, immobilisation (module 3),
+  criticité et conducteur titulaire, dont l'historique se garde. L'immatriculation s'enregistre en majuscules et ne peut
+  être celle d'un autre véhicule ni d'un équipement de l'usine. Le véhicule est aussi un équipement du module 10 :
+  l'atelier interne l'entretient avec la même logique que les machines, et ses coûts d'atelier s'y consolident.
+- **Documents réglementaires** (§ 11.4) : types paramétrables (concernant tous les véhicules, les véhicules routiers ou les
+  engins ; à échéance ou non ; obligatoires ou non ; délai d'alerte, 30 jours par défaut). Le document en vigueur d'un
+  type est celui de la dernière échéance ; il est « à renouveler » dans le délai d'alerte, valable jusqu'au soir de son
+  échéance, puis « échu ». Un document obligatoire manquant ou échu rend le véhicule non conforme — ce qui bloquera son
+  affectation (deuxième livraison). L'échéancier liste les documents manquants, échus, à renouveler et valides. Le coût
+  d'un document à échéance (prime, taxe) se répartit au jour près sur sa validité, d'où l'obligation de saisir son début ;
+  celui d'un document sans échéance (frais de carte grise) relève de l'acquisition du véhicule et n'entre pas dans le
+  coût de la période.
+- **Entretien** (§ 11.2, RG-11.1) : les plans d'entretien de la flotte sont des plans préventifs du module 10 sur le
+  compteur du véhicule, avec une anticipation (par exemple 1 000 km avant le seuil d'une vidange) ; le relevé du compteur
+  — saisi sur la fiche, ou à chaque plein — crée l'ordre de travail à l'approche du seuil, et l'échéance suivante part
+  du relevé à la remise en service. Une panne se signale sur le véhicule ; tant que son arrêt n'est pas levé, il est
+  « immobilisé ». Les pièces viennent du magasin.
+- **Carburant** (§ 11.3) : un plein à la cuve de l'usine sort le gasoil du magasin sur le véhicule (bon de sortie au
+  centre de coûts du véhicule, dans sa zone de collecte, au coût moyen du stock) ; à la carte ou au bon, il se valorise au
+  prix payé et se rapproche du relevé de la compagnie ; en espèces, il est remboursé par la note de frais du conducteur.
+  Chaque plein relève le compteur (il ne recule pas, ne se date pas dans le futur, ne dépasse pas le réservoir). La
+  consommation se mesure d'un plein complet au suivant (les pleins partiels entre deux comptent) ; au-delà de la
+  référence du véhicule plus la tolérance (15 %, paramètre), le plein est signalé en dérive.
+- **Relevés des cartes carburant** : le fichier de la compagnie (CSV) s'importe ; chaque ligne retrouve son plein (même
+  véhicule, même compagnie, plein à la carte ou au bon validé, à un jour près, à 2 % près sur les litres ; à défaut, le
+  plus proche en date puis en litres) ; un plein ne se rapproche qu'une fois — une ligne facturée deux fois par la
+  compagnie reste à justifier, comme une ligne sans plein saisi ou un plein payé en espèces. Un relevé vide ne se
+  rapproche pas, et une même référence de facture ne se facture pas deux fois chez un fournisseur. Rapproché, le relevé
+  devient la facture du fournisseur, une ligne par véhicule et par zone de collecte (compte 6053, centre de coûts du
+  véhicule, montants de la pompe, TVA à vérifier par la comptabilité avant validation).
+- **Coût de revient** (§ 11.6) : carburant (les pleins), entretien et réparations (les ordres de travail : temps passés,
+  pièces, prestations), pneumatiques et consommables (sorties du magasin pour le véhicule, hors OT et hors carburant),
+  amortissement (les échéances de l'immobilisation), assurance et taxes (les documents, au prorata) — rapportés aux
+  kilomètres ou aux heures parcourus d'après les relevés, par véhicule et par catégorie d'usage (dans une catégorie, les
+  véhicules au kilomètre et les engins à l'heure forment deux lignes : kilomètres et heures ne s'additionnent pas). Un
+  véhicule sorti du parc n'y figure plus que s'il a coûté sur la période.
+- **États** (§ 11.7) : fiche de vie et historique d'entretien, consommation et dérives (30 derniers jours par défaut),
+  échéancier des documents, coût de revient (depuis le 1er janvier par défaut) ; alertes de l'accueil du gestionnaire.
+- **Rôles** : « Parc automobile » (le gestionnaire de flotte : véhicules, documents, pleins, relevés, signalement des
+  pannes) ; l'atelier (module 10) crée les plans d'entretien et exécute les ordres de travail ; la comptabilité prépare et
+  valide la facture d'un relevé ; le contrôle de gestion consulte la consommation et les coûts.
+- **Limites connues** : la correspondance d'une ligne de relevé se fait par l'immatriculation ; les sorties du magasin
+  sans OT se rattachent au véhicule désigné sur le bon (pneumatiques, lubrifiants) ; les relevés de compteur ne viennent
+  pas encore des affectations (deuxième livraison).

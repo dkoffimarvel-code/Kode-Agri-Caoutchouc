@@ -3,7 +3,7 @@ from django.contrib.auth import views as auth
 from django.urls import path
 
 import core.ecrans, planteurs.ecrans, achats.ecrans, immobilisations.ecrans, production.ecrans, ventes.ecrans  # noqa: F401,E401 — déclare les écrans
-import frais.ecrans, rh.ecrans, compta.ecrans, gestion.ecrans, maintenance.ecrans  # noqa: F401,E401
+import frais.ecrans, rh.ecrans, compta.ecrans, gestion.ecrans, maintenance.ecrans, parc.ecrans  # noqa: F401,E401
 from core import crud, views as core_views
 from achats import views as av
 from compta import views as cv
@@ -12,6 +12,7 @@ from rh import views as rv
 from gestion import views as gv
 from immobilisations import views as iv
 from maintenance import views as mv
+from parc import views as parcv
 from planteurs import views as pv
 from production import views as prodv
 from ventes import views as vv
@@ -71,6 +72,10 @@ urlpatterns = [
     path('maintenance/fiabilite/', mv.fiabilite, name='maintenance-fiabilite'),
     path('maintenance/pieces/', mv.pieces, name='maintenance-pieces'),
     path('maintenance/factures/', mv.factures, name='maintenance-factures'),
+    path('parc/carburant/', parcv.carburant, name='parc-carburant'),
+    path('parc/echeancier/', parcv.echeancier, name='parc-echeancier'),
+    path('parc/couts/', parcv.couts, name='parc-couts'),
+    path('parc/releves/<int:pk>/importer/', parcv.importer_releve, name='parc-import-releve'),
     path('immobilisations/', iv.parc, name='immobilisations-parc'),
     path('immobilisations/dotations/', iv.dotations, name='immobilisations-dotations'),
     path('gestion/', gv.tableau_de_bord, name='gestion-tableau-de-bord'),

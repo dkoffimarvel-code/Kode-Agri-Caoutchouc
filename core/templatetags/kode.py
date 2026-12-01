@@ -51,6 +51,13 @@ def num(v):
 
 
 @register.filter
+def qte(v):
+    """Quantités, kilomètres, heures : milliers séparés, sans zéros inutiles — 90 210 ; 1 402,5."""
+    from decimal import Decimal
+    return '—' if v in (None, '') else f'{Decimal(v).normalize():,f}'.replace(',', ' ').replace('.', ',')
+
+
+@register.filter
 def jours(v):
     """Jours ou heures sans zéros inutiles : 22,2 — 12 — 9,83."""
     from decimal import Decimal

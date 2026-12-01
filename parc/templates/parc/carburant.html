@@ -1,0 +1,12 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Consommation de carburant{% endblock %}
+{% block contenu %}
+<div class="entete"><div><h1>Consommation de carburant</h1><p class="sous-titre">Litres et coût par véhicule, consommation mesurée d'un plein complet au suivant, face à la consommation de référence (tolérance de {{ tolerance }} %).</p></div>
+<div class="actions"><a class="btn primaire" href="{% url 'creer' 'pleins' %}">Saisir un plein</a></div></div>
+<form class="filtres" method="get">Du <input type="date" name="du" value="{{ du|date:'Y-m-d' }}"> au <input type="date" name="au" value="{{ au|date:'Y-m-d' }}"><button class="btn">Afficher</button></form>
+<div class="tableau"><table><thead><tr><th>Véhicule</th><th class="num">Pleins</th><th class="num">Litres</th><th class="num">Coût (FCFA)</th><th class="num">Parcouru</th><th class="num">Consommation moyenne</th><th class="num">Référence</th><th>Dérives</th></tr></thead>
+{% for l in lignes %}<tr><td><a href="{% url 'detail' 'vehicules' l.vehicule.pk %}">{{ l.vehicule }}</a></td><td class="num">{{ l.pleins }}</td><td class="num">{{ l.litres|qte }}</td><td class="num">{{ l.montant|fcfa }}</td><td class="num">{{ l.distance|qte }} {{ l.vehicule.unite }}</td>
+<td class="num">{% if l.moyenne is not None %}{{ l.moyenne|floatformat:1 }} {{ l.unite }}{% else %}—{% endif %}</td><td class="num">{% if l.reference %}{{ l.reference|floatformat:1 }}{% else %}—{% endif %}</td>
+<td>{% for p in l.derives %}<a class="badge ko" href="{% url 'detail' 'pleins' p.pk %}">{{ p.numero }}</a> {% empty %}—{% endfor %}</td></tr>
+{% empty %}<tr><td colspan="8" class="vide">Aucun véhicule en service.</td></tr>{% endfor %}</table></div>
+<p class="note">Une dérive signale une surconsommation, une fuite ou un usage non conforme à vérifier. Un plein partiel compte dans la consommation du plein complet suivant.</p>
+{% endblock %}

@@ -130,7 +130,7 @@ def _comptabiliser_facture(f):
             continue
         if l.quantite_attendue is None:                       # ligne libre : charge directe
             # Sur un compte d'attente, elle solde des frais d'approche reçus (dossier d'import).
-            axes = {'centre_cout': l.centre_cout, 'quantite': l.quantite, 'taux_tva': f.taux_tva}
+            axes = {'centre_cout': l.centre_cout, 'quantite': l.quantite, 'taux_tva': f.taux_tva, 'zone': l.zone}
             lignes.append((l.compte, tiers if l.compte in attentes else None, montant, 0,
                            None if l.compte in attentes else axes))
             continue

@@ -394,7 +394,8 @@ class Profils(Demo):
         self.assertIn('Pièces critiques', self.menu('Paramétrage'))
         maintenance = {l for l, _, _ in ind.taches(User.objects.get(username='maintenance'))}
         self.assertEqual({l: n for l, n in self.taches().items() if l in maintenance}, {
-            'Demandes d\'intervention à qualifier': 1, 'Ordres de travail à planifier': 3, 'Ordres de travail en attente de pièce': 1,
+            'Demandes d\'intervention à qualifier': 1, 'Ordres de travail à planifier': 4,          # dont la vidange d'un camion
+            'Ordres de travail en attente de pièce': 1,
             'Ordres de travail terminés à clôturer': 1, 'Pièces critiques à réapprovisionner': 1, 'Ordres de travail à exécuter': 1,
             'Factures de maintenance bloquées par un écart': 1})
         self.assertEqual(self.codes('/e/types-maintenance/', '/e/causes-defaillance/', '/e/techniciens/'), [200, 200, 200])

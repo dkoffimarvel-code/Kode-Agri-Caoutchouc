@@ -88,6 +88,7 @@ PARAMS_DEFAUT = {
     'CONGES_MOIS_REFERENCE': ('Congés — premier mois de la période de référence (1 : janvier)', '1'),
     'PERMISSIONS_JOURS_REMUNERES_AN': ('Permissions familiales — jours rémunérés par an (RG-7.3)', '10'),
     'MAINTENANCE_ANTICIPATION': ('Maintenance — jours d\'anticipation des OT préventifs à date (RG-10.1)', '15'),
+    'PARC_TOLERANCE_CONSOMMATION': ('Parc automobile — tolérance de consommation de carburant avant dérive (%)', '15'),
 }
 
 

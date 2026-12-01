@@ -92,6 +92,8 @@ class LigneFacture(models.Model):
     contrat_maintenance = models.ForeignKey('maintenance.ContratMaintenance', null=True, blank=True, on_delete=models.PROTECT,
                                             related_name='lignes_facture', editable=False, verbose_name='Forfait de maintenance')
     periode = models.DateField('Période facturée', null=True, blank=True, editable=False)
+    zone = models.ForeignKey('core.ZoneCollecte', null=True, blank=True, on_delete=models.PROTECT, related_name='+', editable=False,
+                             verbose_name='Zone de collecte')
     categorie_immobilisation = models.ForeignKey(
         'immobilisations.CategorieImmobilisation', null=True, blank=True, on_delete=models.PROTECT, related_name='+',
         limit_choices_to={'actif': True}, verbose_name='Immobilisable — catégorie',
