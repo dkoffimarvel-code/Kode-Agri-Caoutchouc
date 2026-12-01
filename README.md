@@ -13,12 +13,15 @@ planteur au conteneur embarqué et à sa traduction comptable :
 | Module 5 — Logistique et vente | Contrats Spot / Long terme, sous-contrats, ordres de voyage et conteneurs, empotage, contrôle à libération, bon d'expédition, transfert au port, départ navire, DUS et parafiscalité, facture export, clôture documentaire |
 | Module 6 — Notes de frais | Fiches des collaborateurs avec leur hiérarchie, catégories de dépenses rattachées à un compte de charge, saisie de la note et de ses justificatifs, soumission, approbation par le responsable hiérarchique, refus motivé, comptabilisation de la charge, de la TVA récupérable et de la dette envers le salarié, imputation analytique par centre de coûts, zone ou campagne, correction d'imputation propagée, remboursement groupé par collaborateur, confidentialité des données RH |
 | Module 7 — Ressources humaines | Fiche employé et contrats de travail avec avenants (poste, site, compte analytique, horaire théorique, rémunération, période d'essai), pointage dans KODE, à une borne en mode kiosque ou reçu d'un logiciel de pointage par une interface (API), feuilles de pointage rapprochées de l'horaire théorique (retards, départs anticipés, heures supplémentaires, oublis), arbitrage des anomalies, contrôle puis validation avant la paie, types de congé, de permission et d'absence paramétrables, acquisition mensuelle et soldes de congés, demandes avec leur circuit de validation (responsable hiérarchique puis service RH), barème de maintien du salaire en maladie, calendrier des jours fériés, calendrier de présence, registre des absences, espace personnel du collaborateur ; **paie** : rubriques de gain, de retenue et de charge patronale dont le calcul (montant fixe, pourcentage d'une base plafonnée, formule) vit dans des versions datées, structures de paie au mois et à l'heure, cotisations CNPS et barème de l'ITS paramétrables, éléments individuels et acomptes, paie du mois calculée par le service RH, soumise puis validée par la direction, comptabilisée avec son imputation analytique et payée, bulletin imprimable, journal de paie, déclarations sociales et fiscale, masse salariale ; **missions** : ordre de mission, barème des indemnités, approbation hiérarchique, avance, décompte au retour avec les notes de frais rattachées, régularisation par la trésorerie ou par la paie, suivi des avances et coût des missions ; **recrutement** : demande de personnel et son circuit d'approbation, ouverture du poste, pipeline des candidatures par étapes paramétrables avec évaluations partagées, proposition et décision d'embauche bornée par la période d'essai de la catégorie, création de la fiche employé et du contrat sans ressaisie, suivi de la prise de fonction (déclaration CNPS, visite médicale, certificat d'aptitude) ; **formation et carrière** : plan de formation, sessions, séances et présences, résultats et mise à jour des compétences, référentiel et matrice des compétences, entretiens de carrière et leur calendrier, contributions et financements du FDFP |
-| Module 8 — Comptabilité et finance | Écritures automatiques dont le journal et les comptes se paramètrent tous (règles de comptabilisation, positions fiscales, compte de tiers par fiche), compte d'attente « biens reçus non facturés », facture fournisseur sur réception avec rapprochement à trois niveaux, factures clients de vente locale avec TVA collectée, règlements et encaissements avec écarts de change, comptes de caisse et de banque, rapprochement bancaire avec un format de relevé par banque, planning de trésorerie mensuel et hebdomadaire, position de change, régularisations avec extourne automatique, abonnements, charges à répartir, provisions, verrou de période, balance générale, grand livre, balance âgée clients |
+| Module 8 — Comptabilité et finance | Écritures automatiques dont le journal et les comptes se paramètrent tous (règles de comptabilisation, positions fiscales, compte de tiers par fiche), compte d'attente « biens reçus non facturés », facture fournisseur sur réception avec rapprochement à trois niveaux, factures clients de vente locale avec TVA collectée, factures d'avoir sur les ventes locales et export (retour de colis, réclamation, annulation, remboursement ou imputation), facture normalisée électronique (FNE) certifiée par la plateforme de la DGI, règlements et encaissements avec écarts de change, comptes de caisse et de banque, rapprochement bancaire avec un format de relevé par banque, planning de trésorerie mensuel et hebdomadaire, position de change, régularisations avec extourne automatique, abonnements, charges à répartir, provisions, verrou de période, balance générale, grand livre, balance âgée clients |
 | Module 9 — Contrôle de gestion | Journal analytique alimenté par tous les modules (activité, grade, campagne, site, zone de collecte), routine d'import et réconciliation avec la comptabilité générale, correction des affectations, unités d'œuvre et répartition mensuelle des charges indirectes par compte général, cascade du coût de revient FOB et du coût complet, compte de résultat de gestion (mois, cumul, budget, exercice précédent), reporting des coûts par grade, site et zone, coûts standards et écarts, budget en deux couches (maquette depuis les réalisés, import Excel, validation en deux temps, verrouillage, révisions), suivi budget / réalisé avec écarts sur quantité et sur prix, bons à budgétiser CAPEX, indicateurs clés et alertes, tableau de trésorerie glissant sur treize semaines, business plan et scénarios |
 | Module 10 — Maintenance des engins et des machines | Parc d'équipements en arborescence (site, atelier, ligne, machine, sous-ensemble) rattaché aux postes de charge de la production et aux immobilisations, compteurs et relevés, cinq types de maintenance paramétrables, plans préventifs à date ou sur compteur qui génèrent leurs ordres de travail, demandes d'intervention qualifiées par le responsable maintenance (traitement en urgence d'un équipement critique à l'arrêt), ordre de travail planifié (technicien, pièces réservées, arrêt négocié avec la production), exécuté (temps passés, pièces sorties du magasin, cause et remède) puis clôturé, demande d'achat et attente de pièce, coûts par équipement, atelier, site et période, disponibilité, MTBF, MTTR et part du préventif, causes récurrentes, plan de charge, pièces critiques et réapprovisionnement, arbitrage réparer ou remplacer ; **sous-traitance** : contrats de maintenance (périmètre, durée, coût forfaitaire ou à l'intervention, visites périodiques) signés par la direction, ordre de travail confié à un prestataire par l'un des trois circuits d'achat (demande pré-remplie au tarif du contrat convertie en commande à son approbation, appel d'offres sans contrat, commande de la visite contractuelle qui crée l'OT), clôture de l'OT qui vaut réception de la prestation, facture rapprochée de la commande et bloquée au-delà de la tolérance jusqu'à la validation du responsable maintenance, forfait facturé par période avec les OT pour justificatifs, suivi des factures et coût de sous-traitance par équipement |
 | Module 11 — Parc automobile | Fiche véhicule ou engin (identité, catégorie d'usage, compteur kilométrique ou heures-moteur, capacité, conducteur titulaire et son historique, immobilisation, centre de coûts), documents réglementaires paramétrables avec échéances, alertes et conformité, entretien sur compteur par les plans et les ordres de travail du module 10 (déclenchés à l'approche du seuil), pleins de carburant à la cuve (sortie de stock), à la carte, au bon ou en espèces, consommation aux 100 km ou à l'heure et dérives, relevés des cartes carburant importés, rapprochés des pleins puis facturés, imputation par véhicule et par zone de collecte, coût de revient au kilomètre ou à l'heure par véhicule et par catégorie, affectations des conducteurs et des véhicules aux missions (un seul engagement à la fois, véhicule conforme et en service), kilomètres imputés au centre bénéficiaire, ordre de mission transmis au module RH et paie, incidents et sinistres, planning des affectations, véhicules confiés à un garage et tournées confiées à un transporteur (demande d'achat approuvée d'office et appel d'offres, ou commande d'appel d'un contrat-cadre ; clôture valant réception ; écart de facture signalé à l'acheteur) |
 
 Les onze modules du cahier des charges sont développés ; leurs limites connues sont décrites plus bas, module par module.
+S'y ajoutent des fonctions transverses : les tâches de l'accueil filtrées par rôle, les notifications par courriel,
+l'identité de l'entreprise sur les documents imprimés, les factures d'avoir sur les ventes locales et export, et la
+facture normalisée électronique (FNE), certifiée par la plateforme de la DGI.
 Dans le module 9, la paie, les missions, les pièces consommées, les prestations reçues par la maintenance et le parc
 automobile, le carburant et les kilomètres des véhicules alimentent le journal analytique.
 
@@ -103,8 +106,31 @@ port — mais sa visite échue bloquera le départ. Sous le contrat-cadre du Gar
 est en réparation et la facture du 4×4, au-delà du tarif, est bloquée et signalée à l'acheteur (`achats`). La tournée de
 Bonoua, faute du second camion, est confiée à un transporteur : deux offres sont en concurrence.
 
+Pour les corrections transverses, l'identité de l'entreprise est remplie de valeurs fictives (à remplacer), chaque
+compte de démonstration a une adresse en `@kode.local`, la facture locale validée porte un avoir de 25 kg pour un écart
+de poids, et la FNE est en mode manuel : la facture et son avoir attendent leur certification.
+
 Sans `--demo`, seule la base de paramétrage est créée (souches, articles, comptes, grille des grades…).
-En production : définir `KODE_SECRET_KEY`, `KODE_DEBUG=0`, `KODE_HOSTS` et les variables `KODE_DB_*` (PostgreSQL).
+
+En production, définir dans l'environnement du serveur :
+
+- `KODE_SECRET_KEY`, `KODE_DEBUG=0`, `KODE_HOSTS` et les variables `KODE_DB_*` (PostgreSQL) ;
+- `KODE_URL` : l'adresse de l'ERP vue des utilisateurs, vers laquelle pointent les liens des courriels ;
+- le serveur d'envoi des courriels : `KODE_EMAIL_HOST`, `KODE_EMAIL_PORT` (587 par défaut), `KODE_EMAIL_USER`,
+  `KODE_EMAIL_PASSWORD`, `KODE_EMAIL_TLS` (1 par défaut) ou `KODE_EMAIL_SSL=1` (port 465), `KODE_EMAIL_FROM`
+  (l'expéditeur). Sans serveur, les courriels sont préparés et journalisés mais s'affichent seulement dans la console ;
+- `KODE_FNE_API_KEY` : la clé API de votre espace FNE (onglet « Paramétrage »), qui n'est jamais saisie dans la base.
+
+Puis planifier ces deux commandes, par exemple toutes les cinq minutes (cron sous Linux, planificateur de tâches sous
+Windows) :
+
+```bash
+python manage.py notifier
+python manage.py certifier_fne
+```
+
+La première envoie les courriels (décisions à prendre, alertes, récapitulatif quotidien) ; la seconde retransmet à la
+FNE ce qui attend sa certification (après une panne de la plateforme, par exemple).
 
 ### Mettre à jour une base existante
 
@@ -117,6 +143,12 @@ python manage.py initialiser
 fiscales, formats de relevé, centres de stock, indicateurs, catégories d'immobilisations et de frais — sans toucher à
 ce qui existe déjà. Les deux commandes sont nécessaires après une mise à jour : sans la seconde, les opérations dont
 la règle manque sont refusées avec un message qui le dit.
+
+À l'arrivée des corrections transverses, `initialiser` crée la souche des factures d'avoir (AV). Renseignez ensuite
+Paramétrage → Identité de l'entreprise, Paramétrage → Facture normalisée électronique (mode, établissement, point de
+vente), le NCC, le courriel et le téléphone des clients, et les adresses de courriel des utilisateurs (chacun dans
+« Mes notifications », ou l'administration dans « Utilisateurs et profils »). Les factures validées avant la mise à
+jour restent hors FNE ; celles validées après attendent leur certification.
 
 À l'arrivée du module 9, les comptes reçoivent leur nature et leur activité par défaut, et l'ancien journal analytique
 du module 2 est conservé. Lancer ensuite, une fois, **Contrôle de gestion → Clôture de gestion → Importer les écritures
@@ -209,6 +241,13 @@ python manage.py test
   commande d'appel d'un contrat-cadre, réception à la clôture, écart signalé à l'acheteur, suivi), `indicateurs.py`
   (consommation, échéancier, coût de revient, planning, ordres de mission, tâches). Un véhicule est aussi un équipement
   du module 10 (niveau « véhicule ») : ses compteurs, ses plans d'entretien et ses ordres de travail y vivent.
+- `core/taches.py` — le registre des tâches et des alertes de l'accueil : chaque module fournit les siennes
+  (`<module>/taches.py`, ou ses indicateurs), filtrées selon le rôle ; l'accueil et les courriels s'en servent.
+- `core/notifications.py` — courriels : relevé périodique (commande `notifier`), file d'envoi journalisée avec reprise,
+  information du demandeur après une décision prise depuis un écran (crochet générique du cadre `crud.py`).
+- `core/fne.py` — facture normalisée électronique : charges utiles conformes à la procédure de la DGI, appel de la
+  plateforme, journal des échanges, cycle de certification ; `core/fne_simulateur.py` — un simulateur de la plateforme
+  pour les tests et les essais (commande `simuler_fne`) ; `core/lettres.py` — montants en toutes lettres.
 - `core/fabrique.py` — fabriques de données réservées aux tests.
 
 ### Interface de pointage
@@ -276,9 +315,25 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   (§ 8.3.1). Sont proposés les colis qualifiés par le laboratoire, libres de tout conteneur et conformes à la fiche du
   client ; il n'y a pas de contrôle à libération distinct comme à l'export. Un colis réservé par une facture n'est plus
   proposé à l'empotage et ne peut plus être déclassé ni reconditionné.
-- **Avoirs** : aucun avoir n'est géré, ni pour les factures locales ni pour les factures export.
-- **Documents imprimés** : leur en-tête (raison sociale, identifiants fiscaux) n'est pas encore paramétrable, et la
-  facture locale n'est pas une facture normalisée.
+- **Factures d'avoir** : elles se font sur une facture validée, locale ou export, par quantité reprise sur ses lignes,
+  au prix et au taux de TVA de la facture — c'est ainsi que la plateforme FNE certifie les avoirs. Trois natures :
+  retour de marchandise (le colis revient entier en stock et son coût des ventes est annulé), réclamation sur le poids
+  ou la qualité (quantité reprise sans mouvement de stock), annulation (tout est repris ; « Préparer la nouvelle
+  facture » reprend ses lignes et ses colis en brouillon, pour corriger un prix par exemple). L'avoir crédite le client
+  au cours de la facture, annule le produit, la TVA collectée et leur analytique (grade, site, kilos), puis s'impute sur
+  la facture d'origine ; ce qui dépasse son reste à encaisser se rembourse par un règlement (décaissement) ou s'impute
+  sur une autre facture ouverte du client dans la même devise (l'écart de cours va en écart de change). Un colis
+  retourné redevient vendable.
+- **Identité de l'entreprise** (Paramétrage → Identité de l'entreprise, réservé à l'administration) : raison sociale,
+  forme, capital, siège, contacts, RCCM, NCC, régime d'imposition, centre des impôts, n° employeur CNPS, banque, logo
+  et mentions de pied de page, repris par l'en-tête et le pied de tous les documents imprimés. La facture locale porte
+  en plus les identifiants du client (NCC, RCCM), les conditions de règlement, les coordonnées bancaires et la somme
+  arrêtée en toutes lettres ; la facture normalisée elle-même est décrite plus bas.
+- **Tâches de l'accueil** : chaque tâche et chaque alerte ne s'affichent qu'aux rôles qui peuvent la traiter — ceux de
+  l'action ou de l'écran qui la résout (les avances à approuver à la direction et à la comptabilité, les colis à
+  spécifier au laboratoire, la détention des conteneurs à la logistique, au magasin et à la direction…). Les achats, la
+  comptabilité et le contrôle de gestion ont reçu les leurs (demandes d'achat à approuver, commandes à valider,
+  factures bloquées, règlements à valider, documents à certifier par la FNE, budgets et bons CAPEX à valider…).
 
 ### Module 3 — Immobilisations
 
@@ -369,7 +424,7 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
 - **Limites connues** : dépenses en FCFA seulement ; l'avance et l'ordre de mission relèvent du module 7, qui reprend
   les notes rattachées à une mission dans son décompte ; pas de
   plafond par catégorie ni d'indemnité kilométrique ; les justificatifs sont joints à la note, pas à chaque ligne ; une
-  note se rembourse en entier ; pas de notification par courriel (les notes à traiter s'affichent à l'accueil) ; une
+  note se rembourse en entier ; une
   note comptabilisée ne s'annule pas depuis le module.
 
 ### Module 7 — Ressources humaines (première livraison : personnel, temps, congés et absences)
@@ -452,7 +507,7 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
 - **Limites connues** : pas de demi-journée ; le solde s'apprécie au jour de la demande, sans anticiper les droits à
   venir ; une absence approuvée après coup ne recalcule pas une acquisition déjà créditée (ajustement manuel) ; les
   fêtes mobiles se saisissent chaque année au calendrier ; pas de planning d'équipes tournantes (un horaire par
-  contrat, modifiable par avenant) ; pas de notification par courriel (les décisions à prendre s'affichent à l'accueil).
+  contrat, modifiable par avenant).
 
 ### Module 7 — Ressources humaines (deuxième livraison : paie et missions)
 
@@ -643,8 +698,7 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   quotidien moyen des 90 derniers jours.
 - **Business plan** : le cours de vente agit sur les prix et, à hauteur d'un taux d'indexation, sur le prix du fond de
   tasse ; les charges fixes d'usinage font varier le coût de revient au kilo avec le tonnage.
-- **Limites connues** : pas de graphiques (tableaux uniquement) ; les alertes s'affichent à l'accueil et sur le tableau
-  de bord, sans envoi de courriel ; le flux de trésorerie prévisionnel du budget est une approche simplifiée (produits −
+- **Limites connues** : pas de graphiques (tableaux uniquement) ; le flux de trésorerie prévisionnel du budget est une approche simplifiée (produits −
   charges − investissements) ; le business plan ne détaille pas le financement au-delà du besoin de campagne saisi.
 - **Numérotation** : un document antidaté sur une période précédente reprend la suite de sa période (exemple : une
   écriture de décembre passée après l'extourne du 1ᵉʳ janvier), sans jamais réutiliser un numéro.
@@ -821,3 +875,53 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   facture se traite à la réception de celle-ci ; l'engagement d'un véhicule ou d'un conducteur se contrôle au départ
   (deux missions planifiées peuvent se chevaucher) ; l'écart accepté d'une facture n'est pas réimputé au centre du
   véhicule dans le journal analytique (seule la charge reçue l'est).
+
+### Corrections transverses : notifications par courriel et facture normalisée électronique
+
+- **Notifications par courriel**, comme dans les ERP du marché. Chacun règle son adresse et ce qu'il reçoit dans
+  « Mes notifications » (en haut de chaque page), et peut s'y envoyer un courriel d'essai :
+  - une nouvelle décision l'attend (une tâche de l'accueil dont le nombre augmente) : un courriel liste les nouvelles
+    décisions, avec leur lien ;
+  - une nouvelle alerte le concerne (alertes de gestion, détention des conteneurs, résultats du laboratoire, stock de
+    stickers FNE) : elle est signalée une fois, de nouveau si elle disparaît puis revient ;
+  - chaque matin, à l'heure du paramètre « Heure d'envoi du récapitulatif quotidien » (7 h), le récapitulatif de ce
+    qui reste à traiter et des alertes en cours ;
+  - une décision est prise depuis un écran (approuver, refuser, valider, renvoyer…) sur un document qu'il a soumis, ou
+    qu'il a demandé (demande d'achat, note de frais, congé, ordre de mission, demande de personnel, demande
+    d'intervention) : il en est informé, avec le motif.
+  Le premier relevé retient l'état sans rien envoyer. Les courriels passent par une file d'envoi : un échec est retenté
+  au passage suivant (cinq fois au plus) ; Paramétrage → Courriels envoyés (administration) en garde la trace.
+- **Facture normalisée électronique (FNE)** : la saisie se fait dans KODE, qui transmet à la plateforme de la DGI selon
+  sa « Procédure d'interfaçage des entreprises par API » (mai 2025) : factures locales (modèle B2B avec le NCC du
+  client, B2C, B2G), factures export (B2F, avec la devise et le cours), avoirs (par article et quantité de la facture
+  d'origine) et décomptes planteurs, transmis comme bordereaux d'achat de produits agricoles (livraisons au prix payé
+  et primes ; les avances récupérées et les retenues ne changent pas le prix d'achat). KODE conserve le numéro fiscal,
+  le lien de vérification et les identifiants rendus, et les imprime avec le QR code (et le visuel FNE s'il est chargé).
+  Un document validé attend sa certification et s'imprime « non certifié » tant qu'il ne l'a pas reçue (modèle de
+  certification préalable de la DGI). Le mode se choisit dans Paramétrage → Facture normalisée électronique :
+  désactivé, manuel (le document est certifié sur la plateforme web de la DGI et son numéro saisi dans KODE),
+  automatique en environnement de test ou en production. En mode automatique, la facture part juste après sa
+  validation ; ce qui a échoué (plateforme injoignable, donnée refusée) repart depuis la fiche, depuis Paramétrage →
+  Suivi de la certification FNE ou par la commande `certifier_fne`, et peut toujours être saisi à la main. Chaque
+  échange est journalisé (Paramétrage → Échanges avec la FNE) ; le solde de stickers est relevé et une alerte prévient
+  la comptabilité quand il baisse. Le code de taxe de chaque position fiscale (TVA, TVAB, TVAC, TVAD) et le modèle de
+  facturation de chaque client se paramètrent ; un planteur sans courriel ni téléphone reçoit ceux de l'entreprise.
+- **Raccorder KODE à la FNE**, selon la procédure de la DGI : inscription de l'entreprise sur l'environnement de test
+  (http://54.247.95.108) ; dans KODE, mode « Automatique — environnement de test », établissement et point de vente
+  tels que déclarés, clé de test dans `KODE_FNE_API_KEY` ; essais de factures de vente, d'avoirs et de bordereaux ;
+  envoi des spécimens à support.fne@dgi.gouv.ci ; après validation, la DGI transmet l'adresse de production et la clé
+  apparaît dans l'onglet « Paramétrage » de l'espace FNE : mode « Production », adresse et clé de production. Pour
+  essayer sans la DGI : `python manage.py simuler_fne` lance un simulateur (adresse et clé affichées), qui ne
+  certifie rien.
+- **Limites connues** : la transmission suit la procédure publiée par la DGI et a été éprouvée contre le simulateur,
+  pas contre la plateforme elle-même, faute d'accès : les essais en environnement de test restent à faire avec votre
+  clé. Deux points sont à confirmer avec la DGI pendant ces essais : les montants d'une facture export (transmis en
+  FCFA au cours de la facture, ou dans sa devise si l'option est cochée) et la présentation du bordereau d'achat
+  (primes en articles distincts). Les montants unitaires transmis sont arrondis à quatre décimales, si bien que le
+  total certifié d'une facture export peut différer de quelques francs de celui de KODE. Un avoir certifié suppose une
+  facture d'origine certifiée par la plateforme ; sinon il se certifie sur la plateforme web et son numéro se saisit.
+  La FNE ne connaît pas de remise sans reprise de quantité : une erreur de prix se corrige par une annulation et une
+  nouvelle facture. L'imputation d'un avoir sur une autre facture n'est pas lettrée automatiquement. Les courriels
+  partent au passage de la commande `notifier`, à planifier sur le serveur ; les décisions prises hors des fiches
+  (pages de génération, espace personnel) ne préviennent pas le demandeur. Les factures validées avant la mise à jour
+  restent hors FNE.

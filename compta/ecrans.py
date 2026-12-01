@@ -7,12 +7,17 @@ from core.ecrans import ADMIN, COMPTA, DG, LABO, LOG, MAG
 from core.models import CompteTresorerie, MouvementTresorerie, Tiers
 from ventes.models import FactureVente
 from . import services as s
-from .models import (EcheanceTresorerie, FactureClient, FactureFournisseur, PlanPeriodique, Provision, Regularisation,
-                     Reglement, ReleveBancaire)
+from .models import (Avoir, EcheanceTresorerie, FactureClient, FactureFournisseur, PlanPeriodique, Provision,
+                     Regularisation, Reglement, ReleveBancaire)
 
 G = 'Comptabilité et trésorerie'
 EQUIPE = [COMPTA, ADMIN]
 MOTIF = [('motif', 'Motif', 'text', False)]
+# Établir un avoir sur une facture validée (locale ou export).
+CHAMPS_AVOIR = [('nature', 'Nature de l\'avoir', Avoir.NATURES, True), ('motif', 'Motif', 'text', True),
+                ('date', 'Date de l\'avoir (vide : aujourd\'hui)', 'date', False)]
+LIGNES_AVOIRS = Lignes('Factures d\'avoir', 'avoirs', ('numero', 'date', 'nature', 'total_ttc', 'montant_impute', 'statut',
+                                                     'fne_statut'))
 
 
 class _Compta(Ressource):
@@ -89,12 +94,14 @@ class FacturesClients(Ressource):
         Lignes('Lignes de la facture', 'lignes', ('libelle', 'compte', 'quantite', 'prix_unitaire', 'montant'),
                champs=['libelle', 'compte', 'quantite', 'prix_unitaire'], editable=lambda f: f.statut == 'BROUILLON'),
         Lignes('Encaissements', 'reglements', ('numero', 'date', 'compte_tresorerie', 'mode', 'montant', 'statut')),
+        LIGNES_AVOIRS,
     ]
     gabarit = 'compta/_vente_locale.html'
     actions = [Action('valider', 'Valider la facture', s.valider_facture_client, lambda f: f.statut == 'BROUILLON',
                       style='primaire', roles=EQUIPE,
-                      confirmer='Valider ? Les colis sortiront du stock et la facture sera comptabilisée avec sa TVA.')] \
-        + fne.actions(EQUIPE)
+                      confirmer='Valider ? Les colis sortiront du stock et la facture sera comptabilisée avec sa TVA.'),
+               Action('avoir', 'Établir un avoir', s.etablir_avoir, lambda f: f.statut in ('VALIDEE', 'SOLDEE'), roles=EQUIPE,
+                      champs=CHAMPS_AVOIR)] + fne.actions(EQUIPE)
     roles = EQUIPE + [LOG]
     lecteurs = [MAG, LABO]
 
@@ -138,9 +145,9 @@ class Reglements(_Compta):
                 'ecart_change', 'statut')
     recherche = ('numero', 'reference')
     filtres = ('statut', 'compte_tresorerie')
-    champs = ['facture_fournisseur', 'facture_vente', 'facture_client', 'date', 'compte_tresorerie', 'mode', 'montant',
+    champs = ['facture_fournisseur', 'facture_vente', 'facture_client', 'avoir', 'date', 'compte_tresorerie', 'mode', 'montant',
               'taux_change', 'reference']
-    sections = [('', ['numero', 'sens', 'tiers', 'facture_fournisseur', 'facture_vente', 'facture_client', 'date',
+    sections = [('', ['numero', 'sens', 'tiers', 'facture_fournisseur', 'facture_vente', 'facture_client', 'avoir', 'date',
                       'compte_tresorerie', 'mode', 'montant', 'devise', 'taux_change', 'reference', 'ecart_change', 'statut'])]
     actions = [Action('valider', 'Valider et comptabiliser', s.valider_reglement, lambda r: r.statut == 'BROUILLON',
                       style='primaire')]
@@ -257,3 +264,48 @@ page(G, 'Planning de trésorerie', 'planning_tresorerie', EQUIPE + [DG])
 page(G, 'Arrêté mensuel', 'arrete', EQUIPE)
 page(G, 'Balance générale', 'balance', EQUIPE + [DG])
 page(G, 'Balance âgée clients', 'balance_agee', EQUIPE + [DG])
+
+
+@enregistrer
+class Avoirs(_Compta):
+    """Factures d'avoir sur les ventes locales et export : quantités reprises sur les lignes de la facture corrigée."""
+    modele = Avoir
+    slug = 'avoirs'
+    titre = 'Factures d\'avoir'
+    colonnes = ('numero', 'date', 'client', 'facture_origine', 'nature', 'total_ttc', 'devise', 'montant_impute', 'disponible',
+                'statut', 'fne_statut')
+    recherche = ('numero', 'client__nom', 'motif')
+    filtres = ('statut', 'nature')
+    champs = ['date', 'nature', 'motif']
+    sections = [('Avoir', ['numero', 'client', 'facture_client', 'facture_vente', 'date', 'nature', 'motif', 'statut']),
+                ('Montants', ['total_ht', 'taux_tva', 'tva', 'total_ttc', 'devise', 'taux_change', 'montant_fcfa',
+                              'montant_impute', 'rembourse', 'impute_ailleurs', 'disponible']), fne.SECTION]
+    lignes = [Lignes('Quantités reprises', 'lignes', ('libelle', 'quantite', 'prix_unitaire', 'montant'), champs=['quantite'],
+                     editable=lambda a: a.statut == 'BROUILLON', ajout=False),
+              Lignes('Remboursements', 'reglements', ('numero', 'date', 'compte_tresorerie', 'montant', 'statut')),
+              Lignes('Imputations sur d\'autres factures', 'imputations', ('date', 'facture', 'montant', 'ecart_change'))]
+    creation = False
+    actions = [Action('valider', 'Valider l\'avoir', s.valider_avoir, lambda a: a.statut == 'BROUILLON', style='primaire',
+                      confirmer='Valider ? L\'avoir sera comptabilisé et imputé ; les colis retournés reviendront en stock.'),
+               Action('imputer', 'Imputer sur une autre facture', s.imputer_avoir, lambda a: a.statut == 'VALIDE',
+                      champs=[('facture', 'Facture ouverte du client', Choix(s.factures_imputables, par_objet=True), True)]),
+               Action('refacturer', 'Préparer la nouvelle facture', s.refacturer,
+                      lambda a: a.nature == 'ANNULATION' and a.statut != 'BROUILLON' and a.facture_client_id and not a.refacture,
+                      style='primaire')] + fne.actions(EQUIPE)
+    lecteurs = [LOG, DG]
+
+    def modifiable(self, obj):
+        return obj.statut == 'BROUILLON'
+
+    def apres_action(self, action, obj, request):
+        if action.code == 'valider':
+            fne.apres_validation(request, obj)
+
+    def liens(self, obj):
+        if obj.statut == 'BROUILLON':
+            return []
+        liens = [('Imprimer l\'avoir', reverse('avoir_imprimer', args=[obj.pk]))]
+        if obj.statut == 'VALIDE':
+            liens.append(('Rembourser le client', reverse('creer', args=['reglements']) +
+                          f'?avoir={obj.pk}&montant={obj.disponible()}&taux_change={obj.taux_change}'))
+        return liens

@@ -1,0 +1,17 @@
+{% extends 'impression.html' %}{% load kode %}{% block titre %}Avoir {{ a.numero }}{% endblock %}
+{% block reference %}<b>Facture d'avoir</b><br>{{ a.numero }}<br>{{ a.date|date:'d/m/Y' }}{% endblock %}
+{% block contenu %}
+<p><b>{{ a.client.nom }}</b> ({{ a.client.code }}){% if a.client.localite %}<br>{{ a.client.localite }}{% endif %}
+{% if a.client.ncc %}<br>NCC client : {{ a.client.ncc }}{% endif %}{% if a.client.rccm %}<br>RCCM : {{ a.client.rccm }}{% endif %}</p>
+<p>Avoir sur la facture {{ f.numero }} du {{ f.date|date:'d/m/Y' }}{% if f.fne_reference %} (facture normalisée n° {{ f.fne_reference }}){% endif %}.<br>
+Nature : {{ a.get_nature_display }}. Motif : {{ a.motif }}</p>
+<table><thead><tr><th>Désignation</th><th class="num">Quantité reprise</th><th class="num">Prix unitaire HT</th><th class="num">Montant HT ({{ a.devise }})</th></tr></thead>
+{% for l in lignes %}{% if l.quantite %}<tr><td>{{ l.libelle }}</td><td class="num">{{ l.quantite|num }}</td><td class="num">{{ l.prix_unitaire|num }}</td><td class="num">{{ l.montant|num }}</td></tr>{% endif %}{% endfor %}
+<tfoot><tr><td colspan="3">Total hors taxes</td><td class="num">{{ a.total_ht|num }}</td></tr>
+{% if a.facture_client_id %}<tr><td colspan="3">TVA {{ a.taux_tva|num }} %</td><td class="num">{{ a.tva|num }}</td></tr>{% endif %}
+<tr><td colspan="3">Total de l'avoir</td><td class="num">{{ a.total_ttc|num }} {{ a.devise }}</td></tr></tfoot></table>
+<p class="mentions">Arrêté le présent avoir à la somme de {{ a.total_ttc|en_lettres:a.devise }}.</p>
+<p class="mentions">{% if a.montant_impute %}Imputé sur la facture {{ f.numero }} : {{ a.montant_impute|num }} {{ a.devise }}.{% endif %}
+{% if a.disponible > 0 %} Crédit en votre faveur : {{ a.disponible|num }} {{ a.devise }}, remboursé ou déduit d'une prochaine facture.{% endif %}</p>
+{% include '_fne.html' with doc=a intitule='Facture d\'avoir normalisée électronique' %}
+{% endblock %}

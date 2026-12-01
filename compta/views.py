@@ -170,3 +170,13 @@ def facture_client_imprimer(request, pk):
 @login_required
 def bon_livraison(request, pk):
     return render(request, 'compta/bon_livraison.html', _facture_client(request, pk))
+
+
+@login_required
+def avoir_imprimer(request, pk):
+    from .models import Avoir
+    role_requis(request.user, EQUIPE + [LOG, DG])
+    a = get_object_or_404(Avoir.objects.select_related('client', 'facture_client', 'facture_vente'), pk=pk)
+    if a.statut == 'BROUILLON':
+        raise Http404
+    return render(request, 'compta/avoir.html', {'a': a, 'f': a.facture_origine(), 'lignes': list(a.lignes.all())})

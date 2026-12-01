@@ -13,8 +13,8 @@ from core.models import (ZERO, CompteTresorerie, ErreurMetier, LigneEcriture, Mo
                          comptabiliser, compte_regle, ecrire, journal_regle, journaliser, lettrer, mouvement,
                          mouvement_tresorerie, param, stock)
 from production.services import ventilation_par_grade
-from .models import (CENT, EcheancePlan, EcheanceTresorerie, FactureClient, FactureFournisseur, LigneFacture,
-                     LigneFactureClient, LigneReleve, PlanPeriodique, ReleveBancaire, fin_de_mois)
+from .models import (CENT, Avoir, EcheancePlan, EcheanceTresorerie, FactureClient, FactureFournisseur, ImputationAvoir,
+                     LigneAvoir, LigneFacture, LigneFactureClient, LigneReleve, PlanPeriodique, ReleveBancaire, fin_de_mois)
 
 
 # ---------------------------------------------------------------- Comptes : tout vient du paramétrage
@@ -222,7 +222,8 @@ def colis_vendables(facture, article=None):
     """Colis proposés à une vente locale : qualifiés par le laboratoire, en stock, libres de tout conteneur,
     non réservés par une autre facture et conformes aux exigences de la fiche du client (RG-5.11, RG-5.15)."""
     from production.models import Colis
-    qs = Colis.objects.filter(specifie=True, expedie=False, equivalent__isnull=True, ventes_locales__isnull=True) \
+    qs = Colis.objects.filter(specifie=True, expedie=False, equivalent__isnull=True) \
+        .exclude(ventes_locales__retourne=False) \
         .select_related('article', 'entrepot', 'of').order_by('article__code', 'date', 'id')
     if article is not None:
         qs = qs.filter(article=article)
@@ -316,9 +317,19 @@ def valider_reglement(r, user=None, data=None):
     reference = r.reference or r.numero
     lib = f'{r.sens()} {r.numero} — {tiers.nom}'
     # Le règlement solde le compte qui porte réellement la créance ou la dette de la facture.
+    piece = f.numero
     if r.facture_fournisseur_id:
         evenement, signe = 'REGLEMENT_FOURNISSEUR', -1
         porteur = compte_porteur(f.numero, tiers, 'credit') or compte_fournisseur(tiers)
+        ecart = au_cours_facture - au_cours_du_jour                     # gain si le cours a baissé
+        lignes = [(porteur, tiers, au_cours_facture, 0), (ct.compte, None, 0, au_cours_du_jour)]
+    elif r.avoir_id:
+        # Remboursement d'un avoir : le crédit du client est soldé sur le compte qui porte la créance de la facture.
+        evenement, signe = 'ENCAISSEMENT_CLIENT', -1
+        origine = f.facture_origine()
+        piece = origine.numero
+        porteur = compte_porteur(origine.numero, tiers, 'debit') or tiers.compte_tiers or \
+            compte_regle('FACTURE_CLIENT' if f.facture_client_id else 'FACTURE_VENTE', 'debit')
         ecart = au_cours_facture - au_cours_du_jour                     # gain si le cours a baissé
         lignes = [(porteur, tiers, au_cours_facture, 0), (ct.compte, None, 0, au_cours_du_jour)]
     else:
@@ -331,10 +342,12 @@ def valider_reglement(r, user=None, data=None):
         lignes.append((compte_regle('ECART_CHANGE', 'credit'), None, 0, ecart))
     elif ecart < 0:
         lignes.append((compte_regle('ECART_CHANGE', 'debit'), None, -ecart, 0))
-    ecrire(journal_regle(evenement), r.date, lib, lignes, f.numero, evenement)
+    ecrire(journal_regle(evenement), r.date, lib, lignes, piece, evenement)
     # Acquisition ou cession d'immobilisation : un flux d'investissement, ni une charge courante ni une vente.
     if r.facture_fournisseur_id:
         nature = 'AUTRE' if f.investissement() else 'FOURNISSEURS'
+    elif r.avoir_id:
+        nature = 'VENTES_LOCALES' if f.facture_client_id else 'VENTES_EXPORT'
     elif r.facture_client_id:
         nature = 'AUTRE' if f.sortie_immobilisation_id else 'VENTES_LOCALES'
     else:
@@ -344,10 +357,13 @@ def valider_reglement(r, user=None, data=None):
     r.ecart_change, r.statut = ecart, 'VALIDE'
     r.save()
     if f.reste() <= 0:
-        if not r.facture_vente_id:                  # la facture export n'a pas de statut : son solde suffit
+        if r.avoir_id:
+            f.statut = 'SOLDE'
+            f.save(update_fields=['statut'])
+        elif not r.facture_vente_id:                # la facture export n'a pas de statut : son solde suffit
             f.statut = 'PAYEE' if r.facture_fournisseur_id else 'SOLDEE'
             f.save()
-        lettrer(tiers, f.numero)
+        lettrer(tiers, piece)
     journaliser(user, r, 'Validation', f'Écart de change {ecart}' if ecart else '')
     return f'{r.sens()} comptabilisé' + (f' — écart de change de {ecart:.0f} FCFA.' if ecart else '.')
 
@@ -572,6 +588,10 @@ def flux_prevus(aujourdhui):
     for f in FactureClient.objects.filter(statut='VALIDEE'):
         flux.append((f.echeance, 'PRODUITS', FLUX_CESSIONS if f.sortie_immobilisation_id else FLUX_LOCAL, f.reste(), 'XOF',
                      f.reste()))
+    for a in Avoir.objects.filter(statut='VALIDE'):
+        du = a.disponible()
+        if du > 0:
+            flux.append((a.date + delai, 'CHARGES', 'Remboursements d\'avoirs aux clients', du * a.taux_change, a.devise, du))
     for sc in SousContrat.objects.filter(statut__in=('VALIDE', 'EXPEDIE')):
         flux.append((sc.date_embarquement() + delai, 'PRODUITS', FLUX_EXPOSITION,
                      sc.montant() * sc.taux_change, sc.devise(), sc.montant()))
@@ -787,3 +807,219 @@ def biens_recus_non_factures():
         .annotate(d=Sum('debit'), c=Sum('credit')).order_by('tiers__nom')
     resultat = [dict(l, solde=(l['c'] or ZERO) - (l['d'] or ZERO)) for l in lignes]
     return [l for l in resultat if l['solde']], sum((l['solde'] for l in resultat), ZERO)
+
+
+# ---------------------------------------------------------------- Factures d'avoir
+
+RETOURS = ('RETOUR', 'ANNULATION')         # natures d'avoir qui remettent les colis en stock
+
+
+def _locale(facture):
+    return facture._meta.label_lower == 'compta.factureclient'
+
+
+@transaction.atomic
+def nouvel_avoir(facture, nature, motif, d=None, user=None):
+    """Avoir en brouillon sur une facture validée : chaque ligne propose ce qui reste à reprendre."""
+    if _locale(facture) and facture.statut == 'BROUILLON':
+        raise ErreurMetier('Un avoir ne se fait que sur une facture validée.')
+    if nature not in dict(Avoir.NATURES):
+        raise ErreurMetier('Choisissez la nature de l\'avoir.')
+    motif = (motif or '').strip()
+    if not motif:
+        raise ErreurMetier('Indiquez le motif de l\'avoir.')
+    d = d or timezone.localdate()
+    if d < facture.date:
+        raise ErreurMetier('L\'avoir ne peut pas précéder la facture qu\'il corrige.')
+    locale = _locale(facture)
+    a = Avoir.objects.create(facture_client=facture if locale else None, facture_vente=None if locale else facture,
+                             client=facture.client, date=d, nature=nature, motif=motif, devise=facture.devise,
+                             taux_change=facture.taux_change, taux_tva=facture.taux_tva if locale else ZERO)
+    if locale:
+        for l in facture.lignes.order_by('id'):
+            reste = l.quantite - facture.quantite_reprise(l)
+            if reste > 0:
+                LigneAvoir.objects.create(avoir=a, ligne_facture=l, libelle=l.libelle, quantite=reste,
+                                          prix_unitaire=l.prix_unitaire)
+    else:
+        sc, reste = facture.sous_contrat, facture.poids - facture.quantite_reprise()
+        if reste > 0:
+            LigneAvoir.objects.create(avoir=a, libelle=f'Caoutchouc naturel {sc.grade.code} — sous-contrat {sc.numero} (kg)',
+                                      quantite=reste, prix_unitaire=facture.montant_devise / facture.poids)
+    if not a.lignes.exists():
+        raise ErreurMetier('Toute la facture a déjà été reprise par des avoirs.')
+    journaliser(user, a, 'Création', f'Sur la facture {facture.numero}')
+    return a
+
+
+def etablir_avoir(facture, user=None, data=None):
+    """Action « Établir un avoir » d'une facture : nature, motif et date."""
+    data = data or {}
+    try:
+        d = date.fromisoformat(data['date']) if data.get('date') else None
+    except ValueError:
+        raise ErreurMetier('Date de l\'avoir invalide.')
+    a = nouvel_avoir(facture, data.get('nature'), data.get('motif'), d, user)
+    return f'Avoir {a.numero} préparé : ajustez les quantités reprises sur sa fiche, puis validez-le.'
+
+
+def _cout_vendu(facture, colis):
+    """Valeur de stock du colis sortie par la facture : elle y revient à l'identique."""
+    from core.models import MouvementStock
+    return -(MouvementStock.objects.filter(reference=facture.numero, colis=colis).aggregate(v=Sum('valeur'))['v'] or ZERO)
+
+
+def _comptabiliser_avoir_local(a, f, lignes):
+    """Crédit du client ; annulation du produit (avec son analytique : grade, site, kilos) et de la TVA collectée ; retour
+    en stock des colis et annulation du coût des ventes."""
+    client = f.client
+    porteur = compte_porteur(f.numero, client, 'debit') or client.compte_tiers or compte_regle('FACTURE_CLIENT', 'debit')
+    produits, retours = {}, []
+    for l in lignes:
+        lf = l.ligne_facture
+        compte = lf.compte or compte_regle('FACTURE_CLIENT', 'credit')
+        axes = {'part': l.montant(), 'quantite': -l.quantite, 'taux_tva': a.taux_tva}
+        if lf.colis_id:
+            colis = lf.colis
+            axes.update(grade=colis.article, usine=colis.of.usine)
+            if a.nature in RETOURS:
+                valeur = _cout_vendu(f, colis)
+                mouvement(a.date, colis.article, colis.entrepot, colis.poids, valeur, a.numero, f'Retour client — {client.nom}',
+                          colis=colis)
+                colis.expedie = False
+                colis.save()
+                lf.retourne = True
+                lf.save(update_fields=['retourne'])
+                retours.append((colis, valeur))
+        produits.setdefault(compte, []).append(axes)
+    ht, tva = a.total_ht(), a.tva()
+    ecrit = [(porteur, client, 0, ht + tva)]
+    ecrit += [(compte, None, sum(x['part'] for x in axes), 0, axes) for compte, axes in produits.items()]
+    if tva:
+        position = client.position()
+        if position.compte_tva_collectee is None:
+            raise ErreurMetier(f'La position fiscale « {position.libelle} » n\'a pas de compte de TVA collectée.')
+        ecrit.append((position.compte_tva_collectee, None, tva, 0))
+    ecrire(journal_regle('FACTURE_CLIENT'), a.date, f'Avoir {a.numero} sur la facture {f.numero} — {client.nom}', ecrit,
+           f.numero, 'FACTURE_CLIENT')
+    if retours:
+        cout = sum((v for _c, v in retours), ZERO)
+        comptabiliser('SORTIE_PF', a.date, f'Retour en stock — {a.numero}', -cout, piece=a.numero,
+                      analytique_debit=ventilation_par_grade(retours, -1), analytique_credit=ventilation_par_grade(retours))
+
+
+def _comptabiliser_avoir_export(a, f, lignes):
+    """Crédit du client au cours de la facture, annulation du produit (grade, site et kilos repris)."""
+    sc = f.sous_contrat
+    kilos = sum((l.quantite for l in lignes), ZERO)
+    porteur = compte_porteur(f.numero, f.client, 'debit') or f.client.compte_tiers
+    comptabiliser('FACTURE_VENTE', a.date, f'Avoir {a.numero} sur la facture export {f.numero} — {f.client.nom}',
+                  -a.montant_fcfa(), f.client, f.numero, compte_debit=porteur,
+                  analytique_credit={'grade': sc.grade, 'usine': sc.usine, 'quantite': -kilos})
+
+
+@transaction.atomic
+def valider_avoir(a, user=None, data=None):
+    """Comptabilise l'avoir, remet en stock les colis retournés et l'impute sur la facture d'origine."""
+    a.refresh_from_db()
+    if a.statut != 'BROUILLON':
+        raise ErreurMetier('Cet avoir est déjà validé.')
+    f, locale = a.facture_origine(), a.facture_client_id is not None
+    if locale and f.statut == 'BROUILLON':
+        raise ErreurMetier('La facture corrigée n\'est pas validée.')
+    lignes = [l for l in a.lignes.select_related('ligne_facture__colis__article', 'ligne_facture__colis__entrepot',
+                                                 'ligne_facture__colis__of__usine', 'ligne_facture__compte') if l.quantite > 0]
+    if not lignes:
+        raise ErreurMetier('Indiquez au moins une quantité reprise.')
+    for l in lignes:
+        if locale:
+            lf = l.ligne_facture
+            reste = lf.quantite - f.quantite_reprise(lf, sauf=a)
+            if lf.colis_id and a.nature in RETOURS and (lf.retourne or l.quantite != reste):
+                raise ErreurMetier(f'Le colis {lf.colis.numero_serie} revient entier : reprenez ses {reste:.0f} kg restants.')
+        else:
+            reste = f.poids - f.quantite_reprise(sauf=a)
+        if l.quantite > reste:
+            raise ErreurMetier(f'« {l.libelle} » : {reste:.2f} au plus peuvent encore être repris.')
+    if locale:
+        _comptabiliser_avoir_local(a, f, lignes)
+    else:
+        _comptabiliser_avoir_export(a, f, lignes)
+    a.montant_impute = max(ZERO, min(a.total_ttc(), f.reste()))
+    a.statut = 'VALIDE'
+    from core import fne
+    fne.a_certifier(a)                      # l'avoir est certifié comme la facture (FNE)
+    a.save()
+    if a.disponible() <= 0:
+        a.statut = 'SOLDE'
+        a.save(update_fields=['statut'])
+    if locale and f.statut == 'VALIDEE' and f.reste() <= 0:
+        f.statut = 'SOLDEE'
+        f.save(update_fields=['statut'])
+    lettrer(a.client, f.numero)
+    journaliser(user, a, 'Validation', f'{a.total_ttc()} {a.devise} — {a.get_nature_display()}')
+    return f'Avoir {a.numero} comptabilisé : {a.total_ttc():.2f} {a.devise}.'
+
+
+@transaction.atomic
+def refacturer(a, user=None, data=None):
+    """Après l'annulation d'une facture locale : la nouvelle facture, en brouillon, reprend ses lignes et ses colis."""
+    if a.nature != 'ANNULATION' or a.statut == 'BROUILLON' or not a.facture_client_id:
+        raise ErreurMetier('Seul un avoir d\'annulation validé d\'une facture locale prépare une nouvelle facture.')
+    if a.refacture:
+        raise ErreurMetier('La nouvelle facture a déjà été préparée.')
+    f = a.facture_client
+    nouvelle = FactureClient.objects.create(client=f.client, date=timezone.localdate(), objet=f.objet, taux_tva=f.taux_tva)
+    for l in f.lignes.order_by('id'):
+        LigneFactureClient.objects.create(facture=nouvelle, colis=l.colis if l.colis_id and l.retourne else None,
+                                          libelle=l.libelle, compte=l.compte, quantite=l.quantite, prix_unitaire=l.prix_unitaire)
+    a.refacture = True
+    a.save(update_fields=['refacture'])
+    journaliser(user, a, 'Nouvelle facture préparée', nouvelle.numero)
+    return f'Nouvelle facture {nouvelle.numero} préparée en brouillon : corrigez-la puis validez-la.'
+
+
+def factures_imputables(a):
+    """Factures ouvertes du même client, dans la même devise, sur lesquelles le crédit de l'avoir peut s'imputer."""
+    if a.facture_client_id:
+        qs = FactureClient.objects.filter(client=a.client, statut='VALIDEE').exclude(pk=a.facture_client_id)
+    else:
+        from ventes.models import FactureVente
+        qs = FactureVente.objects.filter(client=a.client, devise=a.devise).exclude(pk=a.facture_vente_id)
+    return [(f.pk, f'{f.numero} — reste {f.reste():.0f} {f.devise}') for f in qs.order_by('date', 'id') if f.reste() > 0]
+
+
+@transaction.atomic
+def imputer_avoir(a, user=None, data=None):
+    """Déduit le crédit de l'avoir d'une autre facture ouverte du client ; l'écart de cours (export) va en écart de change."""
+    if a.statut != 'VALIDE':
+        raise ErreurMetier('Seul un avoir validé et non soldé s\'impute.')
+    try:
+        pk = int((data or {}).get('facture'))
+    except (TypeError, ValueError):
+        pk = None
+    if pk not in dict(factures_imputables(a)):
+        raise ErreurMetier('Choisissez une facture ouverte du même client, dans la même devise.')
+    if a.facture_client_id:
+        cible = FactureClient.objects.get(pk=pk)
+    else:
+        from ventes.models import FactureVente
+        cible = FactureVente.objects.get(pk=pk)
+    montant, d = min(a.disponible(), cible.reste()), timezone.localdate()
+    ecart = (montant * cible.taux_change).quantize(CENT) - (montant * a.taux_change).quantize(CENT)
+    if ecart:
+        porteur = compte_porteur(cible.numero, a.client, 'debit') or a.client.compte_tiers or compte_regle('FACTURE_VENTE', 'debit')
+        lignes = ([(compte_regle('ECART_CHANGE', 'debit'), None, ecart, 0), (porteur, a.client, 0, ecart)] if ecart > 0 else
+                  [(porteur, a.client, -ecart, 0), (compte_regle('ECART_CHANGE', 'credit'), None, 0, -ecart)])
+        ecrire(journal_regle('ENCAISSEMENT_CLIENT'), d, f'Imputation de l\'avoir {a.numero} sur {cible.numero} — écart de change',
+               lignes, cible.numero, 'ENCAISSEMENT_CLIENT')
+    champ = 'facture_client' if a.facture_client_id else 'facture_vente'
+    ImputationAvoir.objects.create(avoir=a, **{champ: cible}, date=d, montant=montant, ecart_change=ecart)
+    if a.disponible() <= 0:
+        a.statut = 'SOLDE'
+        a.save(update_fields=['statut'])
+    if a.facture_client_id and cible.reste() <= 0:
+        cible.statut = 'SOLDEE'
+        cible.save(update_fields=['statut'])
+    journaliser(user, a, 'Imputation', f'{montant} {a.devise} sur {cible.numero}')
+    return f'{montant:.2f} {a.devise} imputés sur la facture {cible.numero}.'

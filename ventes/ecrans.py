@@ -274,6 +274,11 @@ class Charges(Ressource):
     lecteurs = [LOG]
 
 
+def _etablir_avoir(facture, user=None, data=None):
+    from compta.services import etablir_avoir
+    return etablir_avoir(facture, user, data)
+
+
 @enregistrer
 class FacturesExport(Ressource):
     modele = FactureVente
@@ -285,9 +290,15 @@ class FacturesExport(Ressource):
     sections = [('', ['numero', 'date', 'client', 'sous_contrat', 'poids', 'montant_devise', 'devise', 'taux_change',
                       'montant_fcfa', 'echeance', 'encaisse', 'reste', 'soldee']), fne.SECTION]
     lignes = [Lignes('Encaissements', 'reglements', ('numero', 'date', 'compte_tresorerie', 'montant', 'taux_change',
-                                                     'ecart_change', 'statut'))]
+                                                     'ecart_change', 'statut')),
+              Lignes('Factures d\'avoir', 'avoirs', ('numero', 'date', 'nature', 'total_ttc', 'montant_impute', 'statut',
+                                                     'fne_statut'))]
     creation = False
-    actions = fne.actions([COMPTA])
+    actions = [Action('avoir', 'Établir un avoir', _etablir_avoir, None, roles=[COMPTA],
+                      champs=[('nature', 'Nature de l\'avoir', [('REFACTION', 'Réclamation sur le poids ou la qualité'),
+                                                                 ('ANNULATION', 'Annulation de la facture')], True),
+                              ('motif', 'Motif', 'text', True), ('date', 'Date de l\'avoir (vide : aujourd\'hui)', 'date', False)])] \
+        + fne.actions([COMPTA])
     roles = [COMPTA]
     lecteurs = [LOG]
 

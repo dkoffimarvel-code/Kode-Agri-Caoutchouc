@@ -210,9 +210,20 @@ class FactureClient(Document, CertifiableFNE):
         return self.reglements.filter(statut='VALIDE').aggregate(t=Sum('montant'))['t'] or ZERO
     encaisse.short_description = 'Encaissé'
 
+    def credite(self):
+        return credits_imputes(self)
+    credite.short_description = 'Avoirs imputés'
+
     def reste(self):
-        return self.total_ttc() - self.encaisse()
+        return self.total_ttc() - self.encaisse() - self.credite()
     reste.short_description = 'Reste à encaisser'
+
+    def quantite_reprise(self, ligne, sauf=None):
+        """Quantité déjà reprise par des avoirs validés sur une ligne de la facture."""
+        qs = LigneAvoir.objects.filter(ligne_facture=ligne, avoir__statut__in=('VALIDE', 'SOLDE'))
+        if sauf is not None:
+            qs = qs.exclude(avoir=sauf)
+        return qs.aggregate(t=Sum('quantite'))['t'] or ZERO
 
 
 class LigneFactureClient(models.Model):
@@ -227,10 +238,12 @@ class LigneFactureClient(models.Model):
     quantite = models.DecimalField('Quantité', max_digits=12, decimal_places=2, default=1,
                                    help_text='En kilogrammes pour un colis (son poids net, non modifiable).')
     prix_unitaire = models.DecimalField('Prix unitaire HT', max_digits=16, decimal_places=2)
+    retourne = models.BooleanField('Colis retourné (avoir)', default=False, editable=False)
 
     class Meta:
         ordering = ['id']
-        constraints = [models.UniqueConstraint(fields=['colis'], condition=models.Q(colis__isnull=False),
+        # Un colis n'est vendu qu'une fois, sauf s'il a été retourné par un avoir : il peut alors être revendu.
+        constraints = [models.UniqueConstraint(fields=['colis'], condition=models.Q(colis__isnull=False, retourne=False),
                                                name='colis_vendu_une_seule_fois')]
 
     def clean(self):
@@ -259,6 +272,8 @@ class Reglement(Document):
     facture_client = models.ForeignKey(FactureClient, null=True, blank=True, on_delete=models.PROTECT,
                                        related_name='reglements', limit_choices_to={'statut': 'VALIDEE'},
                                        verbose_name='Facture client locale encaissée')
+    avoir = models.ForeignKey('Avoir', null=True, blank=True, on_delete=models.PROTECT, related_name='reglements',
+                              limit_choices_to={'statut': 'VALIDE'}, verbose_name='Avoir remboursé au client')
     date = models.DateField('Date')
     compte_tresorerie = models.ForeignKey(CompteTresorerie, on_delete=models.PROTECT, verbose_name='Compte de trésorerie')
     mode = models.CharField('Moyen de paiement', max_length=10, choices=Tiers.MODES, default='VIREMENT')
@@ -274,17 +289,18 @@ class Reglement(Document):
         ordering = ['-date', '-id']
 
     def clean(self):
-        if sum(map(bool, (self.facture_fournisseur_id, self.facture_vente_id, self.facture_client_id))) != 1:
-            raise ValidationError('Rattachez le règlement à une seule facture : fournisseur, export ou client locale.')
+        if sum(map(bool, (self.facture_fournisseur_id, self.facture_vente_id, self.facture_client_id, self.avoir_id))) != 1:
+            raise ValidationError('Rattachez le règlement à une seule pièce : facture fournisseur, export ou client locale, '
+                                  'ou avoir à rembourser.')
         if self.montant is not None and self.montant <= 0:
             raise ValidationError('Le montant doit être positif.')
 
     @property
     def facture(self):
-        return self.facture_fournisseur or self.facture_vente or self.facture_client
+        return self.facture_fournisseur or self.facture_vente or self.facture_client or self.avoir
 
     def sens(self):
-        return 'Décaissement' if self.facture_fournisseur_id else 'Encaissement'
+        return 'Décaissement' if self.facture_fournisseur_id or self.avoir_id else 'Encaissement'
     sens.short_description = 'Sens'
 
     def tiers(self):
@@ -479,3 +495,128 @@ class Provision(Document):
 
 def fin_de_mois(d):
     return d.replace(day=calendar.monthrange(d.year, d.month)[1])
+
+
+# ---------------------------------------------------------------- Factures d'avoir (ventes locales et export)
+
+def credits_imputes(facture):
+    """Avoirs validés imputés sur une facture de vente : celui qui la corrige et ceux imputés depuis une autre facture."""
+    champ = 'facture_client' if facture._meta.label_lower == 'compta.factureclient' else 'facture_vente'
+    propres = Avoir.objects.filter(**{champ: facture}, statut__in=('VALIDE', 'SOLDE')).aggregate(t=Sum('montant_impute'))['t']
+    autres = ImputationAvoir.objects.filter(**{champ: facture}).aggregate(t=Sum('montant'))['t']
+    return (propres or ZERO) + (autres or ZERO)
+
+
+class Avoir(Document, CertifiableFNE):
+    """Facture d'avoir sur une facture de vente validée, locale ou export.
+
+    Elle reprend des quantités des lignes de la facture, au prix et au taux de TVA de celle-ci : c'est ainsi que la
+    plateforme FNE certifie les avoirs. Validée, elle crédite le client et s'impute sur la facture d'origine ; ce qui
+    dépasse le reste à encaisser de celle-ci est remboursé ou imputé sur une autre facture du client.
+    """
+    SOUCHE = 'AV'
+    NATURES = [('RETOUR', 'Retour de marchandise'), ('REFACTION', 'Réclamation sur le poids ou la qualité'),
+               ('ANNULATION', 'Annulation de la facture')]
+    STATUTS = [('BROUILLON', 'Brouillon'), ('VALIDE', 'Validé — crédit du client à rembourser ou imputer'),
+               ('SOLDE', 'Soldé')]
+    facture_client = models.ForeignKey(FactureClient, null=True, blank=True, on_delete=models.PROTECT,
+                                       related_name='avoirs', editable=False, verbose_name='Facture locale corrigée')
+    facture_vente = models.ForeignKey('ventes.FactureVente', null=True, blank=True, on_delete=models.PROTECT,
+                                      related_name='avoirs', editable=False, verbose_name='Facture export corrigée')
+    client = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='avoirs', editable=False, verbose_name='Client')
+    date = models.DateField('Date de l\'avoir')
+    nature = models.CharField('Nature', max_length=10, choices=NATURES)
+    motif = models.TextField('Motif')
+    devise = models.CharField('Devise', max_length=3, default='XOF', editable=False)
+    taux_change = models.DecimalField('Cours de la facture', max_digits=12, decimal_places=4, default=1, editable=False)
+    taux_tva = models.DecimalField('Taux de TVA (%)', max_digits=5, decimal_places=2, default=ZERO, editable=False)
+    montant_impute = models.DecimalField('Imputé sur la facture d\'origine', max_digits=16, decimal_places=2, default=ZERO,
+                                         editable=False)
+    refacture = models.BooleanField('Nouvelle facture préparée', default=False, editable=False)
+    statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
+
+    class Meta:
+        verbose_name = 'Facture d\'avoir'
+        verbose_name_plural = 'Factures d\'avoir'
+        ordering = ['-date', '-id']
+
+    def facture_origine(self):
+        return self.facture_client or self.facture_vente
+    facture_origine.short_description = 'Facture corrigée'
+
+    def total_ht(self):
+        return sum((l.montant() for l in self.lignes.all()), ZERO)
+    total_ht.short_description = 'Total HT'
+
+    def tva(self):
+        return (self.total_ht() * self.taux_tva / 100).quantize(CENT)
+    tva.short_description = 'TVA'
+
+    def total_ttc(self):
+        return self.total_ht() + self.tva()
+    total_ttc.short_description = 'Total TTC'
+
+    def montant_fcfa(self):
+        return (self.total_ttc() * self.taux_change).quantize(Decimal('1'))
+    montant_fcfa.short_description = 'Contre-valeur (FCFA)'
+
+    def rembourse(self):
+        return self.reglements.filter(statut='VALIDE').aggregate(t=Sum('montant'))['t'] or ZERO
+    rembourse.short_description = 'Remboursé'
+
+    def impute_ailleurs(self):
+        return self.imputations.aggregate(t=Sum('montant'))['t'] or ZERO
+    impute_ailleurs.short_description = 'Imputé sur d\'autres factures'
+
+    def disponible(self):
+        """Crédit du client encore à rembourser ou à imputer."""
+        if self.statut == 'BROUILLON':
+            return ZERO
+        return self.total_ttc() - self.montant_impute - self.rembourse() - self.impute_ailleurs()
+    disponible.short_description = 'Reste à rembourser ou imputer'
+
+    def reste(self):                    # interface des pièces réglées : ce qu'il reste à rembourser
+        return self.disponible()
+
+    def quantites_fne(self):
+        """(clé de l'article certifié de la facture d'origine, quantité reprise) pour la plateforme FNE."""
+        return [(str(l.ligne_facture_id) if l.ligne_facture_id else 'vente', l.quantite)
+                for l in self.lignes.order_by('id') if l.quantite > 0]
+
+
+class LigneAvoir(models.Model):
+    """Quantité reprise sur une ligne de la facture d'origine (ou sur la facture export), à son prix."""
+    avoir = models.ForeignKey(Avoir, on_delete=models.CASCADE, related_name='lignes')
+    ligne_facture = models.ForeignKey(LigneFactureClient, null=True, blank=True, on_delete=models.PROTECT,
+                                      related_name='avoirs', editable=False, verbose_name='Ligne de la facture')
+    libelle = models.CharField('Désignation', max_length=200, editable=False)
+    quantite = models.DecimalField('Quantité reprise', max_digits=14, decimal_places=2)
+    prix_unitaire = models.DecimalField('Prix unitaire HT', max_digits=18, decimal_places=6, editable=False)
+
+    class Meta:
+        ordering = ['id']
+
+    def clean(self):
+        if self.quantite is not None and self.quantite < 0:
+            raise ValidationError('La quantité reprise ne peut pas être négative.')
+
+    def montant(self):
+        return (self.quantite * self.prix_unitaire).quantize(CENT)
+    montant.short_description = 'Montant HT'
+
+
+class ImputationAvoir(models.Model):
+    """Crédit d'un avoir déduit d'une autre facture du client (compensation)."""
+    avoir = models.ForeignKey(Avoir, on_delete=models.PROTECT, related_name='imputations')
+    facture_client = models.ForeignKey(FactureClient, null=True, blank=True, on_delete=models.PROTECT, related_name='+')
+    facture_vente = models.ForeignKey('ventes.FactureVente', null=True, blank=True, on_delete=models.PROTECT, related_name='+')
+    date = models.DateField('Date')
+    montant = models.DecimalField('Montant (devise)', max_digits=16, decimal_places=2)
+    ecart_change = models.DecimalField('Écart de change (FCFA)', max_digits=16, decimal_places=2, default=ZERO)
+
+    class Meta:
+        verbose_name = 'Imputation d\'avoir'
+        ordering = ['id']
+
+    def facture(self):
+        return self.facture_client or self.facture_vente

@@ -60,6 +60,7 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('CTM', 'Contrat de maintenance', 'CTM-', 'AAAA', 4, 'ANNUELLE'),
     ('PLN', 'Plein de carburant', 'PLN-', 'AAAA', 5, 'ANNUELLE'), ('RCB', 'Relevé de carte carburant', 'RCB-', 'AAAA', 4, 'ANNUELLE'),
     ('AFF', 'Affectation de véhicule', 'AFF-', 'AAAA', 4, 'ANNUELLE'),
+    ('AV', 'Facture d\'avoir', 'AV-', 'AAAA', 5, 'ANNUELLE'),
 ]
 def _pdf(texte):
     """Un PDF d'une page portant une ligne de texte : justificatif factice du jeu de démonstration."""
@@ -549,6 +550,7 @@ class Command(BaseCommand):
         self.demo_maintenance(admin, mdp)
         self.demo_parc(mdp)
         self.demo_parc_missions()
+        self.demo_corrections()
         self.stdout.write(self.style.SUCCESS(
             f'Données de démonstration créées. Comptes (mot de passe « {mdp} ») : admin, collecte, production, labo, '
             f'logistique, magasin, compta, dg, achats, magasinier, controle, rh, maintenance, technicien, parc, '
@@ -1799,6 +1801,32 @@ class Command(BaseCommand):
         cs.valider_facture_client(validee, admin)
         brouillon = FactureClient.objects.create(client=acheteur, date=auj, objet='TSR20 — marché local')
         cs.ajouter_colis(brouillon, [c.pk for c in cs.colis_vendables(brouillon, Article.objects.get(code='TSR20'))], D('520'), admin)
+
+    def demo_corrections(self):
+        """Identité de l'entreprise (en-tête des documents), adresses de courriel des comptes de démonstration et un avoir
+        pour écart de poids sur la facture locale validée."""
+        from compta import services as cs
+        from compta.models import FactureClient
+        from core.models import Societe
+        s = Societe.courante()
+        s.raison_sociale, s.sigle, s.forme_juridique, s.capital = 'Kode Agri Caoutchouc', 'KAC', 'SA', D('500000000')
+        s.activite = 'Achat, usinage et exportation de caoutchouc naturel'
+        s.adresse, s.boite_postale, s.ville = 'Zone industrielle de Yopougon', '01 BP 0000 Abidjan 01', 'Abidjan'
+        s.telephone, s.courriel = '+225 27 00 00 00 00', 'contact@kode.local'
+        s.rccm, s.ncc, s.regime_imposition, s.centre_impots = 'CI-ABJ-0000-B-00000', '0000000X', 'RNI', 'DGE'
+        s.banque, s.rib = 'Banque de démonstration', 'CI000 00000 000000000000 00'
+        s.save()
+        for u in User.objects.filter(email='').exclude(username='borne'):
+            u.email = f'{u.username}@kode.local'
+            u.save(update_fields=['email'])
+        facture = FactureClient.objects.filter(statut='VALIDEE').order_by('id').first()
+        if facture:
+            avoir = cs.nouvel_avoir(facture, 'REFACTION', 'Écart de poids constaté à la réception par le client',
+                                    max(facture.date, timezone.localdate()))
+            for i, ligne in enumerate(avoir.lignes.order_by('id')):
+                ligne.quantite = D('25') if i == 0 else 0
+                ligne.save()
+            cs.valider_avoir(avoir)
 
     def demo_gestion(self, admin, auj, zones, exemples):
         """Module 9 : deux exercices d'historique (repris par un compte d'attente), un camion à répartir, les standards,

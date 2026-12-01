@@ -179,7 +179,7 @@ def colis_eligibles(eq):
     specs = sc.specs()
     # Un colis réservé par une facture de vente locale n'est plus disponible pour l'export.
     qs = Colis.objects.filter(article=sc.grade, specifie=True, equivalent__isnull=True, expedie=False,
-                              ventes_locales__isnull=True, of__usine=sc.usine, of__type='PRODUCTION') \
+                              of__usine=sc.usine, of__type='PRODUCTION').exclude(ventes_locales__retourne=False) \
         .select_related('of', 'article').order_by('date', 'id')
     exige_eudr = sc.eudr()
     return [c for c in qs if c.respecte(specs) and (not exige_eudr or c.eudr())]

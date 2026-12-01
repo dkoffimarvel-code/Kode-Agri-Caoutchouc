@@ -1,4 +1,5 @@
 """Petit cadre générique : chaque écran de gestion est une « ressource » déclarée dans ecrans.py."""
+import copy
 from datetime import date, datetime, time
 from decimal import Decimal
 
@@ -31,12 +32,22 @@ class Action:
 
 
 class Choix:
-    """Liste de choix évaluée à l'affichage (pour un champ d'action alimenté par la base)."""
-    def __init__(self, fn):
-        self.fn = fn
+    """Liste de choix évaluée à l'affichage (pour un champ d'action alimenté par la base). Avec `par_objet`, la fonction
+    reçoit le document affiché (les factures du même client…)."""
+    def __init__(self, fn, par_objet=False):
+        self.fn, self.par_objet = fn, par_objet
 
     def __iter__(self):
         return iter(self.fn())
+
+
+def _lier(action, obj):
+    """L'action avec ses choix propres au document affiché."""
+    if not any(isinstance(t, Choix) and t.par_objet for _n, _l, t, _r in action.champs):
+        return action
+    lie = copy.copy(action)
+    lie.champs = [(n, l, list(t.fn(obj)) if isinstance(t, Choix) and t.par_objet else t, r) for n, l, t, r in action.champs]
+    return lie
 
 
 class Lignes:
@@ -425,7 +436,7 @@ def detail(request, slug, pk):
             'objets': [(o, [a for a in l.actions if a_role(request.user, a.roles if a.roles is not None else r.roles)
                             and (a.visible is None or a.visible(o))]) for o in getattr(obj, l.attr).all()],
             'editable': editable, 'form': formulaire})
-    actions = [a for a in r.actions if a_role(request.user, a.roles if a.roles is not None else r.roles)
+    actions = [_lier(a, obj) for a in r.actions if a_role(request.user, a.roles if a.roles is not None else r.roles)
                and (a.visible is None or a.visible(obj)) and r.autorise(a, obj, request.user)]
     ctx = {'r': r, 'objet': obj, 'tableaux': tableaux, 'actions': actions, 'liens': r.liens(obj),
            'sections': [(t, [(libelle_colonne(r.modele, c), c) for c in cs]) for t, cs in sections],

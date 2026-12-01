@@ -49,6 +49,7 @@ urlpatterns = [
     path('compta/facture-client/<int:pk>/colis/', cv.facture_client_colis, name='facture_client_colis'),
     path('compta/facture-client/<int:pk>/imprimer/', cv.facture_client_imprimer, name='facture_client_imprimer'),
     path('compta/facture-client/<int:pk>/livraison/', cv.bon_livraison, name='bon_livraison'),
+    path('compta/avoir/<int:pk>/imprimer/', cv.avoir_imprimer, name='avoir_imprimer'),
     path('frais/a-rembourser/', fv.a_rembourser, name='frais-a-rembourser'),
     path('api/pointages/', rv.api_pointages, name='api-pointages'),
     path('rh/mon-espace/', rv.mon_espace, name='rh-mon-espace'),
