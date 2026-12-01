@@ -70,7 +70,9 @@ class Collaborateurs(TestCase):
         Tiers.objects.create(type='SALARIE', nom='Koffi Yao')
         Tiers.objects.create(type='FRAIS_GENERAUX', nom='Garage')
         formulaire = cloisonner(fabrique(Provision, ['tiers'])(), User.objects.create_superuser('root'))
-        self.assertEqual([t.nom for t in formulaire.fields['tiers'].queryset], ['Garage'])
+        noms = [t.nom for t in formulaire.fields['tiers'].queryset]
+        self.assertIn('Garage', noms)
+        self.assertNotIn('Koffi Yao', noms)
 
 
 def solde(numero, **filtres):

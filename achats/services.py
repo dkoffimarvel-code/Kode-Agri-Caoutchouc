@@ -7,8 +7,8 @@ from django.utils import timezone
 
 from core.models import (ZERO, Article, CentreCout, EcritureAnalytique, ErreurMetier, PieceJointe, comptabiliser,
                          corriger_imputation, deverser, journaliser, mouvement, param, param_texte, stock)
-from .models import (CommandeAchat, DemandeAchat, DossierImport, LigneCommande, LigneInventaire, LigneOffre, LigneReception,
-                     Reception)
+from .models import (GENERIQUE, CommandeAchat, DemandeAchat, DossierImport, LigneCommande, LigneInventaire, LigneOffre,
+                     LigneReception, Offre, Reception, est_generique)
 from .signals import commande_creee, commande_validee, demande_approuvee, reception_validee
 
 CENT = Decimal('0.01')
@@ -44,6 +44,12 @@ def approuver_demande(da, user=None, data=None):
     demande_approuvee.send(sender=DemandeAchat, demande=da, user=user)
     if da.statut == 'COMMANDEE':                      # convertie aussitôt en commande (prestation sous contrat, § 10.6)
         return f'Demande approuvée et convertie en commande {da.commandes.get().numero}, à soumettre à validation.'
+    f = da.fournisseur
+    if f is not None and not est_generique(f) and not da.offres.filter(fournisseur=f).exists():
+        offre = Offre.objects.create(demande=da, fournisseur=f, date=timezone.localdate(),
+                                     devise=f.devise if f.etranger and f.devise else 'XOF')
+        preparer_offre(offre)
+        return f'Demande approuvée : l\'offre de {f.nom} est préparée, complétez ses prix.'
     return 'Demande approuvée : saisissez les offres des fournisseurs consultés.'
 
 
@@ -85,6 +91,8 @@ def retenir_offre(offre, user=None, data=None):
         raise ErreurMetier('La demande d\'achat doit être approuvée et non encore commandée.')
     if not offre.lignes.exists() or not offre.complete():
         raise ErreurMetier('L\'offre est incomplète : un prix est attendu pour chaque article demandé.')
+    if est_generique(offre.fournisseur):
+        raise ErreurMetier(f'{GENERIQUE} ne reçoit pas de commande : retenez l\'offre d\'un fournisseur consulté.')
     cmd = CommandeAchat.objects.create(fournisseur=offre.fournisseur, date=timezone.localdate(), demande=da,
                                        entrepot=da.entrepot, devise=offre.devise, taux_change=offre.taux_change,
                                        conditions=offre.conditions)
@@ -107,6 +115,8 @@ def soumettre_commande(cmd, user=None, data=None):
         raise ErreurMetier('Cette commande a déjà été soumise.')
     if not cmd.lignes.exists():
         raise ErreurMetier('Ajoutez au moins une ligne à la commande.')
+    if est_generique(cmd.fournisseur):
+        raise ErreurMetier(f'{GENERIQUE} ne reçoit pas de commande : choisissez le fournisseur retenu.')
     sans_centre = [l.article.code for l in cmd.lignes.select_related('article') if not l.centre_cout_id]
     if sans_centre:
         raise ErreurMetier('Centre de coûts manquant pour : ' + ', '.join(sans_centre) + '.')

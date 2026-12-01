@@ -7,7 +7,7 @@ from django.db import models
 from django.db.models import Sum
 from django.utils import timezone
 
-from core.models import ZERO, Article, CentreCout, DemandeApprouvable, Document, Entrepot, Tiers, stock
+from core.models import ZERO, Article, CentreCout, DemandeApprouvable, Document, Entrepot, Tiers, param_texte, stock
 
 FG = {'famille__isnull': False}
 FOURNISSEURS = {'type__in': ('FRAIS_GENERAUX', 'TRANSITAIRE')}
@@ -15,6 +15,20 @@ CENT = Decimal('0.01')
 
 
 # ---------------------------------------------------------------- Demande d'achat et appel d'offres
+
+GENERIQUE = 'Le fournisseur générique des demandes d\'achat'
+
+
+def fournisseur_generique():
+    """Le fournisseur générique des demandes d'achat (paramètre FOURNISSEUR_DEMANDE_ACHAT), support du besoin."""
+    code = param_texte('FOURNISSEUR_DEMANDE_ACHAT')
+    return Tiers.objects.filter(code=code, type='FRAIS_GENERAUX').first() if code else None
+
+
+def est_generique(tiers):
+    g = fournisseur_generique()
+    return tiers is not None and g is not None and tiers.pk == g.pk
+
 
 class DemandeAchat(Document):
     SOUCHE = 'DA'
@@ -24,6 +38,9 @@ class DemandeAchat(Document):
     demandeur = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, editable=False,
                                   verbose_name='Demandeur')
     objet = models.CharField('Objet du besoin', max_length=200)
+    fournisseur = models.ForeignKey(Tiers, null=True, on_delete=models.PROTECT, related_name='demandes_achat',
+                                    limit_choices_to={'type': 'FRAIS_GENERAUX'}, verbose_name='Fournisseur de la demande',
+                                    help_text='Par défaut le fournisseur générique ; l\'appel d\'offres désigne le fournisseur retenu.')
     date_besoin = models.DateField('Date de besoin', null=True, blank=True)
     entrepot = models.ForeignKey(Entrepot, on_delete=models.PROTECT, verbose_name='Entrepôt destinataire')
     ordre_travail = models.ForeignKey('maintenance.OrdreTravail', null=True, blank=True, on_delete=models.PROTECT,
@@ -36,6 +53,11 @@ class DemandeAchat(Document):
         verbose_name = 'Demande d\'achat'
         verbose_name_plural = 'Demandes d\'achat'
         ordering = ['-date', '-id']
+
+    def save(self, *args, **kwargs):
+        if not self.fournisseur_id:
+            self.fournisseur = fournisseur_generique()
+        super().save(*args, **kwargs)
 
     def offre_retenue(self):
         return self.offres.filter(retenue=True).first()
@@ -88,6 +110,10 @@ class Offre(models.Model):
 
     def __str__(self):
         return f'Offre {self.fournisseur.nom} — {self.demande.numero}'
+
+    def clean(self):
+        if self.fournisseur_id and est_generique(self.fournisseur):
+            raise ValidationError(f'{GENERIQUE} ne fait pas d\'offre : choisissez le fournisseur consulté.')
 
     def total(self):
         return sum((l.montant() for l in self.lignes.select_related('ligne')), ZERO)

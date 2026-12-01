@@ -223,7 +223,9 @@ class Command(BaseCommand):
         self.referentiel()
         self.stdout.write(self.style.SUCCESS('Référentiel de base créé.'))
         if options['demo']:
-            if Tiers.objects.exists():
+            from achats.models import fournisseur_generique
+            # Le référentiel crée lui-même le fournisseur générique des demandes d'achat : il ne compte pas ici.
+            if Tiers.objects.exclude(pk=getattr(fournisseur_generique(), 'pk', None)).exists():
                 self.stdout.write('Des tiers existent déjà : données de démonstration non rejouées.')
                 return
             self.demo()
@@ -245,6 +247,12 @@ class Command(BaseCommand):
                                                                   longueur=longueur, raz=raz))
         for cle, (lib, valeur) in PARAMS_DEFAUT.items():
             Parametre.objects.get_or_create(cle=cle, defaults=dict(libelle=lib, valeur=valeur))
+        # Fournisseur générique des demandes d'achat (M2-3) : support du besoin en amont de l'appel d'offres.
+        from achats.models import DemandeAchat
+        generique = Tiers.objects.get_or_create(type='FRAIS_GENERAUX', nom='Fournisseur à désigner (demande d\'achat)',
+                                                defaults=dict(localite='—', devise='XOF'))[0]
+        Parametre.objects.filter(cle='FOURNISSEUR_DEMANDE_ACHAT', valeur='').update(valeur=generique.code)
+        DemandeAchat.objects.filter(fournisseur__isnull=True).update(fournisseur=generique)
         for code, lib, cat, suivi in ARTICLES:
             Article.objects.get_or_create(code=code, defaults=dict(designation=lib, categorie=cat, suivi=suivi))
         direction, _ = CentreGestion.objects.get_or_create(code='DIRECTION', defaults=dict(libelle='Direction générale', type='DIRECTION'))

@@ -4,11 +4,11 @@ from django.urls import reverse
 from core.approbations import actions_circuit, autorise_circuit, etat_circuit
 from core.crud import Action, Choix, Lignes, Ressource, enregistrer, page
 from core.ecrans import ACHATS, ADMIN, COMPTA, DG, MAGASIN
-from core.models import CentreCout, Entrepot
+from core.models import CentreCout, Entrepot, Tiers
 from . import avenants
 from . import services as s
 from .models import (AvenantCommande, CommandeAchat, DemandeAchat, DossierImport, Inventaire, Offre, Reception,
-                     SortieStock, TransfertStock)
+                     SortieStock, TransfertStock, fournisseur_generique)
 
 G = 'Achats et stock'
 ACHETEURS = [ACHATS, ADMIN]
@@ -21,17 +21,25 @@ def _sans_avenant_ouvert(cmd):
     return cmd.statut == 'VALIDEE' and avenants.ouvert(cmd) is None
 
 
+def _sans_generique(form):
+    """Le fournisseur générique des demandes d'achat ne reçoit ni offre ni commande (M2-3)."""
+    g = fournisseur_generique()
+    if g is not None and 'fournisseur' in form.fields:
+        form.fields['fournisseur'].queryset = form.fields['fournisseur'].queryset.exclude(pk=g.pk)
+
+
 @enregistrer
 class Demandes(Ressource):
     modele = DemandeAchat
     slug = 'demandes-achat'
     groupe = G
     pieces = True
-    colonnes = ('numero', 'date', 'objet', 'demandeur', 'entrepot', 'date_besoin', 'statut')
+    colonnes = ('numero', 'date', 'objet', 'fournisseur', 'demandeur', 'entrepot', 'date_besoin', 'statut')
     recherche = ('numero', 'objet')
     filtres = ('statut',)
-    champs = ['date', 'objet', 'date_besoin', 'entrepot']
-    sections = [('', ['numero', 'date', 'objet', 'demandeur', 'date_besoin', 'entrepot', 'statut', 'offre_retenue'])]
+    champs = ['date', 'objet', 'fournisseur', 'date_besoin', 'entrepot']
+    sections = [('', ['numero', 'date', 'objet', 'fournisseur', 'demandeur', 'date_besoin', 'entrepot', 'statut',
+                      'offre_retenue'])]
     lignes = [
         Lignes('Articles demandés', 'lignes', ('article', 'quantite', 'unite', 'centre_cout', 'commentaire'),
                champs=['article', 'quantite', 'centre_cout', 'commentaire'], editable=lambda d: d.statut in ('BROUILLON', 'REFUSEE')),
@@ -49,8 +57,16 @@ class Demandes(Ressource):
     def modifiable(self, obj):
         return obj.statut in ('BROUILLON', 'REFUSEE')
 
+    def initial(self, request):
+        valeurs = super().initial(request)
+        g = fournisseur_generique()
+        if g is not None:
+            valeurs.setdefault('fournisseur', g.pk)
+        return valeurs
+
     def formulaire(self, form, request, obj):
         form.fields['entrepot'].queryset = Entrepot.objects.filter(type='MAGASIN')
+        form.fields['fournisseur'].queryset = Tiers.objects.filter(type='FRAIS_GENERAUX', actif=True)
 
     def apres_enregistrement(self, obj, request):
         if not obj.demandeur_id:
@@ -88,6 +104,9 @@ class Offres(Ressource):
 
     def modifiable(self, obj):
         return obj.demande.statut == 'APPROUVEE'
+
+    def formulaire(self, form, request, obj):
+        _sans_generique(form)
 
     def apres_enregistrement(self, obj, request):
         s.preparer_offre(obj)
@@ -135,6 +154,7 @@ class Commandes(Ressource):
 
     def formulaire(self, form, request, obj):
         form.fields['entrepot'].queryset = Entrepot.objects.filter(type='MAGASIN')
+        _sans_generique(form)
 
     def liens(self, obj):
         if obj.statut in ('VALIDEE', 'SOLDEE', 'ANNULEE'):

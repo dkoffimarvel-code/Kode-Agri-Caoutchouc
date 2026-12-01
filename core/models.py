@@ -54,6 +54,7 @@ PARAMS_DEFAUT = {
     'TARIF_VOYAGE_SIMPLE': ('Tarif voyage simple plateau (FCFA)', '150000'),
     'TARIF_VOYAGE_BITRAIN': ('Tarif voyage bi-train (FCFA)', '250000'),
     'MODE_INVENTAIRE': ('Mode d\'inventaire des achats stockés (PERMANENT ou INTERMITTENT)', 'PERMANENT'),
+    'FOURNISSEUR_DEMANDE_ACHAT': ('Fournisseur générique des demandes d\'achat (code du fournisseur)', ''),
     'PIECES_IMPORT_OBLIGATOIRES': ('Pièces jointes exigées pour valider un dossier d\'import', '1'),
     'TOLERANCE_FACTURE': ('Tolérance d\'écart facture / réception (%)', '2'),
     'TOLERANCE_RAPPROCHEMENT': ('Tolérance de montant au rapprochement bancaire (FCFA)', '0'),

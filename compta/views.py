@@ -20,7 +20,9 @@ EQUIPE = [COMPTA, ADMIN]
 @login_required
 def receptions_a_facturer(request):
     role_requis(request.user, EQUIPE)
-    fournisseurs = Tiers.objects.filter(type__in=('FRAIS_GENERAUX', 'TRANSITAIRE'), actif=True)
+    from achats.models import fournisseur_generique
+    fournisseurs = Tiers.objects.filter(type__in=('FRAIS_GENERAUX', 'TRANSITAIRE'), actif=True) \
+        .exclude(pk=getattr(fournisseur_generique(), 'pk', None))        # le générique des demandes d'achat (M2-3)
     choisi = fournisseurs.filter(pk=request.GET.get('fournisseur') or request.POST.get('fournisseur') or 0).first()
     if request.method == 'POST' and choisi:
         try:
