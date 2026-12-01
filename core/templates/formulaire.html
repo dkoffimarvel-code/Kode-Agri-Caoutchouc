@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% block titre %}{{ r.nom }}{% endblock %}
 {% block contenu %}
 <h1>{% if titre %}{{ titre }}{% elif objet %}Modifier — {{ objet }}{% else %}{{ r.nom }} — nouveau{% endif %}</h1>
-<form method="post" class="carte" style="margin-top:16px">{% csrf_token %}
+<form method="post" class="carte" style="margin-top:16px"{% if form.is_multipart %} enctype="multipart/form-data"{% endif %}>{% csrf_token %}
 {% if form.non_field_errors %}<ul class="errorlist">{% for e in form.non_field_errors %}<li>{{ e }}</li>{% endfor %}</ul><br>{% endif %}
 <div class="formulaire">{% for champ in form %}<div>
 <label for="{{ champ.id_for_label }}">{{ champ.label }}{% if champ.field.required %} *{% endif %}</label>{{ champ }}

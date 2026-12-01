@@ -1,10 +1,11 @@
 """Écrans du socle : paramétrage, stock, comptabilité."""
-from .crud import Lignes, Ressource, enregistrer
+from .crud import Action, Lignes, Ressource, a_role, enregistrer
 from django.db.models import Case, IntegerField, Value, When
 
-from .models import (SANS_JOURNAL, SCHEMAS, Article, Campagne, CategorieArticle, CentreCout, CentreGestion, Compte, Ecriture,
+from .models import (SANS_JOURNAL, SCHEMAS, Article, Campagne, CategorieArticle, CentreCout, CentreGestion, Compte, Courriel,
+                     Ecriture,
                      Entrepot, FormatReleve, Historique, Journal, MouvementStock, Parametre, PositionFiscale, RegleComptable,
-                     Souche, Tiers, Usine, ZoneCollecte, centres_visibles, filtrer_par_centre)
+                     Societe, Souche, Tiers, Usine, ZoneCollecte, centres_visibles, filtrer_par_centre)
 
 COLLECTE, PROD, LABO, LOG, MAG, COMPTA, DG, ADMIN, ACHATS, MAGASIN, CDG = (
     'Collecte', 'Production', 'Laboratoire', 'Logistique export', 'Magasin produit fini', 'Comptabilité',
@@ -48,8 +49,8 @@ class Fournisseurs(RessourceTiers):
     types = ('TRANSITAIRE', 'FRAIS_GENERAUX')
     colonnes = ('code', 'nom', 'type', 'telephone', 'localite', 'nom_position', 'devise', 'actif')
     filtres = ('type', 'etranger')
-    champs = ['code', 'type', 'nom', 'telephone', 'localite', 'position_fiscale', 'compte_tiers', 'devise',
-              'mode_reglement', 'banque', 'rib', 'centre_gestion', 'actif']
+    champs = ['code', 'type', 'nom', 'telephone', 'courriel', 'localite', 'ncc', 'rccm', 'position_fiscale', 'compte_tiers',
+              'devise', 'mode_reglement', 'banque', 'rib', 'centre_gestion', 'actif']
     roles = [LOG, COMPTA, ACHATS, ADMIN]
 
 
@@ -302,3 +303,56 @@ class Historiques(Ressource):
     sections = [('', ['date', 'utilisateur', 'objet_type', 'objet_repr', 'action', 'detail'])]
     roles = [ADMIN]
     lecteurs = []
+
+
+def renvoyer_courriel(courriel, user=None, data=None):
+    from .notifications import envoyer
+    courriel.statut, courriel.tentatives = 'A_ENVOYER', 0
+    if envoyer(courriel):
+        return f'Courriel envoyé à {courriel.adresse}.'
+    return f'Nouvel échec : {courriel.erreur}'
+
+
+@enregistrer
+class Courriels(Ressource):
+    """Journal des courriels de notification : ce qui est parti, ce qui attend, ce qui a échoué et pourquoi."""
+    modele = Courriel
+    slug = 'courriels'
+    groupe = P
+    titre = 'Courriels envoyés'
+    colonnes = ('cree_le', 'destinataire', 'adresse', 'nature', 'sujet', 'statut', 'tentatives', 'envoye_le')
+    filtres = ('statut', 'nature')
+    recherche = ('sujet', 'adresse')
+    sections = [('', ['destinataire', 'adresse', 'nature', 'sujet', 'statut', 'tentatives', 'cree_le', 'envoye_le', 'erreur']),
+                ('Message', ['corps'])]
+    creation = False
+    roles = [ADMIN]
+    actions = [Action('renvoyer', 'Renvoyer maintenant', renvoyer_courriel, lambda c: c.statut != 'ENVOYE', style='primaire')]
+
+    def peut_voir(self, user):
+        # Les messages reprennent des décisions RH (congés, missions) : l'administration seule les consulte.
+        return a_role(user, [ADMIN])
+
+
+@enregistrer
+class Identite(Ressource):
+    """L'en-tête et les mentions légales de tous les documents imprimés (factures, décomptes, bulletins…)."""
+    modele = Societe
+    slug = 'societe'
+    groupe = P
+    titre = 'Identité de l\'entreprise'
+    colonnes = ('raison_sociale', 'forme_juridique', 'ncc', 'rccm', 'regime_imposition', 'ville')
+    champs = ['raison_sociale', 'sigle', 'forme_juridique', 'capital', 'activite', 'adresse', 'boite_postale', 'ville', 'pays',
+              'telephone', 'courriel', 'site_web', 'rccm', 'ncc', 'regime_imposition', 'centre_impots', 'cnps', 'banque', 'rib',
+              'swift', 'logo', 'pied_de_page']
+    sections = [('Identité', ['raison_sociale', 'sigle', 'forme_juridique', 'capital', 'activite']),
+                ('Siège et contacts', ['adresse', 'boite_postale', 'ville', 'pays', 'telephone', 'courriel', 'site_web']),
+                ('Identifiants fiscaux et sociaux', ['rccm', 'ncc', 'regime_imposition', 'centre_impots', 'cnps']),
+                ('Coordonnées bancaires imprimées sur les factures', ['banque', 'rib', 'swift']),
+                ('Documents imprimés', ['logo', 'pied_de_page'])]
+    creation = False
+    roles = [ADMIN]
+
+    def queryset(self, request):
+        Societe.courante()
+        return Societe.objects.all()

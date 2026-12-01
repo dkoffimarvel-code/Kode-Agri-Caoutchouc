@@ -129,3 +129,10 @@ def fcfa(v):
     """Montant arrondi au franc, pour les états de gestion."""
     from decimal import Decimal
     return '—' if v in (None, '') else nombre(Decimal(v).quantize(Decimal('1')))
+
+
+@register.filter
+def en_lettres(montant, devise='XOF'):
+    """Montant en toutes lettres : « un million quatre cent seize mille francs CFA »."""
+    from core.lettres import en_lettres as lettres
+    return lettres(montant or 0, devise or 'XOF')

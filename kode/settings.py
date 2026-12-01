@@ -76,6 +76,7 @@ TEMPLATES = [
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
                 "core.crud.contexte_menu",
+                "core.contexte.societe",
             ],
         },
     },
@@ -153,3 +154,18 @@ if os.environ.get('KODE_DB_NAME'):
     }
 
 MEDIA_ROOT = os.environ.get("KODE_MEDIA", BASE_DIR / "media")
+
+
+# Courriels de notification. Sans serveur d'envoi (KODE_EMAIL_HOST vide), ils s'affichent dans la console du serveur.
+EMAIL_HOST = os.environ.get('KODE_EMAIL_HOST', '')
+EMAIL_PORT = int(os.environ.get('KODE_EMAIL_PORT', '587'))
+EMAIL_HOST_USER = os.environ.get('KODE_EMAIL_USER', '')
+EMAIL_HOST_PASSWORD = os.environ.get('KODE_EMAIL_PASSWORD', '')
+EMAIL_USE_SSL = os.environ.get('KODE_EMAIL_SSL', '0') == '1'                 # port 465
+EMAIL_USE_TLS = not EMAIL_USE_SSL and os.environ.get('KODE_EMAIL_TLS', '1') == '1'
+EMAIL_TIMEOUT = 20
+DEFAULT_FROM_EMAIL = os.environ.get('KODE_EMAIL_FROM', 'ERP KODE <ne-pas-repondre@kode.local>')
+EMAIL_BACKEND = ('django.core.mail.backends.smtp.EmailBackend' if EMAIL_HOST
+                 else 'django.core.mail.backends.console.EmailBackend')
+# Adresse de l'ERP vue des utilisateurs : les liens des courriels y pointent.
+KODE_URL = os.environ.get('KODE_URL', 'http://localhost:8000')

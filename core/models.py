@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import FileExtensionValidator
 from django.db import models, transaction
 from django.db.models import Sum
 from django.dispatch import Signal
@@ -59,6 +60,7 @@ PARAMS_DEFAUT = {
     'JOURS_RAPPROCHEMENT': ('Écart de date toléré au rapprochement bancaire (jours)', '5'),
     'SEUIL_TRESORERIE': ('Seuil d\'alerte du solde prévisionnel de trésorerie (FCFA)', '5000000'),
     'DELAI_PAIEMENT': ('Délai de paiement par défaut (jours)', '30'),
+    'HEURE_RECAPITULATIF': ('Heure d\'envoi du récapitulatif quotidien des tâches par courriel (0 à 23)', '7'),
     'DATE_VERROU': ('Période verrouillée jusqu\'au (AAAA-MM-JJ, vide : aucune)', ''),
     'EXTENSIONS_PIECES': ('Formats de pièces jointes acceptés', 'pdf,jpg,jpeg,png,doc,docx,xls,xlsx,csv'),
     'BUDGET_DOUBLONS': ('Import des budgets — lignes en doublon (FUSIONNER ou REJETER)', 'FUSIONNER'),
@@ -554,6 +556,10 @@ class Tiers(Specifications):
                                     limit_choices_to={'type': 'COOPERATIVE'}, verbose_name='Coopérative de rattachement')
     telephone = models.CharField('Téléphone', max_length=30, blank=True)
     localite = models.CharField('Localité / adresse', max_length=200, blank=True)
+    courriel = models.EmailField('Courriel', blank=True)
+    ncc = models.CharField('N° de compte contribuable (NCC)', max_length=20, blank=True,
+                           help_text='Identifiant fiscal ivoirien ; exigé sur les factures aux entreprises (B2B).')
+    rccm = models.CharField('N° RCCM', max_length=40, blank=True)
     mode_reglement = models.CharField('Mode de règlement', max_length=10, choices=MODES, default='VIREMENT')
     banque = models.CharField('Banque', max_length=100, blank=True)
     rib = models.CharField('RIB / IBAN', max_length=50, blank=True)
@@ -1494,3 +1500,139 @@ class MouvementTresorerie(models.Model):
 def mouvement_tresorerie(ct, d, libelle, reference, montant, contre_valeur=None, nature='AUTRE'):
     return MouvementTresorerie.objects.create(compte_tresorerie=ct, date=d, libelle=libelle, reference=reference, nature=nature,
                                               montant=montant, contre_valeur=montant if contre_valeur is None else contre_valeur)
+
+
+# ---------------------------------------------------------------- Notifications par courriel
+
+class ProfilNotification(models.Model):
+    """Ce que chaque utilisateur souhaite recevoir par courriel, et ce qui lui a déjà été signalé."""
+    utilisateur = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='profil_notification')
+    decisions = models.BooleanField('Courriel quand une nouvelle décision m\'attend', default=True)
+    alertes = models.BooleanField('Courriel quand une nouvelle alerte me concerne', default=True)
+    recapitulatif = models.BooleanField('Récapitulatif quotidien de ce qui reste à traiter', default=True)
+    suivi = models.BooleanField('Courriel quand une décision est prise sur ce que j\'ai soumis', default=True)
+    etat_taches = models.JSONField('Tâches au dernier relevé', null=True, blank=True, editable=False)
+    alertes_vues = models.JSONField('Alertes déjà signalées', default=list, blank=True, editable=False)
+    dernier_recapitulatif = models.DateField('Dernier récapitulatif', null=True, blank=True, editable=False)
+
+    class Meta:
+        verbose_name = 'Réglage des notifications'
+        verbose_name_plural = 'Réglages des notifications'
+
+    def __str__(self):
+        return f'Notifications de {self.utilisateur}'
+
+
+class Courriel(models.Model):
+    """File d'envoi et journal des courriels : chaque message est conservé, avec son état et ses tentatives."""
+    STATUTS = [('A_ENVOYER', 'À envoyer'), ('ENVOYE', 'Envoyé'), ('ECHEC', 'Échec — sera retenté')]
+    NATURES = [('DECISIONS', 'Décisions à prendre'), ('ALERTES', 'Alertes'), ('RECAPITULATIF', 'Récapitulatif quotidien'),
+               ('SUIVI', 'Décision prise sur un document soumis'), ('AUTRE', 'Autre')]
+    destinataire = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='courriels',
+                                     verbose_name='Destinataire')
+    adresse = models.EmailField('Adresse')
+    nature = models.CharField('Nature', max_length=15, choices=NATURES, default='AUTRE')
+    sujet = models.CharField('Sujet', max_length=200)
+    corps = models.TextField('Message')
+    cree_le = models.DateTimeField('Créé le', auto_now_add=True)
+    envoye_le = models.DateTimeField('Envoyé le', null=True, blank=True)
+    statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='A_ENVOYER')
+    tentatives = models.PositiveSmallIntegerField('Tentatives', default=0)
+    erreur = models.TextField('Dernière erreur', blank=True)
+
+    class Meta:
+        verbose_name = 'Courriel'
+        verbose_name_plural = 'Courriels envoyés'
+        ordering = ['-cree_le', '-id']
+
+    def __str__(self):
+        return self.sujet
+
+
+class Soumission(models.Model):
+    """Qui a soumis un document à une décision : il sera informé de la décision prise."""
+    objet_type = models.CharField(max_length=60)
+    objet_id = models.CharField(max_length=40)
+    utilisateur = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='+')
+    date = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['objet_type', 'objet_id'])]
+
+
+# ---------------------------------------------------------------- Identité de l'entreprise
+
+class Societe(models.Model):
+    """Identité de l'entreprise : en-tête et mentions légales de tous les documents imprimés. Une seule fiche."""
+    REGIMES = [('RNI', 'Régime du réel normal d\'imposition'), ('RSI', 'Régime du réel simplifié d\'imposition'),
+               ('RME', 'Régime de la microentreprise'), ('TEE', 'Taxe d\'État de l\'entreprenant')]
+    raison_sociale = models.CharField('Raison sociale', max_length=150)
+    sigle = models.CharField('Sigle ou nom commercial', max_length=60, blank=True)
+    forme_juridique = models.CharField('Forme juridique', max_length=60, blank=True, help_text='SA, SARL, SAS…')
+    capital = models.DecimalField('Capital social (FCFA)', max_digits=16, decimal_places=0, null=True, blank=True)
+    activite = models.CharField('Activité', max_length=150, blank=True)
+    adresse = models.CharField('Siège social', max_length=200, blank=True)
+    boite_postale = models.CharField('Boîte postale', max_length=60, blank=True)
+    ville = models.CharField('Ville', max_length=60, blank=True)
+    pays = models.CharField('Pays', max_length=60, default='Côte d\'Ivoire')
+    telephone = models.CharField('Téléphone', max_length=40, blank=True)
+    courriel = models.EmailField('Courriel', blank=True)
+    site_web = models.CharField('Site web', max_length=100, blank=True)
+    rccm = models.CharField('N° RCCM', max_length=40, blank=True)
+    ncc = models.CharField('N° de compte contribuable (NCC)', max_length=20, blank=True)
+    regime_imposition = models.CharField('Régime d\'imposition', max_length=3, choices=REGIMES, blank=True)
+    centre_impots = models.CharField('Centre des impôts de rattachement', max_length=100, blank=True)
+    cnps = models.CharField('N° employeur CNPS', max_length=30, blank=True)
+    banque = models.CharField('Banque des règlements clients', max_length=100, blank=True)
+    rib = models.CharField('RIB / IBAN', max_length=60, blank=True)
+    swift = models.CharField('Code SWIFT / BIC', max_length=20, blank=True)
+    logo = models.FileField('Logo', upload_to='societe/', blank=True,
+                            validators=[FileExtensionValidator(['png', 'jpg', 'jpeg', 'svg'])],
+                            help_text='PNG, JPEG ou SVG ; imprimé en tête des documents.')
+    pied_de_page = models.TextField('Mentions de pied de page', blank=True,
+                                    help_text='Vide : composées à partir de l\'identité ci-dessus.')
+
+    class Meta:
+        verbose_name = 'Identité de l\'entreprise'
+        verbose_name_plural = 'Identité de l\'entreprise'
+
+    def __str__(self):
+        return self.raison_sociale or 'Identité de l\'entreprise (à renseigner)'
+
+    @classmethod
+    def courante(cls):
+        return cls.objects.order_by('pk').first() or cls.objects.create(raison_sociale='')
+
+    def nom(self):
+        return self.raison_sociale or 'ERP KODE'
+
+    def siege(self):
+        return ' — '.join(x for x in (self.adresse, self.boite_postale, self.ville) if x)
+
+    def identifiants(self):
+        return ' · '.join(x for x in (f'RCCM {self.rccm}' if self.rccm else '', f'NCC {self.ncc}' if self.ncc else '',
+                                      self.get_regime_imposition_display(), self.centre_impots) if x)
+
+    def mentions(self):
+        """Pied de page des documents : les mentions saisies, sinon celles composées à partir de l\'identité."""
+        if self.pied_de_page.strip():
+            return self.pied_de_page.strip()
+        forme = self.forme_juridique
+        if self.capital:
+            forme = f'{forme or "Société"} au capital de {self.capital:,.0f} FCFA'.replace(',', ' ')
+        return ' — '.join(x for x in (self.raison_sociale, forme, f'Siège : {self.siege()}' if self.siege() else '',
+                                      f'RCCM {self.rccm}' if self.rccm else '', f'NCC {self.ncc}' if self.ncc else '') if x)
+
+    def logo_data_uri(self):
+        """Le logo incorporé à la page imprimée : aucune configuration du serveur de fichiers n\'est nécessaire."""
+        if not self.logo:
+            return ''
+        import base64
+        import mimetypes
+        try:
+            with self.logo.open('rb') as f:
+                contenu = f.read()
+        except (OSError, ValueError):
+            return ''
+        type_ = mimetypes.guess_type(self.logo.name)[0] or 'image/png'
+        return f'data:{type_};base64,' + base64.b64encode(contenu).decode()

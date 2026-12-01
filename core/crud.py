@@ -358,7 +358,7 @@ def liste(request, slug):
 
 def _formulaire(request, r, obj=None):
     Form = fabrique(r.modele, r.champs_pour(obj))
-    form = Form(request.POST or None, instance=obj, initial=None if obj else r.initial(request))
+    form = Form(request.POST or None, request.FILES or None, instance=obj, initial=None if obj else r.initial(request))
     cloisonner(form, request.user)
     r.formulaire(form, request, obj)
     if request.method == 'POST' and form.is_valid():
@@ -437,6 +437,7 @@ def detail(request, slug, pk):
 
 
 def _executer(request, fn, *args):
+    """Exécute l'opération et en rend compte à l'utilisateur ; vrai si elle a réussi."""
     try:
         message = fn(*args)
     except ValidationError as e:
@@ -445,6 +446,8 @@ def _executer(request, fn, *args):
         messages.error(request, 'Valeur saisie invalide.')
     else:
         messages.success(request, message or 'Opération effectuée.')
+        return True
+    return False
 
 
 @login_required
@@ -457,7 +460,9 @@ def action(request, slug, pk, code):
     role_requis(request.user, a.roles if a.roles is not None else r.roles)
     if not r.autorise(a, obj, request.user):
         raise PermissionDenied('Cette opération ne vous revient pas pour ce document.')
-    _executer(request, a.fn, obj, request.user, request.POST)
+    if _executer(request, a.fn, obj, request.user, request.POST):
+        from .notifications import apres_action
+        apres_action(r, a, obj, request.user, request.POST)
     if not r.modele.objects.filter(pk=pk).exists():
         return redirect(r.url())
     return redirect(r.url(obj))

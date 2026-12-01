@@ -15,6 +15,7 @@
 <main>
   <div class="barre"><span><a href="{% url 'accueil' %}">Tableau de bord</a></span>
     <span>{{ request.user.get_full_name|default:request.user.username }}
+      · <a href="{% url 'mes-notifications' %}">Mes notifications</a>
       {% if request.user.is_staff %} · <a href="/admin/">Utilisateurs et profils</a>{% endif %}
       · <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="btn petit">Déconnexion</button></form></span></div>
   {% if messages %}<ul class="messages">{% for m in messages %}<li class="{{ m.tags }}">{{ m }}</li>{% endfor %}</ul>{% endif %}

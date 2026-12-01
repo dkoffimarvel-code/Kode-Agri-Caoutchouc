@@ -13,12 +13,12 @@
 {% if notifs %}<div class="carte"><h2>Résultats laboratoire disponibles</h2>
 <table>{% for n in notifs %}<tr><td>{{ n.panier }}</td><td>Séchoir {{ n.panier.sechoir }}</td><td>P0 <b>{{ n.p0 }}</b> · PRI <b>{{ n.pri }}</b></td></tr>{% endfor %}</table>
 <form method="post" style="margin-top:10px">{% csrf_token %}<button class="btn petit">Marquer comme lus</button></form></div>{% endif %}
-<div class="deux">
+<div class="{% if voit_detention %}deux{% endif %}">
 <div class="carte"><h2>À traiter</h2>{% if taches %}<table>{% for libelle, n, url in taches %}
 <tr><td><a href="{{ url }}">{{ libelle }}</a></td><td class="num"><span class="badge attente">{{ n }}</span></td></tr>{% endfor %}</table>
 {% else %}<p class="note">Rien en attente.</p>{% endif %}</div>
-<div class="carte"><h2>Détention des conteneurs vides</h2>{% if detention %}<table>{% for d in detention %}
+{% if voit_detention %}<div class="carte"><h2>Détention des conteneurs vides</h2>{% if detention %}<table>{% for d in detention %}
 <tr><td>{% lien d.conteneur.voyage %} · {{ d.conteneur }}</td><td>{{ d.conteneur.armateur }}</td>
 <td class="num"><span class="badge {% if d.jours < 0 %}ko{% else %}attente{% endif %}">{% if d.jours < 0 %}dépassée depuis le{% else %}limite le{% endif %} {{ d.limite|date:'d/m/Y' }}</span></td></tr>{% endfor %}</table>
-{% else %}<p class="note">Aucun conteneur vide proche de sa date limite de détention.</p>{% endif %}</div>
+{% else %}<p class="note">Aucun conteneur vide proche de sa date limite de détention.</p>{% endif %}</div>{% endif %}
 </div>{% endblock %}

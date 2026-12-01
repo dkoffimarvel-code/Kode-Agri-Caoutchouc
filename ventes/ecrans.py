@@ -20,9 +20,11 @@ class Clients(RessourceTiers):
     types = ('CLIENT',)
     colonnes = ('code', 'nom', 'localite', 'nom_position', 'devise', 'incoterm', 'conditions_paiement', 'resume_specs',
                 'actif')
-    champs = ['code', 'type', 'nom', 'telephone', 'localite', 'adresse_livraison', 'position_fiscale', 'compte_tiers',
+    champs = ['code', 'type', 'nom', 'telephone', 'courriel', 'localite', 'adresse_livraison', 'ncc', 'rccm', 'position_fiscale',
+              'compte_tiers',
               'devise', 'incoterm', 'conditions_paiement', 'documents_requis'] + SPECS + ['centre_gestion', 'actif']
-    sections = [('Identité', ['code', 'nom', 'telephone', 'localite', 'adresse_livraison', 'centre_gestion', 'actif']),
+    sections = [('Identité', ['code', 'nom', 'telephone', 'courriel', 'localite', 'adresse_livraison', 'centre_gestion', 'actif']),
+                ('Identifiants fiscaux', ['ncc', 'rccm']),
                 ('Conditions commerciales', ['nom_position', 'compte_tiers', 'devise', 'incoterm', 'conditions_paiement',
                                              'documents_requis']),
                 ('Spécifications contractuelles (7 tests)', SPECS)]
