@@ -5,20 +5,22 @@ KODE envoie ses factures de vente locales (B2B, B2C, B2G), ses factures export (
 (QR code) et les identifiants rendus, et les imprime. Les échanges suivent la « Procédure d'interfaçage des entreprises
 par API » de la DGI (mai 2025). Un simulateur de la plateforme, lancé le temps des tests, joue la DGI.
 """
+import os
 from datetime import date
 from decimal import Decimal as D
+from unittest import mock
 
 from django.contrib.auth.models import Group, User
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 
 from compta.models import FactureClient, LigneFactureClient
 from core import fne
 from core import taches as t
 from core.ecrans import ADMIN, COLLECTE, COMPTA, LOG
 from core.fne_simulateur import SimulateurFNE
-from core.models import Compte, ConfigurationFNE, EchangeFNE, PositionFiscale, Societe, Tiers
+from core.models import Compte, ConfigurationFNE, EchangeFNE, ErreurMetier, PositionFiscale, Societe, Tiers
 
 CLE = 'cle-de-test'
 
@@ -73,8 +75,9 @@ class Base(TestCase):
         self.dgi.reinitialiser()
         self.compta = utilisateur('ama', COMPTA)
 
-    def facture(self, client=None, valider=False):
-        f = FactureClient.objects.create(client=client or self.client_b2b, date=date(2026, 3, 2), taux_tva=D('18'))
+    def facture(self, client=None, valider=False, echeance=None):
+        f = FactureClient.objects.create(client=client or self.client_b2b, date=date(2026, 3, 2), taux_tva=D('18'),
+                                         echeance=echeance)
         self.ligne = LigneFactureClient.objects.create(facture=f, libelle='Caoutchouc TSR20 — balles de 35 kg', quantite=1000,
                                                        prix_unitaire=1200, compte=self.compte_produit)
         if valider:
@@ -94,9 +97,10 @@ class Certification(Base):
         self.assertTrue(f.fne_id)
         self.assertEqual(list(f.fne_items), [str(self.ligne.pk)])
         self.assertIsNotNone(f.fne_date)
+        self.assertEqual(f.fne_message, '')
         echange = EchangeFNE.objects.get()
         self.assertTrue(echange.succes)
-        self.assertEqual((echange.operation, echange.statut_http), ('SIGN', 200))
+        self.assertEqual((echange.operation, echange.statut_http, echange.utilisateur), ('SIGN', 200, self.compta))
         self.assertNotIn(CLE, str(echange.requete))
         self.assertEqual(ConfigurationFNE.courante().solde_stickers, self.dgi.solde)
 
@@ -114,6 +118,48 @@ class Certification(Base):
         self.assertEqual(corps['items'], [{'taxes': ['TVA'], 'reference': self.compte_produit.numero,
                                            'description': 'Caoutchouc TSR20 — balles de 35 kg', 'quantity': 1000,
                                            'amount': 1200, 'discount': 0, 'measurementUnit': ''}])
+
+    def test_la_validation_affiche_le_numero_fiscal(self):
+        f = self.facture()
+        self.client.force_login(self.compta)
+        page = self.client.post(f'/e/factures-clients/{f.pk}/action/valider/', follow=True)
+        f.refresh_from_db()
+        self.assertContains(page, f'<li class="success">Certifié par la FNE : n° {f.fne_reference}.</li>', html=True)
+        self.dgi.refus = 'Point of sale is not valid'
+        g = self.facture()
+        page = self.client.post(f'/e/factures-clients/{g.pk}/action/valider/', follow=True)
+        self.assertContains(page, '<li class="warning">Refus de la plateforme FNE (400) : Point of sale is not valid</li>',
+                            html=True)
+
+    def test_l_action_de_transmission_rend_compte_du_resultat(self):
+        with self.settings(KODE_FNE_API_KEY=''):
+            f, g = self.facture(valider=True), self.facture(valider=True)
+        self.assertIn('Certifié par la FNE', fne.certifier(f))
+        self.dgi.refus = 'Establishment is not valid'
+        with self.assertRaises(ErreurMetier):
+            fne.certifier(g)
+
+    def test_une_vente_au_comptant_porte_le_moyen_de_reglement_du_client(self):
+        self.facture(valider=True, echeance=date(2026, 3, 2))
+        self.assertEqual(self.dgi.requetes[-1][2]['paymentMethod'], 'transfer')
+
+    def test_le_simulateur_local_ne_passe_pas_par_le_mandataire_reseau(self):
+        mandataire = {'http_proxy': 'http://127.0.0.1:9', 'HTTP_PROXY': 'http://127.0.0.1:9', 'no_proxy': '', 'NO_PROXY': ''}
+        with mock.patch.dict(os.environ, mandataire):
+            f = self.facture(valider=True)
+        self.assertEqual(f.fne_statut, 'CERTIFIEE')
+
+    def test_une_reponse_illisible_est_un_refus(self):
+        self.dgi.reponse_forcee = (200, 'Service temporairement indisponible')
+        f = self.facture(valider=True)
+        self.assertEqual(f.fne_statut, 'ECHEC')
+        self.assertIn('Refus de la plateforme FNE (200) : Service temporairement indisponible', f.fne_message)
+
+    def test_un_document_deja_certifie_ne_repart_pas(self):
+        f = self.facture(valider=True)
+        avant = len(self.dgi.requetes)
+        fne.apres_validation(RequestFactory().post('/'), f)
+        self.assertEqual(len(self.dgi.requetes), avant)
 
     def test_le_modele_de_facturation_suit_le_client(self):
         self.assertEqual(fne.modele_client(self.client_b2b), 'B2B')
@@ -133,6 +179,15 @@ class Certification(Base):
         corps = self.dgi.requetes[-1][2]
         self.assertEqual(corps['template'], 'B2C')
         self.assertNotIn('clientNcc', corps)
+
+    def test_l_etablissement_et_le_point_de_vente_sont_exiges_avant_l_envoi(self):
+        for champ in ('etablissement', 'point_de_vente'):
+            configurer(self.dgi, **{champ: ''})
+            f = self.facture(valider=True)
+            self.assertEqual(f.fne_statut, 'ECHEC')
+            self.assertIn('l\'établissement et le point de vente', f.fne_message)
+            configurer(self.dgi, etablissement='Usine de Yopougon', point_de_vente='Siège')
+        self.assertEqual(self.dgi.requetes, [])
 
     def test_les_identifiants_manquants_bloquent_avant_tout_envoi(self):
         sans_courriel = Tiers.objects.create(type='CLIENT', nom='Client sans courriel', ncc='0999999Z', telephone='01')
@@ -155,7 +210,7 @@ class Certification(Base):
     def test_une_cle_refusee_par_la_dgi(self):
         f = self.facture(valider=True)
         self.assertEqual(f.fne_statut, 'ECHEC')
-        self.assertIn('Invalid API Key', f.fne_message)
+        self.assertEqual(f.fne_message, 'Refus de la plateforme FNE (401) : Invalid API Key')
         self.assertEqual(EchangeFNE.objects.get().statut_http, 401)
 
     def test_un_refus_de_la_dgi_est_rapporte(self):
@@ -175,6 +230,17 @@ class Certification(Base):
         f.refresh_from_db()
         self.assertEqual(f.fne_statut, 'CERTIFIEE')
 
+    def test_la_retransmission_s_arrete_a_la_premiere_panne_mais_pas_sur_un_refus(self):
+        with self.settings(KODE_FNE_API_KEY=''):
+            self.facture(valider=True), self.facture(valider=True)
+        configurer(self.dgi, url_test='http://127.0.0.1:9/ws')
+        self.assertEqual(fne.retransmettre(), (0, 1))                       # injoignable : on n'insiste pas
+        self.assertEqual(EchangeFNE.objects.count(), 1)
+        self.assertTrue(EchangeFNE.objects.get().reponse)                    # la cause de la panne est gardée
+        configurer(self.dgi, url_test=self.dgi.url)
+        self.dgi.refus = 'Point of sale is not valid'
+        self.assertEqual(fne.retransmettre(), (1, 1))                       # un refus n'arrête pas les suivants
+
     def test_la_transmission_se_relance_depuis_la_fiche(self):
         self.dgi.refus = 'Establishment is not valid'
         f = self.facture(valider=True)
@@ -188,9 +254,10 @@ class Certification(Base):
         with self.settings(KODE_FNE_API_KEY=''):
             f1, f2 = self.facture(valider=True), self.facture(valider=True)
         page = self.client.get('/fne/')
-        self.assertContains(page, f1.numero)
-        self.assertContains(page, f2.numero)
-        self.client.post('/fne/', {'transmettre': '1'})
+        self.assertContains(page, f'<a href="/e/factures-clients/{f1.pk}/">')
+        self.assertContains(page, f'<a href="/e/factures-clients/{f2.pk}/">')
+        page = self.client.post('/fne/', {'transmettre': '1'}, follow=True)
+        self.assertContains(page, '<li class="success">2 document(s) certifié(s), 0 en échec.</li>', html=True)
         f1.refresh_from_db(), f2.refresh_from_db()
         self.assertEqual((f1.fne_statut, f2.fne_statut), ('CERTIFIEE', 'CERTIFIEE'))
 
@@ -203,7 +270,8 @@ class Certification(Base):
 
     def test_l_alerte_de_stock_de_stickers(self):
         self.dgi.solde = self.dgi.seuil + 1
-        self.facture(valider=True)
+        f = self.facture(valider=True)
+        self.assertEqual(f.fne_message, 'Alerte de la plateforme : stock de stickers bas.')
         config = ConfigurationFNE.courante()
         self.assertTrue(config.alerte_stickers)
         messages = [a['message'] for a in t.alertes(self.compta)]
@@ -219,6 +287,14 @@ class Impression(Base):
         self.assertContains(page, f.fne_reference)
         self.assertContains(page, '<svg')
         self.assertNotContains(page, 'non certifié')
+
+    def test_le_visuel_fne_accompagne_le_qr_code(self):
+        from django.core.files.base import ContentFile
+        c = ConfigurationFNE.courante()
+        c.visuel.save('visuel-fne.png', ContentFile(b'\x89PNG\r\n\x1a\n visuel'), save=True)
+        f = self.facture(valider=True)
+        page = self.client.get(f'/compta/facture-client/{f.pk}/imprimer/')
+        self.assertContains(page, 'class="fne-visuel" src="data:image/png;base64,')
 
     def test_une_facture_non_certifiee_est_signalee(self):
         with self.settings(KODE_FNE_API_KEY=''):
@@ -261,6 +337,18 @@ class ModeManuel(Base):
 
 
 class Configuration(Base):
+    def test_la_cle_api_n_est_jamais_affichee(self):
+        c = ConfigurationFNE.courante()
+        self.assertEqual(c.cle(), 'Définie')
+        with self.settings(KODE_FNE_API_KEY=''):
+            self.assertEqual(c.cle(), 'Absente (variable KODE_FNE_API_KEY)')
+        self.client.force_login(utilisateur('chef', ADMIN))
+        self.assertNotContains(self.client.get(f'/e/configuration-fne/{c.pk}/'), CLE)
+
+    def test_le_mode_manuel_n_exige_ni_etablissement_ni_point_de_vente(self):
+        for mode in ('MANUELLE', 'DESACTIVEE'):
+            configurer(self.dgi, mode=mode, etablissement='', point_de_vente='').full_clean()
+
     def test_la_production_exige_son_adresse(self):
         c = configurer(self.dgi, mode='PRODUCTION', url_production='')
         with self.assertRaises(ValidationError):
@@ -360,6 +448,16 @@ class FactureExport(TestCase):
         article = corps['items'][0]
         self.assertEqual((D(str(article['quantity'])), article['measurementUnit']), (f.poids, 'kg'))
         self.assertEqual(D(str(article['amount'])), (f.montant_fcfa / f.poids).quantize(D('0.0001')))
+
+    def test_un_client_export_non_marque_etranger_reste_en_b2f(self):
+        from ventes.models import SousContrat
+        client = SousContrat.objects.get().client()
+        client.position_fiscale = PositionFiscale.objects.get(par_defaut=True, etranger=False)   # saisi comme un client local
+        client.save()
+        self.assertFalse(Tiers.objects.get(pk=client.pk).etranger)
+        f = self.facturer()
+        self.assertFalse(f.client.etranger)
+        self.assertEqual((f.fne_statut, self.dgi.requetes[-1][2]['template']), ('CERTIFIEE', 'B2F'))
 
     def test_montants_dans_la_devise_si_on_le_choisit(self):
         configurer(self.dgi, montants_devise=True)

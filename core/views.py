@@ -115,7 +115,7 @@ def fne_suivi(request):
     from .crud import REGISTRE, role_requis
     from .ecrans import ADMIN, COMPTA
     role_requis(request.user, [COMPTA, ADMIN])
-    if request.method == 'POST' and 'transmettre' in request.POST:
+    if request.method == 'POST':                    # le seul formulaire de la page : « Transmettre maintenant »
         certifies, echecs = fne.retransmettre(request.user)
         (messages.success if not echecs else messages.warning)(
             request, f'{certifies} document(s) certifié(s), {echecs} en échec.')

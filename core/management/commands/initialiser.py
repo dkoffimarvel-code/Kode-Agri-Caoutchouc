@@ -1816,6 +1816,12 @@ class Command(BaseCommand):
         s.rccm, s.ncc, s.regime_imposition, s.centre_impots = 'CI-ABJ-0000-B-00000', '0000000X', 'RNI', 'DGE'
         s.banque, s.rib = 'Banque de démonstration', 'CI000 00000 000000000000 00'
         s.save()
+        # Les clients portent ce que la FNE exige : NCC (B2B), courriel et téléphone.
+        Tiers.objects.filter(nom='Plastiques et Semelles du Sud').update(ncc='0000001A', rccm='CI-ABJ-0000-B-00001',
+                                                                        courriel='achats@pss.local', telephone='0700000001')
+        for client in Tiers.objects.filter(type='CLIENT', etranger=True, courriel=''):
+            client.courriel, client.telephone = f'achats-{client.pk}@client.local', '+33100000000'
+            client.save(update_fields=['courriel', 'telephone'])
         for u in User.objects.filter(email='').exclude(username='borne'):
             u.email = f'{u.username}@kode.local'
             u.save(update_fields=['email'])

@@ -22,7 +22,7 @@ DEVISES = {'XOF', 'USD', 'EUR', 'JPY', 'CAD', 'GBP', 'AUD', 'CNH', 'CHF', 'HKD',
 
 class SimulateurFNE:
     def __init__(self, cle='cle-de-test', ncc='9606123E', solde=200, seuil=10, hote='127.0.0.1', port=0):
-        self.cle, self.ncc, self.solde, self.seuil = cle, ncc, solde, seuil
+        self.cle, self.ncc, self.solde, self.seuil, self.solde_initial = cle, ncc, solde, seuil, solde
         self.hote, self.port = hote, port
         self.serveur = self.fil = None
         self.reinitialiser()
@@ -38,7 +38,7 @@ class SimulateurFNE:
                 longueur = int(self.headers.get('Content-Length') or 0)
                 brut = self.rfile.read(longueur) if longueur else b''
                 statut, reponse = simulateur.repondre(self.path, dict(self.headers.items()), brut)
-                corps = json.dumps(reponse).encode()
+                corps = reponse.encode() if isinstance(reponse, str) else json.dumps(reponse).encode()
                 self.send_response(statut)
                 self.send_header('Content-Type', 'application/json')
                 self.send_header('Content-Length', str(len(corps)))
@@ -62,7 +62,8 @@ class SimulateurFNE:
             self.serveur.server_close()
 
     def reinitialiser(self):
-        self.requetes, self.refus = [], None
+        self.requetes, self.refus, self.reponse_forcee = [], None, None
+        self.solde = getattr(self, 'solde_initial', self.solde)
 
     # -------------------------------------------------------------- réponses
 
@@ -78,6 +79,9 @@ class SimulateurFNE:
         self.requetes.append((chemin, entetes, corps))
         if entetes.get('Authorization') != f'Bearer {self.cle}':
             return self._erreur('Invalid API Key', 401, 'unauthorized_exception')
+        if self.reponse_forcee:                  # (statut, texte brut) : une seule fois
+            reponse, self.reponse_forcee = self.reponse_forcee, None
+            return reponse
         if not isinstance(corps, dict):
             return self._erreur('Request body is required')
         if self.refus:

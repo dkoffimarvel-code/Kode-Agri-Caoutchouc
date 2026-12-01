@@ -454,13 +454,11 @@ class FactureVente(Document, CertifiableFNE):
         return self.montant_devise - self.encaisse() - self.credite()
     reste.short_description = 'Reste à encaisser (devise)'
 
-    def quantite_reprise(self, ligne=None, sauf=None):
+    def quantite_reprise(self, ligne=None):
         """Poids déjà repris par des avoirs validés (réfactions, annulation)."""
         from compta.models import LigneAvoir
-        qs = LigneAvoir.objects.filter(avoir__facture_vente=self, avoir__statut__in=('VALIDE', 'SOLDE'))
-        if sauf is not None:
-            qs = qs.exclude(avoir=sauf)
-        return qs.aggregate(t=Sum('quantite'))['t'] or ZERO
+        return LigneAvoir.objects.filter(avoir__facture_vente=self, avoir__statut__in=('VALIDE', 'SOLDE')) \
+            .aggregate(t=Sum('quantite'))['t'] or ZERO
 
     def soldee(self):
         return self.reste() <= 0

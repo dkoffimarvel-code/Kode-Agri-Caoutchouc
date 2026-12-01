@@ -818,6 +818,15 @@ def _locale(facture):
     return facture._meta.label_lower == 'compta.factureclient'
 
 
+def _controler_avoir(facture, nature, d):
+    """Contrôles de la création, repris à la validation : la date et la nature se corrigent sur le brouillon."""
+    if d < facture.date:
+        raise ErreurMetier('L\'avoir ne peut pas précéder la facture qu\'il corrige.')
+    if nature in RETOURS and getattr(facture, 'sortie_immobilisation_id', None):
+        # L'avoir annulerait le produit de cession sans faire revenir le bien à l'actif.
+        raise ErreurMetier('La cession d\'une immobilisation ne s\'annule pas par un avoir : seul son prix se corrige.')
+
+
 @transaction.atomic
 def nouvel_avoir(facture, nature, motif, d=None, user=None):
     """Avoir en brouillon sur une facture validée : chaque ligne propose ce qui reste à reprendre."""
@@ -829,8 +838,7 @@ def nouvel_avoir(facture, nature, motif, d=None, user=None):
     if not motif:
         raise ErreurMetier('Indiquez le motif de l\'avoir.')
     d = d or timezone.localdate()
-    if d < facture.date:
-        raise ErreurMetier('L\'avoir ne peut pas précéder la facture qu\'il corrige.')
+    _controler_avoir(facture, nature, d)
     locale = _locale(facture)
     a = Avoir.objects.create(facture_client=facture if locale else None, facture_vente=None if locale else facture,
                              client=facture.client, date=d, nature=nature, motif=motif, devise=facture.devise,
@@ -927,6 +935,7 @@ def valider_avoir(a, user=None, data=None):
     f, locale = a.facture_origine(), a.facture_client_id is not None
     if locale and f.statut == 'BROUILLON':
         raise ErreurMetier('La facture corrigée n\'est pas validée.')
+    _controler_avoir(f, a.nature, a.date)
     lignes = [l for l in a.lignes.select_related('ligne_facture__colis__article', 'ligne_facture__colis__entrepot',
                                                  'ligne_facture__colis__of__usine', 'ligne_facture__compte') if l.quantite > 0]
     if not lignes:
@@ -934,13 +943,21 @@ def valider_avoir(a, user=None, data=None):
     for l in lignes:
         if locale:
             lf = l.ligne_facture
-            reste = lf.quantite - f.quantite_reprise(lf, sauf=a)
+            reste = lf.quantite - f.quantite_reprise(lf)
             if lf.colis_id and a.nature in RETOURS and (lf.retourne or l.quantite != reste):
                 raise ErreurMetier(f'Le colis {lf.colis.numero_serie} revient entier : reprenez ses {reste:.0f} kg restants.')
         else:
-            reste = f.poids - f.quantite_reprise(sauf=a)
+            reste = f.poids - f.quantite_reprise()
         if l.quantite > reste:
             raise ErreurMetier(f'« {l.libelle} » : {reste:.2f} au plus peuvent encore être repris.')
+    if a.nature == 'ANNULATION':                # tout est repris : le reste de chaque ligne, en entier
+        pris = {l.ligne_facture_id: l.quantite for l in lignes}
+        dus = ([(lf.libelle, lf.quantite - f.quantite_reprise(lf), pris.get(lf.pk, ZERO)) for lf in f.lignes.order_by('id')]
+               if locale else [(lignes[0].libelle, f.poids - f.quantite_reprise(), sum((l.quantite for l in lignes), ZERO))])
+        for libelle, reste, q in dus:
+            if q < reste:
+                raise ErreurMetier(f'Une annulation reprend toute la facture : reprenez {reste:.2f} sur « {libelle} », '
+                                   'ou faites plutôt un retour ou une réclamation.')
     if locale:
         _comptabiliser_avoir_local(a, f, lignes)
     else:
@@ -963,16 +980,25 @@ def valider_avoir(a, user=None, data=None):
 
 @transaction.atomic
 def refacturer(a, user=None, data=None):
-    """Après l'annulation d'une facture locale : la nouvelle facture, en brouillon, reprend ses lignes et ses colis."""
+    """Après l'annulation d'une facture locale : la nouvelle facture, en brouillon, reprend ce que l'annulation a repris
+    — lignes, quantités et colis revenus en stock —, sans ce que d'autres avoirs avaient déjà repris."""
     if a.nature != 'ANNULATION' or a.statut == 'BROUILLON' or not a.facture_client_id:
         raise ErreurMetier('Seul un avoir d\'annulation validé d\'une facture locale prépare une nouvelle facture.')
     if a.refacture:
         raise ErreurMetier('La nouvelle facture a déjà été préparée.')
     f = a.facture_client
+    lignes = [l for l in a.lignes.select_related('ligne_facture__colis', 'ligne_facture__compte').order_by('id')
+              if l.quantite > 0]
+    for l in lignes:
+        colis = l.ligne_facture.colis
+        if colis and not (_vendable(colis, f.client) and not colis.ventes_locales.filter(retourne=False).exists()):
+            raise ErreurMetier(f'Le colis {colis.numero_serie} n\'est plus vendable à ce client (revendu, réservé ou hors de '
+                               'ses exigences depuis l\'annulation) : préparez la nouvelle facture à la main.')
     nouvelle = FactureClient.objects.create(client=f.client, date=timezone.localdate(), objet=f.objet, taux_tva=f.taux_tva)
-    for l in f.lignes.order_by('id'):
-        LigneFactureClient.objects.create(facture=nouvelle, colis=l.colis if l.colis_id and l.retourne else None,
-                                          libelle=l.libelle, compte=l.compte, quantite=l.quantite, prix_unitaire=l.prix_unitaire)
+    for l in lignes:
+        lf = l.ligne_facture
+        LigneFactureClient.objects.create(facture=nouvelle, colis=lf.colis, libelle=lf.libelle, compte=lf.compte,
+                                          quantite=l.quantite, prix_unitaire=l.prix_unitaire)
     a.refacture = True
     a.save(update_fields=['refacture'])
     journaliser(user, a, 'Nouvelle facture préparée', nouvelle.numero)

@@ -31,14 +31,14 @@ def utilisateur(nom, *roles):
 
 class Lettres(SimpleTestCase):
     def test_nombres_selon_l_usage(self):
-        cas = {0: 'zéro', 1: 'un', 16: 'seize', 17: 'dix-sept', 21: 'vingt et un', 22: 'vingt-deux', 31: 'trente et un',
+        cas = {0: 'zéro', 1: 'un', 16: 'seize', 17: 'dix-sept', 19: 'dix-neuf', 20: 'vingt', 21: 'vingt et un', 22: 'vingt-deux', 31: 'trente et un',
                70: 'soixante-dix', 71: 'soixante et onze', 72: 'soixante-douze', 77: 'soixante-dix-sept',
                80: 'quatre-vingts', 81: 'quatre-vingt-un', 90: 'quatre-vingt-dix', 91: 'quatre-vingt-onze',
                99: 'quatre-vingt-dix-neuf', 100: 'cent', 101: 'cent un', 180: 'cent quatre-vingts', 200: 'deux cents',
                201: 'deux cent un', 1000: 'mille', 1001: 'mille un', 2000: 'deux mille', 80000: 'quatre-vingt mille',
                200000: 'deux cent mille', 1000000: 'un million', 2000000: 'deux millions', 1001000: 'un million mille',
                200000000: 'deux cents millions', 1200000: 'un million deux cent mille', 1000000000: 'un milliard',
-               3500250: 'trois millions cinq cent mille deux cent cinquante'}
+               3500250: 'trois millions cinq cent mille deux cent cinquante', 10 ** 12: 'mille milliards'}
         for n, texte in cas.items():
             self.assertEqual(nombre_en_lettres(n), texte, n)
 
@@ -71,6 +71,10 @@ class Identite(TestCase):
     def test_une_seule_fiche(self):
         self.assertEqual(Societe.courante().pk, Societe.courante().pk)
         self.assertEqual(Societe.objects.count(), 1)
+        s = Societe.courante()
+        self.assertEqual((str(s), s.nom()), ('Identité de l\'entreprise (à renseigner)', 'ERP KODE'))
+        s.raison_sociale = 'Kode Agri Caoutchouc'
+        self.assertEqual((str(s), s.nom()), ('Kode Agri Caoutchouc', 'Kode Agri Caoutchouc'))
 
     def test_seule_l_administration_la_modifie(self):
         s = Societe.courante()
@@ -85,6 +89,12 @@ class Identite(TestCase):
         self.assertEqual((s.raison_sociale, s.ncc), ('Kode Agri Caoutchouc', '1512345A'))
         self.assertTrue(s.logo_data_uri().startswith('data:image/png;base64,'))
 
+    def test_le_logo_imprime_garde_son_type_d_image(self):
+        from django.core.files.base import ContentFile
+        from core.models import _data_uri
+        self.assertTrue(_data_uri(ContentFile(b'\xff\xd8\xff\xe0', name='logo.jpg')).startswith('data:image/jpeg;base64,'))
+        self.assertTrue(_data_uri(ContentFile(PNG, name='logo')).startswith('data:image/png;base64,'))     # type inconnu
+
     def test_les_mentions_de_pied_se_composent_de_l_identite(self):
         s = remplir_identite()
         mentions = s.mentions()
@@ -93,6 +103,8 @@ class Identite(TestCase):
             self.assertIn(attendu, mentions)
         s.pied_de_page = 'Mentions libres'
         self.assertEqual(s.mentions(), 'Mentions libres')
+        self.assertEqual(s.identifiants(), 'RCCM CI-ABJ-2015-B-12345 · NCC 1512345A · Régime du réel normal d\'imposition · DGE')
+        self.assertEqual(s.siege(), 'Zone industrielle de Yopougon — 01 BP 1234 Abidjan 01 — Abidjan')
 
     def test_les_tiers_portent_leurs_identifiants(self):
         client = Tiers.objects.create(type='CLIENT', nom='Société Ivoirienne de Pneumatiques', ncc='0123456B',

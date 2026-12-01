@@ -281,7 +281,7 @@ class Avoirs(_Compta):
                 ('Montants', ['total_ht', 'taux_tva', 'tva', 'total_ttc', 'devise', 'taux_change', 'montant_fcfa',
                               'montant_impute', 'rembourse', 'impute_ailleurs', 'disponible']), fne.SECTION]
     lignes = [Lignes('Quantités reprises', 'lignes', ('libelle', 'quantite', 'prix_unitaire', 'montant'), champs=['quantite'],
-                     editable=lambda a: a.statut == 'BROUILLON', ajout=False),
+                     editable=lambda a: a.statut == 'BROUILLON', ajout=False, supprimable=False),     # zéro : non reprise
               Lignes('Remboursements', 'reglements', ('numero', 'date', 'compte_tresorerie', 'montant', 'statut')),
               Lignes('Imputations sur d\'autres factures', 'imputations', ('date', 'facture', 'montant', 'ecart_change'))]
     creation = False

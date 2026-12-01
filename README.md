@@ -318,12 +318,16 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
 - **Factures d'avoir** : elles se font sur une facture validée, locale ou export, par quantité reprise sur ses lignes,
   au prix et au taux de TVA de la facture — c'est ainsi que la plateforme FNE certifie les avoirs. Trois natures :
   retour de marchandise (le colis revient entier en stock et son coût des ventes est annulé), réclamation sur le poids
-  ou la qualité (quantité reprise sans mouvement de stock), annulation (tout est repris ; « Préparer la nouvelle
-  facture » reprend ses lignes et ses colis en brouillon, pour corriger un prix par exemple). L'avoir crédite le client
+  ou la qualité (quantité reprise sans mouvement de stock), annulation (tout ce qui reste dû est repris, ligne par
+  ligne ; « Préparer la nouvelle facture » reprend en brouillon ce que l'annulation a repris — lignes, quantités et
+  colis, sans ce que d'autres avoirs avaient déjà repris —, pour corriger un prix par exemple ; un colis revendu
+  entre-temps l'en empêche). Sur l'avoir en brouillon, une quantité mise à zéro écarte la ligne ; sa date et sa nature
+  se corrigent aussi, et les contrôles de la création sont repris à la validation. L'avoir crédite le client
   au cours de la facture, annule le produit, la TVA collectée et leur analytique (grade, site, kilos), puis s'impute sur
   la facture d'origine ; ce qui dépasse son reste à encaisser se rembourse par un règlement (décaissement) ou s'impute
   sur une autre facture ouverte du client dans la même devise (l'écart de cours va en écart de change). Un colis
-  retourné redevient vendable.
+  retourné redevient vendable. Sur la facture d'une cession d'immobilisation, seule la réclamation (prix) est
+  possible : un retour ou une annulation ne ferait pas revenir le bien à l'actif.
 - **Identité de l'entreprise** (Paramétrage → Identité de l'entreprise, réservé à l'administration) : raison sociale,
   forme, capital, siège, contacts, RCCM, NCC, régime d'imposition, centre des impôts, n° employeur CNPS, banque, logo
   et mentions de pied de page, repris par l'en-tête et le pied de tous les documents imprimés. La facture locale porte

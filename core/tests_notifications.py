@@ -20,7 +20,8 @@ from django.utils import timezone
 
 from achats.models import DemandeAchat
 from core import notifications as n
-from core.ecrans import ACHATS, ADMIN, CDG, COLLECTE, COMPTA, DG, LOG
+from core import taches as t
+from core.ecrans import ACHATS, ADMIN, CDG, COLLECTE, COMPTA, DG, LABO, LOG, PROD
 from core.models import Courriel, Entrepot, ProfilNotification, Tiers
 from planteurs.models import Avance, TypeAvance
 
@@ -65,7 +66,7 @@ class DecisionsAPrendre(Base):
         n.notifier(heure(2, 6, 15))
         self.assertEqual([m.to for m in mail.outbox], [['awa@kode.test']])
         courriel = mail.outbox[0]
-        self.assertIn('décision', courriel.subject)
+        self.assertEqual(courriel.subject, '[KODE] Une nouvelle décision à prendre')
         self.assertIn('Avances en attente d\'approbation : 1 (+1)', courriel.body)
         self.assertIn('https://erp.kode.test/e/avances/?statut=SOUMISE', courriel.body)
         self.assertIn('Bonjour Awa', courriel.body)
@@ -75,6 +76,22 @@ class DecisionsAPrendre(Base):
         n.notifier(heure(2, 6, 45))
         self.assertEqual(len(mail.outbox), 2)
         self.assertIn('Avances en attente d\'approbation : 2 (+1)', mail.outbox[1].body)
+        self.avance(), self.avance()
+        n.notifier(heure(2, 6, 50))
+        self.assertEqual(mail.outbox[2].subject, '[KODE] 2 nouvelles décisions à prendre')
+        self.assertIn('Avances en attente d\'approbation : 4 (+2)', mail.outbox[2].body)
+
+    def test_le_nom_affiche_est_le_prenom_sinon_l_identifiant(self):
+        self.dg.last_name = 'Koné'
+        self.dg.save()
+        anonyme = User.objects.create_user('kouassi', email='kouassi@kode.test')
+        anonyme.groups.add(Group.objects.get(name=DG))
+        n.notifier(heure(2, 6))
+        self.avance()
+        n.notifier(heure(2, 6, 15))
+        corps = {m.to[0]: m.body for m in mail.outbox}
+        self.assertIn('Bonjour Awa,', corps['awa@kode.test'])
+        self.assertIn('Bonjour kouassi,', corps['kouassi@kode.test'])
 
     def test_une_decision_traitee_puis_une_nouvelle_est_de_nouveau_signalee(self):
         n.notifier(heure(2, 6))
@@ -96,6 +113,7 @@ class DecisionsAPrendre(Base):
         self.avance()
         n.notifier(heure(2, 6, 15))
         self.assertEqual(mail.outbox, [])
+        self.assertFalse(ProfilNotification.objects.filter(utilisateur__username__in=('kone', 'parti')).exists())
 
     def test_le_recapitulatif_part_une_fois_par_jour_a_l_heure_dite(self):
         self.avance()
@@ -147,7 +165,8 @@ class Alertes(Base):
         self.notifier(heure(2, 6, 15), [self.ALERTE])
         self.notifier(heure(2, 6, 30), [self.ALERTE])
         self.assertEqual([m.to for m in mail.outbox], [['cdg@kode.test']])
-        self.assertIn('alerte', mail.outbox[0].subject.lower())
+        self.assertEqual(mail.outbox[0].subject, '[KODE] Nouvelle alerte')
+        self.assertIn('Une nouvelle alerte vous concerne', mail.outbox[0].body)
         self.assertIn('Trésorerie prévisionnelle sous le seuil de sécurité.', mail.outbox[0].body)
         self.assertIn('/gestion/tresorerie/', mail.outbox[0].body)
         # Levée puis réapparue, elle est signalée de nouveau.
@@ -181,12 +200,58 @@ class Alertes(Base):
         self.assertIn('MSKU1234567', mail.outbox[0].body)
         self.assertIn('dépassée depuis le 01/03/2026', mail.outbox[0].body)
 
+    def test_les_resultats_du_laboratoire_vont_a_la_production(self):
+        prod, labo = utilisateur('koffi', PROD), utilisateur('mariam', LABO)
+        controle = SimpleNamespace(pk=5, panier='Panier 12 — séchoir 1', p0=42, pri=75)
+        with mock.patch('production.services.notifications_production', return_value=[controle]):
+            cache = {}
+            pour_la_production, pour_le_labo = t.alertes(prod, cache), t.alertes(labo, cache)
+            self.assertEqual(t.alertes(prod, cache), pour_la_production)        # le relevé suivant reprend le cache
+        self.assertEqual([a['cle'] for a in pour_la_production], ['LABO-5'])
+        self.assertIn('Panier 12 — séchoir 1 : P0 42, PRI 75', pour_la_production[0]['message'])
+        self.assertEqual(pour_le_labo, [])
+
+    def test_l_alerte_de_detention_distingue_l_echeance_et_mene_au_voyage(self):
+        logistique = utilisateur('ali', LOG)
+
+        class Conteneur:
+            pk, armateur = 7, 'MSC'
+
+            def __init__(self, voyage):
+                self.voyage = voyage
+
+            def __str__(self):
+                return 'MSKU1234567'
+
+        detention = [{'conteneur': Conteneur(SimpleNamespace(pk=3)), 'limite': date(2026, 3, 2), 'jours': 0},
+                     {'conteneur': Conteneur(None), 'limite': date(2026, 3, 1), 'jours': -1}]
+        with mock.patch('ventes.services.alertes_detention', return_value=detention):
+            proche, depassee = t.alertes(logistique)
+        self.assertEqual((proche['cle'], proche['url']), ('DETENTION-7-PROCHE', '/e/voyages/3/'))
+        self.assertIn('franchise de détention expire le 02/03/2026', proche['message'])
+        self.assertEqual((depassee['cle'], depassee['url']), ('DETENTION-7-DEPASSEE', '/'))
+
     def test_le_recapitulatif_reprend_les_alertes_en_cours(self):
         utilisateur('cdg', CDG)
         self.notifier(heure(2, 7, 5), [self.ALERTE])
         recapitulatifs = [m for m in mail.outbox if 'Récapitulatif' in m.subject]
         self.assertEqual(len(recapitulatifs), 1)
         self.assertIn('Trésorerie prévisionnelle sous le seuil de sécurité.', recapitulatifs[0].body)
+
+    def test_le_recapitulatif_separe_taches_et_alertes(self):
+        utilisateur('awa', DG)
+        self.avance()
+        self.notifier(heure(2, 7, 5), [self.ALERTE, dict(self.ALERTE, code='NON_IMPUTEES', message='Lignes non imputées.')])
+        corps = mail.outbox[0].body
+        self.assertIn('?statut=SOUMISE\n\nAlertes en cours :\n\n- Trésorerie', corps)
+        self.assertNotIn('\n\n\n', corps)
+
+    def test_plusieurs_alertes_nouvelles(self):
+        utilisateur('cdg', CDG)
+        self.notifier(heure(2, 6), [])
+        self.notifier(heure(2, 6, 15), [self.ALERTE, dict(self.ALERTE, code='NON_IMPUTEES', message='Lignes non imputées.')])
+        self.assertEqual(mail.outbox[0].subject, '[KODE] 2 nouvelles alertes')
+        self.assertIn('De nouvelles alertes vous concernent', mail.outbox[0].body)
 
 
 @override_settings(KODE_URL='https://erp.kode.test')
@@ -201,6 +266,8 @@ class DecisionsRendues(Base):
     def test_le_demandeur_est_prevenu_de_la_decision(self):
         a = self.avance('BROUILLON')
         self.agir(self.collecte, f'/e/avances/{a.pk}/action/soumettre/')
+        autre, collegue = self.avance('BROUILLON'), utilisateur('fatou', COLLECTE)      # plus récent que celui décidé
+        self.agir(collegue, f'/e/avances/{autre.pk}/action/soumettre/')    # un autre document, un autre soumetteur
         self.agir(self.dg, f'/e/avances/{a.pk}/action/approuver/')
         a.refresh_from_db()
         self.assertEqual(a.statut, 'APPROUVEE')
@@ -209,6 +276,7 @@ class DecisionsRendues(Base):
         courriel = mail.outbox[0]
         self.assertIn(a.numero, courriel.subject)
         self.assertIn('Approuver', courriel.body)
+        self.assertIn('Statut : Approuvée', courriel.body)
         self.assertIn('Awa', courriel.body)
         self.assertIn(f'https://erp.kode.test/e/avances/{a.pk}/', courriel.body)
 
@@ -222,6 +290,16 @@ class DecisionsRendues(Base):
         self.assertEqual([m.to for m in mail.outbox], [['fanta@kode.test']])
         self.assertIn('Refuser', mail.outbox[0].body)
         self.assertIn('Stock suffisant au magasin', mail.outbox[0].body)
+
+    def test_une_soumission_d_un_autre_genre_de_document_ne_compte_pas(self):
+        from core.models import Soumission
+        a = self.avance('BROUILLON')
+        etranger = utilisateur('moussa', ACHATS)
+        Soumission.objects.create(objet_type='achats.demandeachat', objet_id=str(a.pk), utilisateur=etranger)
+        self.agir(self.collecte, f'/e/avances/{a.pk}/action/soumettre/')
+        self.agir(self.dg, f'/e/avances/{a.pk}/action/approuver/')
+        n.envoyer_file()
+        self.assertEqual([m.to for m in mail.outbox], [['yao@kode.test']])
 
     def test_celui_qui_decide_n_est_pas_prevenu_de_sa_propre_decision(self):
         a = self.avance('BROUILLON')
@@ -238,6 +316,23 @@ class DecisionsRendues(Base):
         n.envoyer_file()
         self.assertEqual(mail.outbox, [])
 
+    def test_un_demandeur_parti_n_est_plus_prevenu(self):
+        a = self.avance('BROUILLON')
+        self.agir(self.collecte, f'/e/avances/{a.pk}/action/soumettre/')
+        self.collecte.is_active = False
+        self.collecte.save()
+        self.agir(self.dg, f'/e/avances/{a.pk}/action/approuver/')
+        self.assertFalse(Courriel.objects.exists())
+
+    def test_une_notification_en_echec_ne_fait_pas_echouer_l_operation(self):
+        a = self.avance('BROUILLON')
+        self.agir(self.collecte, f'/e/avances/{a.pk}/action/soumettre/')
+        with mock.patch('core.notifications.informer_demandeurs', side_effect=RuntimeError('panne')), \
+                self.assertLogs('kode.notifications', 'ERROR'):
+            self.agir(self.dg, f'/e/avances/{a.pk}/action/approuver/')
+        a.refresh_from_db()
+        self.assertEqual(a.statut, 'APPROUVEE')
+
     def test_le_suivi_se_desactive(self):
         ProfilNotification.objects.update_or_create(utilisateur=self.collecte, defaults={'suivi': False})
         a = self.avance('BROUILLON')
@@ -253,12 +348,13 @@ class FileDEnvoi(Base):
 
     def test_un_echec_est_retente_puis_abandonne_apres_cinq_essais(self):
         n.mettre_en_file(self.dg, 'AUTRE', 'Essai', 'Corps du message')
-        with mock.patch('django.core.mail.EmailMessage.send', side_effect=OSError('serveur injoignable')):
-            n.envoyer_file()
+        with mock.patch('django.core.mail.EmailMessage.send', side_effect=OSError('serveur injoignable')), \
+                self.assertLogs('kode.notifications', 'WARNING'):
+            self.assertEqual(n.envoyer_file(), (0, 1))
         c = Courriel.objects.get()
         self.assertEqual((c.statut, c.tentatives), ('ECHEC', 1))
         self.assertIn('serveur injoignable', c.erreur)
-        n.envoyer_file()
+        self.assertEqual(n.envoyer_file(), (1, 0))
         c.refresh_from_db()
         self.assertEqual((c.statut, c.tentatives), ('ENVOYE', 2))
         self.assertEqual(len(mail.outbox), 1)
@@ -288,7 +384,8 @@ class Ecrans(Base):
         profil = ProfilNotification.objects.get(utilisateur=yao)
         self.assertEqual(yao.email, 'yao.k@kode.test')
         self.assertEqual((profil.decisions, profil.alertes, profil.recapitulatif, profil.suivi), (True, True, False, True))
-        self.client.post('/notifications/', {'essai': '1'})
+        page = self.client.post('/notifications/', {'essai': '1'}, follow=True)
+        self.assertContains(page, 'Courriel d&#x27;essai envoyé à yao.k@kode.test.')
         self.assertEqual([m.to for m in mail.outbox], [['yao.k@kode.test']])
         self.assertContains(self.client.get('/notifications/'), 'Courriel d&#x27;essai')
 

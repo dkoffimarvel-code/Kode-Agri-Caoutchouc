@@ -218,12 +218,10 @@ class FactureClient(Document, CertifiableFNE):
         return self.total_ttc() - self.encaisse() - self.credite()
     reste.short_description = 'Reste à encaisser'
 
-    def quantite_reprise(self, ligne, sauf=None):
+    def quantite_reprise(self, ligne):
         """Quantité déjà reprise par des avoirs validés sur une ligne de la facture."""
-        qs = LigneAvoir.objects.filter(ligne_facture=ligne, avoir__statut__in=('VALIDE', 'SOLDE'))
-        if sauf is not None:
-            qs = qs.exclude(avoir=sauf)
-        return qs.aggregate(t=Sum('quantite'))['t'] or ZERO
+        return LigneAvoir.objects.filter(ligne_facture=ligne, avoir__statut__in=('VALIDE', 'SOLDE')) \
+            .aggregate(t=Sum('quantite'))['t'] or ZERO
 
 
 class LigneFactureClient(models.Model):
