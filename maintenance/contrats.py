@@ -71,6 +71,8 @@ def externaliser(ot, user=None, data=None):
     from achats.models import Offre
     s._exiger(ot.statut in ('A_PLANIFIER', 'PLANIFIE'), 'Seul un ordre de travail qui n\'a pas commencé se confie à un prestataire.')
     s._exiger(not ot.externe, f'{ot.numero} est déjà confié à un prestataire.')
+    s._exiger(ot.equipement.niveau != 'VEHICULE', 'Un véhicule se confie à un garage par le parc automobile (RG-11.2) : '
+                                                  'action « Confier à un garage ».')
     s._exiger_responsable(user, 'Le recours à un prestataire externe')
     data, jour = data or {}, s.aujourd_hui()
     contrat = _choisi(ContratMaintenance, data.get('contrat'))
@@ -170,8 +172,8 @@ def commander_visite(contrat, user=None, data=None):
 def commande_validee(sender=None, commande=None, user=None, **kwargs):
     """La commande d'une visite contractuelle est validée : l'OT préventif externalisé naît, la visite suivante s'annonce."""
     contrat = commande.contrat_maintenance
-    if contrat is None or commande.demande_id is not None:
-        return
+    if contrat is None or commande.demande_id is not None or not contrat.prochaine_visite or commande.ordres_travail.exists():
+        return                                        # pas une visite : la commande d'un OT déjà confié, ou d'une tournée
     type_ = contrat.type_visites or TypeMaintenance.objects.filter(actif=True, famille='PREVENTIF', declencheur='CALENDRIER').first()
     s._exiger(type_ is not None, 'Aucun type de maintenance préventive à date n\'est actif pour la visite.')
     ot = OrdreTravail.objects.create(
@@ -200,10 +202,13 @@ def receptionner(ot, user=None):
 
 
 def de_maintenance(facture):
-    """Facture d'une prestation de maintenance : forfait d'un contrat, ou réception d'une commande liée à un OT ou à un contrat."""
+    """Facture d'une prestation de maintenance : forfait d'un contrat, ou réception d'une commande liée à un OT ou à un
+    contrat — hors parc automobile, dont l'écart est signalé à l'acheteur (RG-11.3)."""
+    from parc.prestations import du_parc
     return facture.lignes.filter(Q(contrat_maintenance__isnull=False)
                                  | Q(ligne_reception__reception__commande__ordres_travail__isnull=False)
-                                 | Q(ligne_reception__reception__commande__contrat_maintenance__isnull=False)).exists()
+                                 | Q(ligne_reception__reception__commande__contrat_maintenance__isnull=False)).exists() \
+        and not du_parc(facture)
 
 
 def valider_ecart(facture, user=None, data=None):
@@ -255,7 +260,7 @@ def suivi_factures(debut, fin):
     OT qui justifient le service fait, et factures bloquées en attente du responsable maintenance."""
     from compta.models import FactureFournisseur, LigneFacture
     interventions = []
-    ordres = (OrdreTravail.objects.filter(commande__isnull=False)                  # seul un OT confié a sa commande
+    ordres = (OrdreTravail.objects.filter(commande__isnull=False).exclude(equipement__niveau='VEHICULE')   # le parc suit les siens
               .filter(Q(date_cloture__range=(debut, fin)) | Q(statut__in=OrdreTravail.OUVERTS))
               .select_related('equipement', 'prestataire', 'commande', 'contrat'))
     for ot in ordres:
@@ -268,7 +273,7 @@ def suivi_factures(debut, fin):
                               'etape': _etape(ot, factures)})
     forfaits = []
     for contrat in ContratMaintenance.objects.filter(type='FORFAIT', date_debut__lte=fin, date_fin__gte=debut).exclude(
-            statut='BROUILLON').select_related('prestataire', 'equipement'):
+            statut='BROUILLON').exclude(equipement__niveau='VEHICULE').select_related('prestataire', 'equipement'):
         lignes = list(LigneFacture.objects.filter(contrat_maintenance=contrat, periode__range=(debut.replace(day=1), fin))
                       .select_related('facture'))
         forfaits.append({'contrat': contrat, 'factures': sorted({l.facture for l in lignes}, key=lambda f: f.date),

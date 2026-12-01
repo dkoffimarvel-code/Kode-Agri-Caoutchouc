@@ -246,7 +246,9 @@ class Documents(Base):
         self.assertEqual([l['statut'] for l in ind.echeancier(date(2026, 4, 1)) if l['echeance']], ['Échu', 'Échu', 'Échu', 'Valide'])
         self.assertEqual({l: n for l, n, _ in ind.taches(self.parc)}, {
             'Documents réglementaires à renouveler': 2, 'Véhicules non conformes (document échu ou manquant)': 2,
-            'Pleins à valider': 0, 'Consommations en dérive (30 derniers jours)': 0, 'Relevés de carburant à rapprocher ou facturer': 0})
+            'Pleins à valider': 0, 'Consommations en dérive (30 derniers jours)': 0, 'Relevés de carburant à rapprocher ou facturer': 0,
+            'Affectations à démarrer (départ prévu passé)': 0, 'Missions en retard de retour': 0, 'Ordres de mission à générer': 0,
+            'Tournées confiées à commander': 0, 'OT confiés à un garage à planifier': 0, 'OT confiés à un garage à clôturer (réception)': 0})
         self.assertEqual(ind.taches(self.prod), [])
 
 

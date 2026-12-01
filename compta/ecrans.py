@@ -54,9 +54,10 @@ class Factures(_Compta):
 
     def autorise(self, action, obj, user):
         """RG-10.3 — l'écart d'une facture de maintenance ne s'accepte qu'au responsable maintenance, depuis son suivi."""
-        if action.code == 'accepter':
+        if action.code == 'accepter':                 # RG-11.3 : celui d'une facture du parc, à l'acheteur, depuis son suivi
             from maintenance.contrats import de_maintenance
-            return a_role(user, [ADMIN]) or not de_maintenance(obj)
+            from parc.prestations import du_parc
+            return a_role(user, [ADMIN]) or not (de_maintenance(obj) or du_parc(obj))
         return True
 
     def liens(self, obj):

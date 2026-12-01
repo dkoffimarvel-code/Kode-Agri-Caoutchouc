@@ -169,6 +169,31 @@ class Circuits(BaseContrats):
         self.assertEqual((ot.prestataire, ot.commande, ot.commande.total(), ot.commande.contrat_maintenance),
                          (self.autre, da.commandes.get(), 480000, None))
 
+    def test_l_annulation_de_l_ot_arrete_l_appel_d_offres_en_cours(self):
+        ot = self.ot(equipement=self.presse)
+        ct.externaliser(ot, self.resp, {'article': self.prestation.pk})
+        da = DemandeAchat.objects.get(ordre_travail=ot)
+        acs.approuver_demande(da, self.achats)                             # les achats consultent les prestataires
+        s.annuler(ot, self.resp, {'motif': 'Réparé par l\'équipe interne'})
+        da.refresh_from_db()
+        self.assertEqual(da.statut, 'REFUSEE')
+
+    def test_l_annulation_apres_une_commande_refusee_garde_la_demande_commandee(self):
+        ot = self.ot(equipement=self.presse)
+        ct.externaliser(ot, self.resp, {'article': self.prestation.pk})
+        da = DemandeAchat.objects.get(ordre_travail=ot)
+        acs.approuver_demande(da, self.achats)
+        offre = Offre.objects.create(demande=da, fournisseur=self.thermo, date=date(2026, 3, 3))
+        acs.preparer_offre(offre)
+        offre.lignes.update(prix_unitaire=520000)
+        acs.retenir_offre(offre, self.achats)
+        ot.refresh_from_db()
+        acs.soumettre_commande(ot.commande)
+        acs.refuser_commande(ot.commande, self.dg, {'motif': 'Trop cher'})
+        s.annuler(ot, self.resp, {'motif': 'Réparé en interne'})
+        da.refresh_from_db()
+        self.assertEqual(da.statut, 'COMMANDEE')                          # l'historique de l'achat reste lisible
+
     def test_sans_prestataire_pressenti_l_appel_d_offres_reste_ouvert(self):
         ot = self.ot(equipement=self.presse)
         message = ct.externaliser(ot, self.resp, {'article': self.prestation.pk, 'prestataire': ''})

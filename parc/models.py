@@ -344,3 +344,153 @@ class LigneReleve(models.Model):
     def ecart(self):
         return self.montant - self.plein.montant if self.plein_id else None
     ecart.short_description = 'Écart (FCFA)'
+
+
+# ---------------------------------------------------------------- Affectations et missions (§ 11.5)
+
+class Affectation(Document):
+    """Écran 11.5 — affectation d'un conducteur et d'un véhicule à une mission : tournée de collecte, livraison interne,
+    transfert vers le port. Une tournée peut aussi être confiée à un transporteur (RG-11.4) : elle suit alors le circuit
+    des achats, et sa clôture vaut réception de la prestation."""
+    SOUCHE = 'AFF'
+    MODES = [('PROPRE', 'Camion en propre'), ('EXTERNE', 'Confiée à un transporteur')]
+    MISSIONS = [('COLLECTE', 'Tournée de collecte'), ('LIVRAISON', 'Livraison interne'), ('PORT', 'Transfert vers le port'),
+                ('AUTRE', 'Autre mission')]
+    STATUTS = [('PLANIFIEE', 'Planifiée'), ('EN_COURS', 'En cours'), ('TERMINEE', 'Terminée'), ('ANNULEE', 'Annulée')]
+    mode = models.CharField('Réalisation', max_length=7, choices=MODES, default='PROPRE')
+    type_mission = models.CharField('Mission', max_length=9, choices=MISSIONS, default='COLLECTE')
+    destination = models.CharField('Destination', max_length=150)
+    itineraire = models.TextField('Itinéraire', blank=True)
+    vehicule = models.ForeignKey(Vehicule, null=True, blank=True, on_delete=models.PROTECT, related_name='affectations',
+                                 verbose_name='Véhicule')
+    conducteur = models.ForeignKey(Tiers, null=True, blank=True, on_delete=models.PROTECT, related_name='affectations_parc',
+                                   limit_choices_to=SALARIES, verbose_name='Conducteur')
+    zone = models.ForeignKey(ZoneCollecte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                             verbose_name='Zone de collecte')
+    beneficiaire = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                     limit_choices_to={'type': 'PRINCIPAL'}, verbose_name='Centre bénéficiaire',
+                                     help_text='Le centre principal qui reçoit les kilomètres du véhicule (unités d\'œuvre) ; '
+                                               'vide : celui de la zone de collecte.')
+    depart_prevu = models.DateTimeField('Départ prévu')
+    retour_prevu = models.DateTimeField('Retour prévu')
+    depart_reel = models.DateTimeField('Départ réel', null=True, editable=False)
+    retour_reel = models.DateTimeField('Retour réel', null=True, editable=False)
+    km_depart = models.DecimalField('Compteur au départ', max_digits=12, decimal_places=1, null=True, editable=False)
+    km_retour = models.DecimalField('Compteur au retour', max_digits=12, decimal_places=1, null=True, editable=False)
+    statut = models.CharField('Statut', max_length=9, choices=STATUTS, default='PLANIFIEE', editable=False)
+    # Tournée confiée à un transporteur (RG-11.4, § 11.2.1)
+    prestataire = models.ForeignKey(Tiers, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                    limit_choices_to=FOURNISSEURS, verbose_name='Transporteur',
+                                    help_text='Pressenti : l\'appel d\'offres peut en retenir un autre.')
+    camion_externe = models.CharField('Camion du transporteur', max_length=30, blank=True)
+    article = models.ForeignKey(Article, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                limit_choices_to={'type_achat': 'SERVICE'}, verbose_name='Prestation de transport')
+    cotation = models.DecimalField('Cotation initiale (FCFA HT)', max_digits=14, decimal_places=2, null=True, blank=True,
+                                   help_text='Le prix annoncé par le transporteur pressenti, que l\'appel d\'offres met en concurrence.')
+    contrat = models.ForeignKey('maintenance.ContratMaintenance', null=True, blank=True, on_delete=models.PROTECT,
+                                related_name='affectations', verbose_name='Contrat-cadre')
+    commande = models.ForeignKey('achats.CommandeAchat', null=True, on_delete=models.PROTECT, related_name='affectations',
+                                 editable=False, verbose_name='Commande')
+    ordre_mission = models.OneToOneField('rh.OrdreMission', null=True, on_delete=models.PROTECT, related_name='affectation_parc',
+                                         editable=False, verbose_name='Ordre de mission')
+
+    class Meta:
+        verbose_name = 'Affectation'
+        verbose_name_plural = 'Affectations et missions'
+        ordering = ['-depart_prevu', '-id']
+
+    def date_numerotation(self):
+        from django.utils import timezone
+        return timezone.localtime(self.depart_prevu).date() if self.depart_prevu else None
+
+    def clean(self):
+        erreurs = {}
+        if self.depart_prevu and self.retour_prevu and self.retour_prevu < self.depart_prevu:
+            erreurs['retour_prevu'] = 'Le retour prévu suit le départ.'
+        if self.mode == 'PROPRE':
+            if not self.vehicule_id:
+                erreurs['vehicule'] = 'Indiquez le véhicule de la mission.'
+            if not self.conducteur_id:
+                erreurs['conducteur'] = 'Indiquez le conducteur.'
+        else:
+            if self.vehicule_id or self.conducteur_id:
+                erreurs['vehicule'] = 'Une tournée confiée à un transporteur n\'engage ni véhicule ni conducteur de la flotte.'
+            if not self.article_id and not self.contrat_id:
+                erreurs['article'] = 'Indiquez la prestation de transport à commander, ou le contrat-cadre du transporteur.'
+        if self.cotation is not None and self.cotation <= 0:
+            erreurs['cotation'] = 'La cotation est un montant positif.'
+        elif self.cotation is not None and not self.prestataire_id:
+            erreurs['prestataire'] = 'Indiquez le transporteur pressenti dont la cotation est saisie.'
+        if erreurs:
+            raise ValidationError(erreurs)
+
+    def save(self, *args, **kwargs):
+        if self.beneficiaire_id is None and self.zone_id is not None:      # par défaut, le centre de la zone de collecte
+            self.beneficiaire = CentreCout.objects.filter(type='PRINCIPAL', zone_id=self.zone_id, actif=True).order_by('code').first()
+        super().save(*args, **kwargs)
+
+    def unite(self):
+        return self.vehicule.unite() if self.vehicule_id else 'km'
+
+    def distance(self):
+        return self.km_retour - self.km_depart if self.km_retour is not None and self.km_depart is not None else None
+    distance.short_description = 'Parcouru'
+
+    def parcouru(self):
+        distance = self.distance()
+        return f'{quantite(distance)} {self.unite()}' if distance is not None else '—'
+    parcouru.short_description = 'Parcouru'
+
+    def demande_achat(self):
+        """La demande d'achat de la tournée confiée (retirée si la tournée est annulée)."""
+        return self.demandes_achat.order_by('-id').first()
+    demande_achat.short_description = 'Demande d\'achat'
+
+
+class Incident(models.Model):
+    """Accident ou sinistre (RG-11.5) : rattaché à la fois à l'affectation, au véhicule et au conducteur."""
+    NATURES = [('ACCIDENT', 'Accident'), ('SINISTRE', 'Sinistre (vol, incendie, dégât)'), ('PANNE', 'Panne en mission'),
+               ('AUTRE', 'Autre incident')]
+    affectation = models.ForeignKey(Affectation, null=True, blank=True, on_delete=models.PROTECT, related_name='incidents',
+                                    verbose_name='Affectation')
+    vehicule = models.ForeignKey(Vehicule, null=True, blank=True, on_delete=models.PROTECT, related_name='incidents',
+                                 verbose_name='Véhicule', help_text='Vide : celui de l\'affectation.')
+    conducteur = models.ForeignKey(Tiers, null=True, blank=True, on_delete=models.PROTECT, related_name='+', limit_choices_to=SALARIES,
+                                   verbose_name='Conducteur', help_text='Vide : celui de l\'affectation.')
+    date = models.DateTimeField('Survenu le')
+    nature = models.CharField('Nature', max_length=8, choices=NATURES, default='ACCIDENT')
+    lieu = models.CharField('Lieu', max_length=150, blank=True)
+    description = models.TextField('Circonstances et dégâts')
+    tiers_implique = models.CharField('Tiers impliqué', max_length=150, blank=True)
+    declaration = models.CharField('N° de déclaration (assurance, constat)', max_length=50, blank=True)
+    cout_estime = models.DecimalField('Coût estimé (FCFA)', max_digits=14, decimal_places=2, null=True, blank=True)
+    demande = models.ForeignKey('maintenance.DemandeIntervention', null=True, on_delete=models.PROTECT, related_name='+', editable=False,
+                                verbose_name='Demande d\'intervention')
+
+    class Meta:
+        verbose_name = 'Incident'
+        verbose_name_plural = 'Incidents et sinistres'
+        ordering = ['-date', '-id']
+
+    def __str__(self):
+        from django.utils import timezone
+        sujet = self.vehicule.immatriculation if self.vehicule_id else (self.affectation.numero if self.affectation_id else '')
+        return f'{self.get_nature_display()} du {timezone.localtime(self.date):%d/%m/%Y} — {sujet}'
+
+    def clean(self):
+        from maintenance.services import maintenant
+        erreurs = {}
+        if not self.vehicule_id and not self.affectation_id:
+            erreurs['vehicule'] = 'Indiquez le véhicule concerné, ou l\'affectation au cours de laquelle l\'incident est survenu.'
+        if self.date and self.date > maintenant():
+            erreurs['date'] = 'Un incident ne se date pas dans le futur.'
+        if self.cout_estime is not None and self.cout_estime < 0:
+            erreurs['cout_estime'] = 'Le coût estimé ne peut pas être négatif.'
+        if erreurs:
+            raise ValidationError(erreurs)
+
+    def save(self, *args, **kwargs):
+        if self.affectation_id:                        # l'incident suit le véhicule et le conducteur de la mission
+            self.vehicule_id = self.affectation.vehicule_id or self.vehicule_id
+            self.conducteur_id = self.affectation.conducteur_id or self.conducteur_id
+        super().save(*args, **kwargs)

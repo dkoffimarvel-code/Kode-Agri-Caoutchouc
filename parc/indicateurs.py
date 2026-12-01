@@ -10,7 +10,7 @@ from core.crud import a_role
 from core.models import ZERO, Article, param
 from maintenance import indicateurs as mind
 from maintenance import services as ms
-from .models import CATEGORIES, Plein, ReleveCarburant, Vehicule
+from .models import CATEGORIES, Affectation, Plein, ReleveCarburant, Vehicule
 
 
 def gasoil():
@@ -132,15 +132,69 @@ def couts_flotte(debut, fin):
     return {'vehicules': vehicules, 'categories': categories, 'total': sum((c['total'] for c in vehicules), ZERO)}
 
 
+# ---------------------------------------------------------------- Affectations (§ 11.5, 11.7)
+
+def _occupation(aff, maintenant):
+    """Les jours qu'occupe une affectation : réels une fois partie ; une mission en retard s'étend jusqu'à aujourd'hui."""
+    from django.utils import timezone
+    debut = timezone.localtime(aff.depart_reel or aff.depart_prevu).date()
+    if aff.statut == 'TERMINEE':
+        fin = timezone.localtime(aff.retour_reel).date()
+    elif aff.statut == 'EN_COURS':
+        fin = max(timezone.localtime(aff.retour_prevu).date(), timezone.localtime(maintenant).date())
+    else:
+        fin = timezone.localtime(aff.retour_prevu).date()
+    return debut, fin
+
+
+def planning(debut, fin):
+    """Planning d'affectation (§ 11.7) : jour par jour, les missions de chaque véhicule en service et de chaque conducteur."""
+    maintenant = ms.maintenant()
+    jours = [debut + timedelta(days=i) for i in range((fin - debut).days + 1)]
+    occupations = []
+    for a in (Affectation.objects.exclude(statut='ANNULEE').filter(mode='PROPRE', depart_prevu__date__lte=fin)
+              .select_related('vehicule', 'conducteur').order_by('depart_prevu', 'id')):
+        du, au = _occupation(a, maintenant)
+        if du <= fin and au >= debut:
+            occupations.append((a, du, au))
+
+    def cellules(**critere):
+        cle, valeur = next(iter(critere.items()))
+        return [[a for a, du, au in occupations if getattr(a, cle) == valeur and du <= j <= au] for j in jours]
+    vehicules = [{'vehicule': v, 'etat': v.etat(), 'cellules': cellules(vehicule_id=v.pk)}
+                 for v in Vehicule.objects.filter(actif=True).select_related('equipement', 'conducteur')]
+    conducteurs = {a.conducteur for a, _, _ in occupations} | {v['vehicule'].conducteur for v in vehicules if v['vehicule'].conducteur_id}
+    return {'jours': jours, 'vehicules': vehicules,
+            'conducteurs': [{'conducteur': c, 'cellules': cellules(conducteur_id=c.pk)} for c in sorted(conducteurs, key=lambda c: c.nom)]}
+
+
+def suivi_missions(debut, fin):
+    """Ordres de mission des tournées en propre terminées sur la période (RG-11.6) : à générer, puis leur avancement au
+    module RH et paie."""
+    lignes = []
+    for a in (Affectation.objects.filter(mode='PROPRE', retour_reel__date__range=(debut, fin))       # seules les terminées en ont un
+              .select_related('vehicule', 'conducteur', 'ordre_mission').order_by('-retour_reel', '-id')):
+        lignes.append({'affectation': a, 'ordre': a.ordre_mission,
+                       'etape': a.ordre_mission.get_statut_display() if a.ordre_mission_id else 'À générer'})
+    return lignes
+
+
 # ---------------------------------------------------------------- Tâches
 
 def taches(user):
-    from core.ecrans import ADMIN, PARC
+    from core.ecrans import ACHATS, ADMIN, PARC
+    from .prestations import engagee, factures_bloquees
+    taches = []
+    if a_role(user, [ACHATS, ADMIN]):                 # RG-11.3 : l'écart est signalé à l'acheteur
+        taches.append(('Factures de prestations du parc bloquées par un écart', len(factures_bloquees()), reverse('parc-prestations')))
     if not a_role(user, [PARC, ADMIN]):
-        return []
-    jour = ms.aujourd_hui()
+        return taches
+    jour, maintenant = ms.aujourd_hui(), ms.maintenant()
     echeances = echeancier(jour)
-    return [
+    a_commander = [a for a in Affectation.objects.filter(mode='EXTERNE', statut__in=('PLANIFIEE', 'EN_COURS')) if not engagee(a)]
+    from maintenance.models import OrdreTravail
+    confies = OrdreTravail.objects.filter(externe=True, equipement__niveau='VEHICULE')      # le parc les conduit (§ 11.2.1)
+    return taches + [
         ('Documents réglementaires à renouveler', sum(l['statut'] == 'À renouveler' for l in echeances), reverse('parc-echeancier')),
         ('Véhicules non conformes (document échu ou manquant)', sum(not v.conforme(jour) for v in Vehicule.objects.filter(actif=True)),
          reverse('parc-echeancier')),
@@ -150,4 +204,15 @@ def taches(user):
          reverse('parc-carburant')),
         ('Relevés de carburant à rapprocher ou facturer', ReleveCarburant.objects.exclude(statut='FACTURE').count(),
          reverse('liste', args=['releves-carburant'])),
+        ('Affectations à démarrer (départ prévu passé)', Affectation.objects.filter(statut='PLANIFIEE', depart_prevu__lte=maintenant).count(),
+         reverse('liste', args=['affectations']) + '?statut=PLANIFIEE'),
+        ('Missions en retard de retour', Affectation.objects.filter(statut='EN_COURS', retour_prevu__lt=maintenant).count(),
+         reverse('liste', args=['affectations']) + '?statut=EN_COURS'),
+        ('Ordres de mission à générer', Affectation.objects.filter(mode='PROPRE', statut='TERMINEE', ordre_mission__isnull=True).count(),
+         reverse('parc-missions')),
+        ('Tournées confiées à commander', len(a_commander), reverse('liste', args=['affectations']) + '?mode=EXTERNE'),
+        ('OT confiés à un garage à planifier', confies.filter(statut='A_PLANIFIER').count(),
+         reverse('liste', args=['ordres-travail']) + '?statut=A_PLANIFIER'),
+        ('OT confiés à un garage à clôturer (réception)', confies.filter(statut='TERMINE').count(),
+         reverse('liste', args=['ordres-travail']) + '?statut=TERMINE'),
     ]

@@ -59,6 +59,7 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('DI', 'Demande d\'intervention', 'DI-', 'AAAA', 4, 'ANNUELLE'), ('OT', 'Ordre de travail', 'OT-', 'AAAA', 4, 'ANNUELLE'),
     ('CTM', 'Contrat de maintenance', 'CTM-', 'AAAA', 4, 'ANNUELLE'),
     ('PLN', 'Plein de carburant', 'PLN-', 'AAAA', 5, 'ANNUELLE'), ('RCB', 'Relevé de carte carburant', 'RCB-', 'AAAA', 4, 'ANNUELLE'),
+    ('AFF', 'Affectation de véhicule', 'AFF-', 'AAAA', 4, 'ANNUELLE'),
 ]
 def _pdf(texte):
     """Un PDF d'une page portant une ligne de texte : justificatif factice du jeu de démonstration."""
@@ -83,7 +84,7 @@ COMPTES = [('321', 'Stock de fond de tasse'), ('322', 'Stock d\'intrants'), ('36
            ('4011', 'Fournisseurs — planteurs et coopératives'), ('4081', 'Fournisseurs — factures non parvenues'),
            ('4091', 'Avances aux planteurs et coopératives'), ('4111', 'Clients'), ('521', 'Banque'),
            ('5215', 'Mobile money'), ('571', 'Caisse'), ('6032', 'Variation des stocks de matières premières'),
-           ('6181', 'Transports et frais sur ventes'), ('7021', 'Ventes de produits finis — marché local'),
+           ('6181', 'Transports et frais sur ventes'), ('611', 'Transports sur achats'), ('7021', 'Ventes de produits finis — marché local'),
            ('7022', 'Ventes de produits finis — export'), ('4431', 'TVA facturée sur ventes'),
            ('331', 'Stock de matières consommables et pièces'), ('335', 'Stock d\'emballages'),
            ('6033', 'Variation des stocks d\'autres approvisionnements'), ('6041', 'Achats de matières consommables'),
@@ -276,7 +277,8 @@ class Command(BaseCommand):
                 ('EMBALLAGES', 'Emballages', 'STOCKABLE', '335', '6043', None),
                 ('CONSO', 'Consommables non stockés', 'CONSOMMABLE', None, '605', 'ADMIN'),
                 ('TRAVAUX', 'Maintenance et travaux', 'SERVICE', None, '624', 'MAINT-U01'),
-                ('CARBURANT', 'Carburants et lubrifiants', 'STOCKABLE', '331', '6053', None)):
+                ('CARBURANT', 'Carburants et lubrifiants', 'STOCKABLE', '331', '6053', None),
+                ('TRANSPORTS', 'Transports confiés (tournées de collecte)', 'SERVICE', None, '611', None)):
             CategorieArticle.objects.get_or_create(code=code, defaults=dict(
                 libelle=lib, type_achat=type_, compte_stock=c(stock_) if stock_ else None, compte_charge=c(charge),
                 compte_variation=c('6033') if stock_ else None, centre_cout=CentreCout.objects.filter(code=centre).first()))
@@ -546,6 +548,7 @@ class Command(BaseCommand):
         self.demo_carriere(admin, auj)
         self.demo_maintenance(admin, mdp)
         self.demo_parc(mdp)
+        self.demo_parc_missions()
         self.stdout.write(self.style.SUCCESS(
             f'Données de démonstration créées. Comptes (mot de passe « {mdp} ») : admin, collecte, production, labo, '
             f'logistique, magasin, compta, dg, achats, magasinier, controle, rh, maintenance, technicien, parc, '
@@ -686,6 +689,98 @@ class Command(BaseCommand):
                                                    emetteur=gestionnaire, urgence='URGENTE', arret=True,
                                                    symptome='L\'embrayage patine en charge sur la piste de Bonoua.')
         ms.accepter(panne, resp)
+
+    def demo_parc_missions(self):
+        """Module 11, deuxième livraison : les tournées du premier camion (l'une avec son ordre de mission et un accrochage,
+        l'autre dont l'ordre reste à générer), le chariot en mission, les affectations de demain ; le contrat-cadre du Garage
+        Moderne, où le second camion est en réparation et dont la facture du 4×4 est bloquée par un écart ; la tournée de
+        Bonoua confiée à un transporteur, en appel d'offres."""
+        from achats.models import Offre
+        from compta import services as cs
+        from core.models import CategorieArticle, ZoneCollecte
+        from maintenance import contrats as ct
+        from maintenance import services as ms
+        from maintenance.models import CauseDefaillance, ContratMaintenance, OrdreTravail, TypeMaintenance
+        from parc import affectations as pa
+        from parc import prestations as pp
+        from parc.models import Affectation, Incident, Vehicule
+        gestionnaire, dg, compta = (User.objects.get(username=n) for n in ('parc', 'dg', 'compta'))
+        maintenant = timezone.now()
+        auj = timezone.localdate(maintenant)
+        a = lambda jours, h, m=0: timezone.make_aware(datetime.combine(auj + timedelta(days=jours), time(h, m)))   # noqa: E731
+        camion, camion2, hilux, chariot = (Vehicule.objects.get(immatriculation=i) for i in ('4521 JK 01', '5120 KL 01', '2210 GH 01', 'CHAR-02'))
+        zones = {z.code: z for z in ZoneCollecte.objects.all()}
+        centre = lambda code: CentreCout.objects.get(code=code)          # noqa: E731
+
+        # Les tournées en propre du premier camion : avant-hier et hier, retour à l'usine le soir.
+        def tournee(jours, depart, retour, km, **champs):
+            aff = Affectation.objects.create(**{'type_mission': 'COLLECTE', 'vehicule': camion, 'conducteur': camion.conducteur,
+                                                'depart_prevu': a(-jours, 6), 'retour_prevu': a(-jours, 17, 30), **champs})
+            jour = f'{auj - timedelta(days=jours):%Y-%m-%d}'
+            pa.demarrer(aff, gestionnaire, {'date': jour, 'heure': depart, 'km': km[0]})
+            pa.terminer(aff, gestionnaire, {'date': jour, 'heure': retour, 'km': km[1]})
+            return aff
+        tournee(3, '06:10', '16:40', ('90210', '90302'), zone=zones['ABOISSO'], destination='Bassin d\'Aboisso — Ayamé',
+                itineraire='Usine 1 — Aboisso — Ayamé — Usine 1')
+        hier = tournee(1, '05:55', '17:20', ('90302', '90487'), zone=zones['ABOISSO'], destination='Bassin d\'Aboisso — Maféré',
+                       itineraire='Usine 1 — Aboisso — Maféré — Usine 1')
+        Incident.objects.create(affectation=hier, date=a(-1, 9, 40), nature='ACCIDENT', lieu='Carrefour de Maféré',
+                                description='Accrochage avec un taxi-brousse : rétroviseur et aile avant droite enfoncée, sans blessé.',
+                                tiers_implique='Taxi-brousse 3305 EF 01', declaration='NSIA-S-2026-114', cout_estime=120000)
+        pa.generer_mission(hier, gestionnaire)
+
+        # Le chariot manutentionne au port depuis une heure ; demain, le camion à Adiaké, le 4×4 au port (sa visite est échue).
+        depuis = timezone.localtime(maintenant - timedelta(hours=1))
+        port = Affectation.objects.create(type_mission='LIVRAISON', vehicule=chariot, conducteur=chariot.conducteur, destination='Magasin d\'expédition',
+                                          itineraire='Usine 1 — magasin d\'expédition', depart_prevu=maintenant - timedelta(hours=1),
+                                          retour_prevu=maintenant + timedelta(hours=5), beneficiaire=centre('PROD-U01'))
+        pa.demarrer(port, gestionnaire, {'date': f'{depuis:%Y-%m-%d}', 'heure': f'{depuis:%H:%M}', 'km': '1249'})
+        Affectation.objects.create(type_mission='COLLECTE', vehicule=camion, conducteur=camion.conducteur, zone=zones['ADIAKE'],
+                                   beneficiaire=centre('COLLECTE'), destination='Bassin d\'Adiaké', depart_prevu=a(1, 6),
+                                   retour_prevu=a(1, 18))
+        Affectation.objects.create(type_mission='PORT', vehicule=hilux, conducteur=hilux.conducteur, beneficiaire=centre('EXPORT'),
+                                   destination='Port d\'Abidjan — transitaire', itineraire='Usine 1 — Abidjan (Treichville) — Usine 1',
+                                   depart_prevu=a(1, 7), retour_prevu=a(1, 15))
+
+        # Le contrat-cadre du Garage Moderne couvre toute la flotte : le second camion y est en réparation, le 4×4 en revient
+        # avec une facture au-delà du tarif, bloquée et signalée à l'acheteur.
+        garage = Tiers.objects.create(type='FRAIS_GENERAUX', nom='Garage Moderne de Treichville', localite='Abidjan, Treichville')
+        reparation = Article.objects.create(code='PREST-GARAGE', designation='Réparation de véhicule en garage', categorie='SERVICE',
+                                            famille=CategorieArticle.objects.get(code='TRAVAUX'), unite='u')
+        cadre = ContratMaintenance.objects.create(prestataire=garage, objet='Entretien et réparation des véhicules et engins',
+                                                  flotte=True, type='INTERVENTION', date_debut=auj.replace(month=1, day=1),
+                                                  date_fin=auj.replace(month=12, day=31), article=reparation, prix_intervention=150000)
+        ct.signer(cadre, dg)
+        embrayage = OrdreTravail.objects.get(equipement=camion2.equipement, statut='PLANIFIE')
+        pp.confier(embrayage, gestionnaire, {'contrat': cadre.pk})
+        ms.demarrer(embrayage, gestionnaire)
+        freins = OrdreTravail.objects.create(equipement=hilux.equipement, type=TypeMaintenance.objects.get(code='CORRECTIVE'),
+                                             description='Plaquettes et disques de frein avant usés', date_prevue=auj)
+        pp.confier(freins, gestionnaire, {'contrat': cadre.pk})
+        ms.planifier(freins, gestionnaire)
+        ms.demarrer(freins, gestionnaire)
+        freins.cause, freins.remede = CauseDefaillance.objects.get(code='USURE'), 'Plaquettes et disques remplacés par le garage'
+        freins.save()
+        ms.terminer(freins, gestionnaire)
+        ms.cloturer(freins, gestionnaire)
+        freins.refresh_from_db()
+        facture = cs.creer_facture(garage, f'GM-{auj:%Y}-0412', auj, [freins.commande.receptions.get().lignes.get().pk])
+        facture.lignes.update(prix_unitaire=182000)          # les disques, en plus des plaquettes
+        cs.valider_facture(facture, compta)
+
+        # La tournée de Bonoua, faute du second camion, est confiée à un transporteur : deux offres en concurrence.
+        konan = Tiers.objects.create(type='FRAIS_GENERAUX', nom='Transports Konan', localite='Bonoua')
+        trans = Tiers.objects.create(type='FRAIS_GENERAUX', nom='Trans-Ivoire Logistique', localite='Abidjan, Yopougon')
+        transport = Article.objects.create(code='TRANSPORT-COLLECTE', designation='Tournée de collecte confiée à un transporteur',
+                                           categorie='SERVICE', famille=CategorieArticle.objects.get(code='TRANSPORTS'), unite='u')
+        bonoua = Affectation.objects.create(mode='EXTERNE', type_mission='COLLECTE', zone=zones['BONOUA'], destination='Bassin de Bonoua',
+                                            prestataire=konan, article=transport, cotation=250000, camion_externe='7714 FD 01',
+                                            depart_prevu=a(1, 6), retour_prevu=a(1, 19))
+        pp.commander(bonoua, gestionnaire)
+        offre = Offre.objects.create(demande=bonoua.demande_achat(), fournisseur=trans, date=auj, reference='TIL-2026-88')
+        from achats import services as acs
+        acs.preparer_offre(offre)
+        offre.lignes.update(prix_unitaire=235000)
 
     def demo_maintenance(self, admin, mdp):
         """Module 10 : le parc de l'usine 1, ses plans préventifs, un mois d'interventions et la journée en cours — une

@@ -208,13 +208,14 @@ def taches(user):
     from . import contrats as ct
     liste = []
     ordres = reverse('liste', args=['ordres-travail'])
+    atelier = OrdreTravail.objects.exclude(externe=True, equipement__niveau='VEHICULE')     # le parc conduit ceux-là
     if a_role(user, [RESP_MAINT, ADMIN]):
         liste += [('Demandes d\'intervention à qualifier', DemandeIntervention.objects.filter(statut='NOUVELLE').count(),
                    reverse('liste', args=['demandes-intervention']) + '?statut=NOUVELLE'),
-                  ('Ordres de travail à planifier', OrdreTravail.objects.filter(statut='A_PLANIFIER').count(), f'{ordres}?statut=A_PLANIFIER'),
+                  ('Ordres de travail à planifier', atelier.filter(statut='A_PLANIFIER').count(), f'{ordres}?statut=A_PLANIFIER'),
                   ('Ordres de travail en attente de pièce', OrdreTravail.objects.filter(statut='ATTENTE_PIECE').count(),
                    f'{ordres}?statut=ATTENTE_PIECE'),
-                  ('Ordres de travail terminés à clôturer', OrdreTravail.objects.filter(statut='TERMINE').count(), f'{ordres}?statut=TERMINE'),
+                  ('Ordres de travail terminés à clôturer', atelier.filter(statut='TERMINE').count(), f'{ordres}?statut=TERMINE'),
                   ('Plans préventifs arrivés à échéance', len(s.plans_echus()), reverse('maintenance-plan-de-charge')),
                   ('Pièces critiques à réapprovisionner', sum(l['a_commander'] for l in pieces_critiques()), reverse('maintenance-pieces')),
                   ('Factures de maintenance bloquées par un écart',

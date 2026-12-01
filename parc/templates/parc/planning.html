@@ -1,0 +1,18 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Planning des affectations{% endblock %}
+{% block contenu %}
+<div class="entete"><div><h1>Planning des affectations</h1><p class="sous-titre">Les missions de chaque véhicule en service et de chaque conducteur, jour par jour : prévues, puis réelles une fois parties. Un véhicule et un conducteur ne sont engagés que sur une mission à la fois (RG-11.5).</p></div>
+<div class="actions"><a class="btn primaire" href="{% url 'creer' 'affectations' %}">Planifier une affectation</a></div></div>
+<form class="filtres" method="get">Du <input type="date" name="du" value="{{ du|date:'Y-m-d' }}"> au <input type="date" name="au" value="{{ au|date:'Y-m-d' }}"><button class="btn">Afficher</button></form>
+<h2>Véhicules</h2>
+<div class="tableau"><table><thead><tr><th>Véhicule</th><th>État</th>{% for j in planning.jours %}<th{% if j == jour %} class="aujourdhui"{% endif %}>{{ j|date:'D d/m' }}</th>{% endfor %}</tr></thead>
+{% for l in planning.vehicules %}<tr><td><a href="{% url 'detail' 'vehicules' l.vehicule.pk %}">{{ l.vehicule.immatriculation }}</a><div class="note">{{ l.vehicule.designation }}</div></td>
+<td><span class="badge {% if l.etat == 'Disponible' %}ok{% else %}ko{% endif %}">{{ l.etat }}</span></td>
+{% for cellule in l.cellules %}<td>{% for a in cellule %}<a class="badge {% if a.statut == 'EN_COURS' %}ok{% elif a.statut == 'PLANIFIEE' %}attente{% endif %}" href="{% url 'detail' 'affectations' a.pk %}" title="{{ a.get_type_mission_display }} — {{ a.destination }}">{{ a.numero }}</a> {% empty %}<span class="vide">libre</span>{% endfor %}</td>{% endfor %}</tr>
+{% empty %}<tr><td colspan="2" class="vide">Aucun véhicule en service.</td></tr>{% endfor %}</table></div>
+<h2>Conducteurs</h2>
+<div class="tableau"><table><thead><tr><th>Conducteur</th>{% for j in planning.jours %}<th{% if j == jour %} class="aujourdhui"{% endif %}>{{ j|date:'D d/m' }}</th>{% endfor %}</tr></thead>
+{% for l in planning.conducteurs %}<tr><td>{{ l.conducteur.nom }}</td>
+{% for cellule in l.cellules %}<td>{% for a in cellule %}<a class="badge {% if a.statut == 'EN_COURS' %}ok{% elif a.statut == 'PLANIFIEE' %}attente{% endif %}" href="{% url 'detail' 'affectations' a.pk %}" title="{{ a.vehicule.immatriculation }} — {{ a.destination }}">{{ a.numero }}</a> {% empty %}<span class="vide">libre</span>{% endfor %}</td>{% endfor %}</tr>
+{% empty %}<tr><td class="vide">Aucun conducteur engagé ni titulaire.</td></tr>{% endfor %}</table></div>
+<p class="note">En vert : en cours ; en jaune : planifiée ; sans couleur : terminée. Une mission en retard de retour reste affichée jusqu'à aujourd'hui.</p>
+{% endblock %}

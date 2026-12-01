@@ -1,0 +1,11 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Suivi des ordres de mission{% endblock %}
+{% block contenu %}
+<div class="entete"><div><h1>Suivi des ordres de mission</h1><p class="sous-titre">Tournées en propre terminées sur la période : l'ordre de mission du conducteur se génère au bouton Mission de l'affectation (RG-11.6), puis le module RH et paie l'approuve et calcule les indemnités.</p></div></div>
+<form class="filtres" method="get">Retour du <input type="date" name="du" value="{{ du|date:'Y-m-d' }}"> au <input type="date" name="au" value="{{ au|date:'Y-m-d' }}"><button class="btn">Afficher</button></form>
+<div class="tableau"><table><thead><tr><th>Affectation</th><th>Mission</th><th>Conducteur</th><th>Véhicule</th><th>Départ</th><th>Retour</th><th class="num">Parcouru</th><th>Ordre de mission</th><th>Étape</th></tr></thead>
+{% for l in lignes %}{% with a=l.affectation %}<tr><td><a href="{% url 'detail' 'affectations' a.pk %}">{{ a.numero }}</a></td><td>{{ a.get_type_mission_display }} — {{ a.destination }}</td><td>{{ a.conducteur.nom }}</td><td>{{ a.vehicule.immatriculation }}</td>
+<td>{{ a.depart_reel|date:'d/m/Y H:i' }}</td><td>{{ a.retour_reel|date:'d/m/Y H:i' }}</td><td class="num">{{ a.distance|qte }} {{ a.unite }}</td>
+<td>{% if l.ordre %}{% valeur a 'ordre_mission' True %}{% else %}—{% endif %}</td>
+<td><span class="badge {% if not l.ordre %}attente{% elif l.ordre.statut == 'REFUSE' %}ko{% else %}ok{% endif %}">{{ l.etape }}</span></td></tr>{% endwith %}
+{% empty %}<tr><td colspan="9" class="vide">Aucune tournée terminée sur la période.</td></tr>{% endfor %}</table></div>
+{% endblock %}

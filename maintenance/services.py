@@ -46,12 +46,18 @@ def de_l_equipe(user):
     return user is None or a_role(user, EQUIPE)
 
 
-def _exiger_responsable(user, quoi):
-    _exiger(responsable(user), f'{quoi} revient au responsable maintenance.')
+def pilote_du_parc(user, ot):
+    """Le gestionnaire de flotte conduit l'OT d'un véhicule confié à un garage (module 11, § 11.2.1) ; l'atelier interne
+    garde les siens."""
+    return ot is not None and ot.externe and ot.equipement.niveau == 'VEHICULE' and a_role(user, [PARC])
 
 
-def _exiger_equipe(user, quoi):
-    _exiger(de_l_equipe(user), f'{quoi} revient à l\'équipe de maintenance.')
+def _exiger_responsable(user, quoi, ot=None):
+    _exiger(responsable(user) or pilote_du_parc(user, ot), f'{quoi} revient au responsable maintenance.')
+
+
+def _exiger_equipe(user, quoi, ot=None):
+    _exiger(de_l_equipe(user) or pilote_du_parc(user, ot), f'{quoi} revient à l\'équipe de maintenance.')
 
 
 def _valider(obj):
@@ -301,7 +307,7 @@ def planifier(ot, user=None, data=None):
     """Le technicien et la date sont affectés, la fenêtre d'arrêt négociée avec la production ; les pièces disponibles
     sont réservées, les manquantes demandées (RG-10.2)."""
     _exiger(ot.statut in ('A_PLANIFIER', 'PLANIFIE'), 'Cet ordre de travail n\'est plus à planifier.')
-    _exiger_responsable(user, 'La planification')
+    _exiger_responsable(user, 'La planification', ot)
     _exiger(ot.technicien_id or ot.externe, 'Affectez un technicien à l\'intervention.')       # sauf au prestataire
     _exiger(ot.date_prevue, 'Indiquez la date prévue de l\'intervention.')
     _valider(ot)
@@ -317,7 +323,7 @@ def planifier(ot, user=None, data=None):
 @transaction.atomic
 def demarrer(ot, user=None, data=None):
     _exiger(ot.statut == 'PLANIFIE', 'Seul un ordre de travail planifié se démarre.')
-    _exiger_equipe(user, 'L\'exécution des ordres de travail')
+    _exiger_equipe(user, 'L\'exécution des ordres de travail', ot)
     if not ot.technicien_id and not ot.externe:       # une urgence se prend sans planification
         ot.technicien = technicien_de(user)
     _exiger(ot.technicien_id or ot.externe, 'Affectez un technicien à l\'intervention.')
@@ -367,7 +373,7 @@ def sortir_pieces(ot, user=None, data=None):
 def terminer(ot, user=None, data=None):
     """Fin de l'intervention : temps passés saisis, panne documentée, équipement remis en service."""
     _exiger(ot.statut == 'EN_COURS', 'Seule une intervention en cours se termine.')
-    _exiger_equipe(user, 'L\'exécution des ordres de travail')
+    _exiger_equipe(user, 'L\'exécution des ordres de travail', ot)
     _exiger(ot.externe or ot.temps.exists(), 'Saisissez les temps passés sur l\'intervention.')
     if ot.correctif():
         _exiger(ot.cause_id and ot.remede.strip(), 'Une panne se documente : indiquez sa cause et le remède apporté.')
@@ -378,13 +384,14 @@ def terminer(ot, user=None, data=None):
     ot.statut = 'TERMINE'
     ot.save()
     journaliser(user, ot, 'Fin de l\'intervention')
-    return f'{ot.numero} terminé : à clôturer par le responsable maintenance.'
+    qui = 'le gestionnaire de flotte' if ot.externe and ot.equipement.niveau == 'VEHICULE' else 'le responsable maintenance'
+    return f'{ot.numero} terminé : à clôturer par {qui}.'
 
 
 def reprendre(ot, user=None, data=None):
     """La validation technique refuse : l'intervention reprend."""
     _exiger(ot.statut == 'TERMINE', 'Seule une intervention terminée se renvoie en exécution.')
-    _exiger_responsable(user, 'La validation technique')
+    _exiger_responsable(user, 'La validation technique', ot)
     motif = ((data or {}).get('motif') or '').strip()
     _exiger(motif, 'Indiquez ce qui reste à faire.')
     ot.statut, ot.fin = 'EN_COURS', None
@@ -397,7 +404,7 @@ def reprendre(ot, user=None, data=None):
 def cloturer(ot, user=None, data=None):
     """Clôture — validation technique par le responsable maintenance, mise à jour du plan préventif et des compteurs."""
     _exiger(ot.statut == 'TERMINE', 'Seule une intervention terminée se clôture.')
-    _exiger_responsable(user, 'La clôture des ordres de travail')
+    _exiger_responsable(user, 'La clôture des ordres de travail', ot)
     data, jour = data or {}, aujourd_hui()
     releve = nombre(data['releve'], 'Le relevé du compteur est un nombre.') if str(data.get('releve') or '').strip() else None
     plan = ot.plan
@@ -419,15 +426,19 @@ def cloturer(ot, user=None, data=None):
 def annuler(ot, user=None, data=None):
     _exiger(ot.statut not in ('CLOTURE', 'ANNULE'), 'Cet ordre de travail est déjà clos.')
     _exiger(ot.statut in ('A_PLANIFIER', 'PLANIFIE', 'ATTENTE_PIECE'), 'Un ordre de travail démarré ne s\'annule plus : terminez-le.')
-    _exiger_responsable(user, 'L\'annulation d\'un ordre de travail')
+    _exiger_responsable(user, 'L\'annulation d\'un ordre de travail', ot)
     motif = ((data or {}).get('motif') or '').strip()
     _exiger(motif, 'Indiquez le motif de l\'annulation.')
     _exiger(ot.commande is None or ot.commande.statut == 'REFUSEE',
             f'La prestation est commandée ({ot.commande.numero if ot.commande else ""}) : l\'ordre de travail ne s\'annule plus.')
-    if ot.externe:                                    # la demande de la prestation, pas encore approuvée, est retirée
+    if ot.externe:                                    # la demande de la prestation, pas encore commandée, est retirée
         from achats import services as acs
         for da in ot.demandes_achat.filter(statut='SOUMISE'):
             acs.refuser_demande(da, user, {'motif': f'{ot.numero} annulé : {motif}'})
+        for da in ot.demandes_achat.filter(statut='APPROUVEE'):       # l'appel d'offres en cours s'arrête
+            da.statut = 'REFUSEE'
+            da.save()
+            journaliser(user, da, 'Retrait', f'{ot.numero} annulé : {motif}')
     ot.statut = 'ANNULE'
     ot.save()
     if ot.plan is not None:

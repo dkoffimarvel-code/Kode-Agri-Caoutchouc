@@ -403,9 +403,12 @@ class ContratMaintenance(Document):
     prestataire = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='contrats_maintenance', verbose_name='Prestataire',
                                     limit_choices_to={'type': 'FRAIS_GENERAUX', 'actif': True})
     objet = models.CharField('Objet', max_length=200)
-    equipement = models.ForeignKey(Equipement, on_delete=models.PROTECT, related_name='contrats', verbose_name='Périmètre',
-                                   limit_choices_to={'actif': True},
+    equipement = models.ForeignKey(Equipement, null=True, blank=True, on_delete=models.PROTECT, related_name='contrats',
+                                   verbose_name='Périmètre', limit_choices_to={'actif': True},
                                    help_text='L\'équipement couvert, avec tout ce qui s\'y rattache (une ligne couvre ses machines).')
+    flotte = models.BooleanField('Toute la flotte', default=False,
+                                 help_text='Contrat-cadre d\'un garage ou d\'un transporteur : il couvre tous les véhicules et engins '
+                                           'du parc automobile (module 11).')
     type = models.CharField('Coût', max_length=12, choices=TYPES, default='INTERVENTION')
     date_debut = models.DateField('Début')
     date_fin = models.DateField('Fin')
@@ -445,6 +448,15 @@ class ContratMaintenance(Document):
             erreurs['article'] = 'La prestation est un article de service.'
         if self.type == 'INTERVENTION' and not self.prix_intervention:
             erreurs['prix_intervention'] = 'Indiquez le prix d\'une intervention.'
+        if self.flotte:
+            if self.equipement_id:
+                erreurs['equipement'] = 'Un contrat de toute la flotte ne désigne pas d\'équipement particulier.'
+            if self.type == 'FORFAIT':
+                erreurs['type'] = 'Un contrat de toute la flotte se paie à l\'intervention.'
+            if self.periodicite_visites or self.prochaine_visite:
+                erreurs['periodicite_visites'] = 'L\'entretien périodique de la flotte suit les plans d\'entretien des véhicules.'
+        elif not self.equipement_id:
+            erreurs['equipement'] = 'Indiquez l\'équipement couvert, ou cochez « toute la flotte ».'
         if self.type == 'FORFAIT':
             if not self.montant_forfait:
                 erreurs['montant_forfait'] = 'Indiquez le montant du forfait.'
@@ -464,7 +476,15 @@ class ContratMaintenance(Document):
     def couvre(self, equipement, jour=None):
         """Le contrat en vigueur couvre l'équipement et tout ce qui s'y rattache."""
         from .services import aujourd_hui
-        return self.en_vigueur(jour or aujourd_hui()) and equipement.pk in self.equipement.ids_descendants()
+        if not self.en_vigueur(jour or aujourd_hui()):
+            return False
+        if self.flotte:
+            return equipement.niveau == 'VEHICULE'
+        return equipement.pk in self.equipement.ids_descendants()
+
+    def perimetre(self):
+        return 'Toute la flotte' if self.flotte else str(self.equipement or '—')
+    perimetre.short_description = 'Périmètre'
 
     def visite_suivante(self, jour):
         if self.unite_visites == 'MOIS':

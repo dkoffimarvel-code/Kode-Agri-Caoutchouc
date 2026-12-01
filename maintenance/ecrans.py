@@ -147,9 +147,28 @@ class DemandesIntervention(Ressource):
 
 def _contrats_en_vigueur():
     jour = s.aujourd_hui()
-    return [(c.pk, f'{c.numero} — {c.prestataire.nom} — {c.equipement.designation} ({c.get_type_display().lower()})')
-            for c in ContratMaintenance.objects.filter(statut='ACTIF', date_debut__lte=jour, date_fin__gte=jour).select_related(
-                'prestataire', 'equipement')]
+    return [(c.pk, f'{c.numero} — {c.prestataire.nom} — {c.perimetre()} ({c.get_type_display().lower()})')
+            for c in ContratMaintenance.objects.filter(statut='ACTIF', date_debut__lte=jour, date_fin__gte=jour, flotte=False)
+            .exclude(equipement__niveau='VEHICULE').select_related('prestataire', 'equipement')]
+
+
+def _contrats_flotte():
+    """Contrats-cadres en vigueur des garages : de toute la flotte, ou d'un véhicule."""
+    jour = s.aujourd_hui()
+    return [(c.pk, f'{c.numero} — {c.prestataire.nom} — {c.perimetre()} ({c.tarif()})')
+            for c in ContratMaintenance.objects.filter(statut='ACTIF', date_debut__lte=jour, date_fin__gte=jour)
+            .filter(Q(flotte=True) | Q(equipement__niveau='VEHICULE')).select_related('prestataire', 'equipement')]
+
+
+def _confier(ot, user=None, data=None):
+    from parc.prestations import confier
+    return confier(ot, user, data)
+
+
+def _du_parc_seulement(user):
+    """Ni de l'atelier, ni lecteur, ni de la comptabilité, ni des achats : le gestionnaire de flotte, qui ne voit de la
+    maintenance que ses véhicules (les autres profils n'ont pas accès à ces écrans)."""
+    return not a_role(user, EQUIPE + LECTEURS + [COMPTA, ACHATS])
 
 
 def _prestations():
@@ -196,28 +215,43 @@ class OrdresTravail(Ressource):
         Lignes('Demandes d\'achat', 'demandes_achat', ('numero', 'date', 'objet', 'statut'), ajout=False),
     ]
     actions = [
-        Action('planifier', 'Planifier', s.planifier, lambda o: o.statut in ('A_PLANIFIER', 'PLANIFIE'), style='primaire', roles=RESPONSABLES),
-        Action('externaliser', 'Confier à un prestataire', ct.externaliser, lambda o: o.statut in ('A_PLANIFIER', 'PLANIFIE') and not o.externe,
+        Action('planifier', 'Planifier', s.planifier, lambda o: o.statut in ('A_PLANIFIER', 'PLANIFIE'), style='primaire',
+               roles=RESPONSABLES + [PARC]),
+        Action('externaliser', 'Confier à un prestataire', ct.externaliser,
+               lambda o: o.statut in ('A_PLANIFIER', 'PLANIFIE') and not o.externe and o.equipement.niveau != 'VEHICULE',
                roles=RESPONSABLES, champs=[('contrat', 'Sous contrat de maintenance', Choix(_contrats_en_vigueur), False),
                                            ('article', 'Sinon, prestation à mettre en concurrence', Choix(_prestations), False),
                                            ('prestataire', 'Prestataire pressenti', Choix(_prestataires), False)]),
-        Action('demarrer', 'Démarrer l\'intervention', s.demarrer, lambda o: o.statut == 'PLANIFIE', style='primaire'),
+        Action('confier', 'Confier à un garage (RG-11.2)', _confier,
+               lambda o: o.equipement.niveau == 'VEHICULE' and not o.externe and o.statut in ('A_PLANIFIER', 'PLANIFIE', 'EN_COURS'),
+               roles=RESPONSABLES + [PARC], champs=[('contrat', 'Sous contrat-cadre (commande d\'appel directe)', Choix(_contrats_flotte), False),
+                                                    ('article', 'Sinon, prestation à acheter', Choix(_prestations), False),
+                                                    ('prestataire', 'Garage pressenti', Choix(_prestataires), False),
+                                                    ('cotation', 'Sa cotation initiale (FCFA HT)', 'number', False)]),
+        Action('demarrer', 'Démarrer l\'intervention', s.demarrer, lambda o: o.statut == 'PLANIFIE', style='primaire', roles=EQUIPE + [PARC]),
         Action('sortir', 'Sortir les pièces du magasin', s.sortir_pieces, lambda o: o.statut == 'EN_COURS'),
         Action('verifier', 'Vérifier les pièces', s.verifier_pieces, lambda o: o.statut == 'ATTENTE_PIECE'),
-        Action('terminer', 'Terminer l\'intervention', s.terminer, lambda o: o.statut == 'EN_COURS', style='primaire'),
+        Action('terminer', 'Terminer l\'intervention', s.terminer, lambda o: o.statut == 'EN_COURS', style='primaire', roles=EQUIPE + [PARC]),
         Action('cloturer', 'Clôturer (validation technique)', s.cloturer, lambda o: o.statut == 'TERMINE', style='primaire',
-               roles=RESPONSABLES, champs=[('releve', 'Relevé du compteur à la remise en service', 'number', False)]),
-        Action('reprendre', 'Renvoyer en exécution', s.reprendre, lambda o: o.statut == 'TERMINE', roles=RESPONSABLES,
+               roles=RESPONSABLES + [PARC], champs=[('releve', 'Relevé du compteur à la remise en service', 'number', False)]),
+        Action('reprendre', 'Renvoyer en exécution', s.reprendre, lambda o: o.statut == 'TERMINE', roles=RESPONSABLES + [PARC],
                champs=[('motif', 'Ce qui reste à faire', 'text', True)]),
         Action('annuler', 'Annuler', s.annuler, lambda o: o.statut in ('A_PLANIFIER', 'PLANIFIE', 'ATTENTE_PIECE'), style='danger',
-               roles=RESPONSABLES, champs=[('motif', 'Motif de l\'annulation', 'text', True)]),
+               roles=RESPONSABLES + [PARC], champs=[('motif', 'Motif de l\'annulation', 'text', True)]),
     ]
     roles = EQUIPE
-    lecteurs = LECTEURS + [COMPTA]
+    lecteurs = LECTEURS + [COMPTA, PARC]
 
     def queryset(self, request):
-        return OrdreTravail.objects.select_related('equipement', 'type', 'technicien', 'cause', 'plan', 'demande', 'contrat', 'prestataire',
-                                                   'commande')
+        qs = OrdreTravail.objects.select_related('equipement', 'type', 'technicien', 'cause', 'plan', 'demande', 'contrat', 'prestataire',
+                                                 'commande')
+        return qs.filter(equipement__niveau='VEHICULE') if _du_parc_seulement(request.user) else qs
+
+    def autorise(self, action, obj, user):
+        """Le gestionnaire de flotte confie l'OT d'un véhicule à un garage, puis le conduit ; l'atelier garde les siens."""
+        if not _du_parc_seulement(user):
+            return True
+        return obj.equipement.niveau == 'VEHICULE' if action.code == 'confier' else s.pilote_du_parc(user, obj)
 
     def champs_pour(self, obj):
         return _champs_ot(obj)
@@ -301,12 +335,12 @@ class ContratsMaintenance(Ressource):
     groupe = G
     titre = 'Contrats de maintenance'
     pieces = True
-    colonnes = ('numero', 'prestataire', 'objet', 'equipement', 'tarif', 'date_debut', 'date_fin', 'prochaine_visite', 'statut')
+    colonnes = ('numero', 'prestataire', 'objet', 'perimetre', 'tarif', 'date_debut', 'date_fin', 'prochaine_visite', 'statut')
     recherche = ('numero', 'prestataire__nom', 'objet', 'equipement__code', 'equipement__designation')
     filtres = ('statut', 'type')
-    champs = ['prestataire', 'objet', 'equipement', 'date_debut', 'date_fin', 'type', 'article', 'prix_intervention', 'montant_forfait',
-              'facturation', 'periodicite_visites', 'unite_visites', 'prochaine_visite', 'type_visites']
-    sections = [('Contrat', ['numero', 'prestataire', 'objet', 'equipement', 'statut', 'signe_par', 'date_signature']),
+    champs = ['prestataire', 'objet', 'equipement', 'flotte', 'date_debut', 'date_fin', 'type', 'article', 'prix_intervention',
+              'montant_forfait', 'facturation', 'periodicite_visites', 'unite_visites', 'prochaine_visite', 'type_visites']
+    sections = [('Contrat', ['numero', 'prestataire', 'objet', 'perimetre', 'statut', 'signe_par', 'date_signature']),
                 ('Durée et coût', ['date_debut', 'date_fin', 'type', 'article', 'tarif']),
                 ('Visites contractuelles', ['periodicite_visites', 'unite_visites', 'prochaine_visite', 'type_visites'])]
     lignes = [Lignes('Ordres de travail confiés', 'ordres', ('numero', 'date', 'equipement', 'type', 'date_prevue', 'statut'), ajout=False),
@@ -324,19 +358,23 @@ class ContratsMaintenance(Ressource):
         Action('clore', 'Clore le contrat', ct.clore, lambda c: c.statut == 'ACTIF', style='danger', roles=RESPONSABLES + [DG],
                confirmer='Le contrat ne couvrira plus de nouvelle intervention.'),
     ]
-    roles = RESPONSABLES
+    roles = RESPONSABLES + [PARC]
     lecteurs = EQUIPE + [DG, ACHATS, COMPTA, CDG]
     suppression = True
 
     def queryset(self, request):
-        return ContratMaintenance.objects.select_related('prestataire', 'equipement', 'article', 'type_visites')
+        qs = ContratMaintenance.objects.select_related('prestataire', 'equipement', 'article', 'type_visites')
+        if _du_parc_seulement(request.user):                 # le parc gère les contrats-cadres de ses garages et transporteurs
+            qs = qs.filter(Q(flotte=True) | Q(equipement__niveau='VEHICULE'))
+        return qs
 
     def modifiable(self, obj):
         return obj.statut == 'BROUILLON'
 
     def formulaire(self, form, request, obj):
         form.fields['prestataire'].queryset = Tiers.objects.filter(type='FRAIS_GENERAUX', actif=True)
-        form.fields['equipement'].queryset = Equipement.objects.filter(actif=True)
+        form.fields['equipement'].queryset = Equipement.objects.filter(actif=True, **(
+            {'niveau': 'VEHICULE'} if _du_parc_seulement(request.user) else {}))
         form.fields['article'].queryset = Article.objects.filter(type_achat='SERVICE')
         form.fields['type_visites'].queryset = TypeMaintenance.objects.filter(actif=True, famille__in=('PREVENTIF', 'REGLEMENTAIRE'))
 

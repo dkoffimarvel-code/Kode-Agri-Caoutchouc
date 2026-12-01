@@ -4,7 +4,7 @@
 <div class="kpi"><div class="v">{{ objet.releve_affiche }}</div><div class="l">Dernier relevé du compteur</div></div>
 <div class="kpi"><div class="v">{{ cout.total|fcfa }}</div><div class="l">Coût depuis le 1er janvier (FCFA)</div><div class="d">{% if cout.par_unite is not None %}{{ cout.par_unite|num }} FCFA par {{ cout.unite }}{% else %}—{% endif %}</div></div>
 </div>
-{% if non_conformites %}<p class="note"><span class="badge ko">Non conforme</span> {% for n in non_conformites %}{{ n }}{% if not forloop.last %} ; {% endif %}{% endfor %} — à régulariser avant de remettre le véhicule en circulation.</p>{% endif %}
+{% if non_conformites %}<p class="note"><span class="badge ko">Non conforme</span> {% for n in non_conformites %}{{ n }}{% if not forloop.last %} ; {% endif %}{% endfor %} — à régulariser : le véhicule ne part plus en mission.</p>{% endif %}
 <h2>Coût de revient depuis le 1er janvier</h2>
 <div class="tableau"><table><thead><tr><th class="num">Carburant</th><th class="num">Entretien et réparations</th><th class="num">Pneumatiques et consommables</th><th class="num">Amortissement</th><th class="num">Assurance et taxes</th><th class="num">Total</th><th class="num">Parcouru</th></tr></thead>
 <tr><td class="num">{{ cout.carburant|fcfa }}</td><td class="num">{{ cout.entretien|fcfa }}</td><td class="num">{{ cout.consommables|fcfa }}</td><td class="num">{{ cout.amortissement|fcfa }}</td><td class="num">{{ cout.assurance_taxes|fcfa }}</td><td class="num">{{ cout.total|fcfa }}</td><td class="num">{{ cout.distance|qte }} {{ cout.unite }}</td></tr></table></div>

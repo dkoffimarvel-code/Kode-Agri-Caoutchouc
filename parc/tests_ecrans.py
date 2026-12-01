@@ -4,6 +4,11 @@ La flotte de l'usine 1 : le camion de collecte 4521 JK 01 (sa vidange est arriv�
 dérive), le camion 5120 KL 01 (en panne : l'embrayage patine), le 4×4 de liaison 2210 GH 01 (visite technique échue) et
 le chariot élévateur CHAR-02 (vérification des engins de levage à renouveler). Le relevé Petro Ivoire du mois dernier est
 rapproché et facturé ; celui du mois en cours porte un plein du 4×4 qui n'a pas été saisi.
+
+Deuxième livraison : le premier camion a fait deux tournées (avant-hier, dont l'ordre de mission reste à générer ; hier, avec
+un accrochage et son ordre de mission transmis) ; le chariot est en mission ; demain, le camion part à Adiaké et le 4×4 au
+port. Sous le contrat-cadre du Garage Moderne, le second camion est en réparation et la facture du 4×4 est bloquée par un
+écart ; la tournée de Bonoua est confiée à un transporteur, en appel d'offres.
 """
 from datetime import timedelta
 
@@ -15,7 +20,7 @@ from django.utils import timezone
 
 from core.models import CentreCout, Tiers
 from maintenance.models import Equipement, OrdreTravail
-from parc.models import DocumentVehicule, Plein, ReleveCarburant, TypeDocument, Vehicule
+from parc.models import Affectation, DocumentVehicule, Plein, ReleveCarburant, TypeDocument, Vehicule
 
 
 class Demo(TestCase):
@@ -155,6 +160,56 @@ class Carburant(Demo):
         self.assertEqual(self.codes('/parc/carburant/', '/parc/couts/', '/parc/echeancier/'), [200, 200, 403])
 
 
+class Missions(Demo):
+    """Écran 11.5 et états du § 11.7 : affectations, planning, ordres de mission et prestations externes."""
+
+    def test_le_planning_de_la_semaine(self):
+        self.connecter('parc')
+        planning = self.client.get('/parc/planning/').context['planning']
+        cellules = {l['vehicule'].immatriculation: [[a.numero for a in c] for c in l['cellules']] for l in planning['vehicules']}
+        tournee, port = (Affectation.objects.get(vehicule__immatriculation=i, statut='PLANIFIEE') for i in ('4521 JK 01', '2210 GH 01'))
+        en_cours = Affectation.objects.get(statut='EN_COURS')
+        self.assertEqual((planning['jours'][0], len(planning['jours'])), (self.aujourd_hui, 7))
+        apres_minuit = timezone.localtime(en_cours.retour_prevu).date() > self.aujourd_hui      # le soir, la mission passe minuit
+        self.assertEqual({i: c[:2] for i, c in cellules.items()}, {
+            '2210 GH 01': [[], [port.numero]], '4521 JK 01': [[], [tournee.numero]], '5120 KL 01': [[], []],
+            'CHAR-02': [[en_cours.numero], [en_cours.numero] if apres_minuit else []]})
+        self.assertEqual({l['vehicule'].immatriculation: l['etat'] for l in planning['vehicules']},
+                         {'2210 GH 01': 'Non conforme', '4521 JK 01': 'Disponible', '5120 KL 01': 'Immobilisé', 'CHAR-02': 'Disponible'})
+        _, message = self.poster(f'/e/affectations/{port.pk}/action/demarrer/', {'km': '63000'})
+        self.assertIn('2210 GH 01 n\'est pas conforme : Visite technique', message)   # le 4×4 ne part pas avec sa visite échue
+
+    def test_le_suivi_des_ordres_de_mission_et_les_taches(self):
+        self.connecter('parc')
+        lignes = self.client.get('/parc/missions/').context['lignes']
+        self.assertEqual([(l['affectation'].destination, l['etape']) for l in lignes],
+                         [('Bassin d\'Aboisso — Maféré', 'Soumis — à approuver'), ('Bassin d\'Aboisso — Ayamé', 'À générer')])
+        self.assertEqual({l: n for l, n in self.taches().items() if l in (
+            'Ordres de mission à générer', 'Missions en retard de retour', 'Affectations à démarrer (départ prévu passé)',
+            'Tournées confiées à commander')}, {'Ordres de mission à générer': 1})
+        hier = Affectation.objects.get(destination='Bassin d\'Aboisso — Maféré')
+        page = self.client.get(f'/e/affectations/{hier.pk}/')
+        for texte in ('185 km', 'Carrefour de Maféré', hier.ordre_mission.numero):
+            self.assertContains(page, texte)
+
+    def test_les_prestations_externes_et_l_ecart_signale_a_l_acheteur(self):
+        self.connecter('parc')
+        lignes = self.client.get('/parc/prestations/').context['s']['lignes']
+        en_cours = next(l for l in lignes if l['etape'] == 'Commandé : en cours')
+        self.assertEqual((en_cours['engage'], en_cours['factures'], en_cours['ecart']), (150000, [], None))   # rien de facturé : pas d'écart
+        self.assertEqual(sorted((l['nature'], l['sujet'], l['etape']) for l in lignes), [
+            ('Garage', 'Camion Mercedes-Benz Actros 1840', 'Commandé : en cours'),
+            ('Garage', 'Véhicule 4×4 Toyota Hilux double cabine', 'Facture bloquée : écart signalé à l\'acheteur'),
+            ('Tournée', 'Tournée de collecte — Bassin de Bonoua', 'Appel d\'offres en cours (2 offre(s))')])
+        self.connecter('achats')
+        self.assertEqual(self.taches().get('Factures de prestations du parc bloquées par un écart'), 1)
+        facture = self.client.get('/parc/prestations/').context['s']['bloquees'][0]
+        _, message = self.poster('/parc/prestations/', {'facture': facture.pk, 'motif': 'Disques remplacés en plus des plaquettes'})
+        self.assertIn('comptabilisée', message)
+        self.connecter('maintenance')                                    # l'atelier ne voit pas les factures du parc
+        self.assertNotIn(facture, self.client.get('/maintenance/factures/').context['s']['bloquees'])
+
+
 class Formulaires(Demo):
     """Les listes des formulaires ne proposent que les conducteurs, centres, véhicules et fournisseurs en activité."""
 
@@ -186,8 +241,11 @@ class Profils(Demo):
 
     def test_le_menu_et_l_accueil_suivent_le_profil(self):
         self.connecter('parc')
-        self.assertEqual(self.menu('Parc automobile'), ['Consommation de carburant', 'Coût de revient des véhicules', 'Pleins de carburant',
-                                                        'Relevés de cartes carburant', 'Véhicules et engins', 'Échéancier des documents'])
+        self.assertEqual(self.menu('Parc automobile'), [
+            'Affectations et missions', 'Consommation de carburant', 'Coût de revient des véhicules', 'Incidents et sinistres',
+            'Planning des affectations', 'Pleins de carburant', 'Prestations externes', 'Relevés de cartes carburant',
+            'Suivi des ordres de mission',
+            'Véhicules et engins', 'Échéancier des documents'])
         self.assertIn('Documents réglementaires des véhicules', self.menu('Paramétrage'))
         self.assertEqual({l: n for l, n in self.taches().items() if l in (
             'Documents réglementaires à renouveler', 'Véhicules non conformes (document échu ou manquant)',
@@ -198,7 +256,8 @@ class Profils(Demo):
         self.connecter('technicien')
         self.assertEqual(self.menu('Parc automobile'), ['Véhicules et engins'])
         self.connecter('controle')
-        self.assertEqual(self.menu('Parc automobile'), ['Consommation de carburant', 'Coût de revient des véhicules', 'Pleins de carburant',
+        self.assertEqual(self.menu('Parc automobile'), ['Affectations et missions', 'Consommation de carburant', 'Coût de revient des véhicules',
+                                                        'Incidents et sinistres', 'Pleins de carburant', 'Prestations externes',
                                                         'Relevés de cartes carburant', 'Véhicules et engins'])
         self.connecter('rh')
         self.assertEqual(self.menu('Parc automobile'), [])

@@ -448,16 +448,17 @@ class EcransMissions(Demo):
         self.assertEqual(self.client.get(f'/e/missions/{OrdreMission.objects.filter(missionnaire__nom="Awa Koné")[0].pk}/')
                          .status_code, 404)
         self.connecter('dg')
-        self.assertEqual(self.taches().get('Ordres de mission à approuver'), 2)          # la sienne, et celle d'Ibrahim
+        self.assertEqual(self.taches().get('Ordres de mission à approuver'), 3)          # la sienne, et les deux d'Ibrahim
         self.poster(f'/e/missions/{mission.pk}/action/approuver/')
         mission.refresh_from_db()
         self.assertEqual((mission.statut, mission.approbateur.username), ('APPROUVE', 'dg'))
         # Awa voit ses missions et celles de son équipe ; elle approuve celle d'Ibrahim, jamais la sienne.
-        ibrahim = OrdreMission.objects.get(missionnaire__nom='Ibrahim Sanogo')
+        ibrahim = OrdreMission.objects.get(missionnaire__nom='Ibrahim Sanogo', affectation_parc__isnull=True)
+        # (l'autre est l'ordre de mission de sa tournée d'hier, transmis par le parc automobile : RG-11.6)
         self.connecter('collecte')
         self.assertEqual(sorted(m.missionnaire.nom for m in self.client.get('/e/missions/').context['page_obj']),
-                         ['Awa Koné', 'Awa Koné', 'Ibrahim Sanogo'])
-        self.assertEqual(self.taches().get('Ordres de mission à approuver'), 1)
+                         ['Awa Koné', 'Awa Koné', 'Ibrahim Sanogo', 'Ibrahim Sanogo'])
+        self.assertEqual(self.taches().get('Ordres de mission à approuver'), 2)
         _, message = self.poster(f'/e/missions/{ibrahim.pk}/action/refuser/', {'motif': ''})
         self.assertIn('motif', message)
         self.poster(f'/e/missions/{ibrahim.pk}/action/approuver/')
@@ -475,7 +476,7 @@ class EcransMissions(Demo):
         self.connecter('compta')
         self.assertEqual({t: n for t, n in self.taches().items() if 'ission' in t},
                          {'Avances de mission à verser': 1, 'Missions terminées à décompter': 1})
-        self.assertEqual(self.client.get('/e/missions/').context['page_obj'].paginator.count, 5)
+        self.assertEqual(self.client.get('/e/missions/').context['page_obj'].paginator.count, 6)     # dont celle d'une tournée
         suivi = self.client.get('/rh/missions/avances/')
         self.assertEqual(sorted((a['mission'].missionnaire.nom, a['a_justifier'], a['solde']) for a in suivi.context['avances']),
                          [('Awa Koné', 80000, 80000), ('Serge Aka', 0, 35000)])

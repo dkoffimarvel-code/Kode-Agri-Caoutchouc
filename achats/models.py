@@ -27,6 +27,8 @@ class DemandeAchat(Document):
     entrepot = models.ForeignKey(Entrepot, on_delete=models.PROTECT, verbose_name='Entrepôt destinataire')
     ordre_travail = models.ForeignKey('maintenance.OrdreTravail', null=True, blank=True, on_delete=models.PROTECT,
                                       related_name='demandes_achat', editable=False, verbose_name='Ordre de travail (maintenance)')
+    affectation = models.ForeignKey('parc.Affectation', null=True, blank=True, on_delete=models.PROTECT, related_name='demandes_achat',
+                                    editable=False, verbose_name='Tournée confiée (parc automobile)')
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
 
     class Meta:

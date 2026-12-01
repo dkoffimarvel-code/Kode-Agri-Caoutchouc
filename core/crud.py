@@ -84,6 +84,10 @@ class Ressource:
     def champs_pour(self, obj):
         return self.champs
 
+    def sections_pour(self, obj):
+        """Les sections de la fiche de cet objet : par défaut, toutes."""
+        return self.sections
+
     def formulaire(self, form, request, obj):
         pass
 
@@ -404,7 +408,7 @@ def detail(request, slug, pk):
     r = _trouver(slug, request)
     obj = get_object_or_404(r.queryset(request), pk=pk)
     peut = r.peut_agir(request.user)
-    sections = r.sections or [('', r.champs or [])]
+    sections = r.sections_pour(obj) or [('', r.champs or [])]
     tableaux = []
     for l in r.lignes:
         editable = peut and l.editable(obj) and l.champs and r.lignes_modifiables(l, obj, request.user)
