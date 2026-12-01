@@ -251,7 +251,7 @@ class Ecrans(TestCase):
 
     def test_pages_du_module(self):
         self.client.force_login(User.objects.get(username='admin'))
-        da = DemandeAchat.objects.get(statut='COMMANDEE')
+        da = DemandeAchat.objects.get(statut='COMMANDEE', ordre_travail__isnull=True)       # celle du module 2, pas la prestation d'un OT
         for url in (f'/achats/comparatif/{da.pk}/', '/achats/stocks/'):
             self.assertEqual(self.client.get(url).status_code, 200)
         self.assertContains(self.client.get(f'/achats/comparatif/{da.pk}/'), 'Retenue')

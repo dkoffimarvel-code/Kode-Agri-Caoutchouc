@@ -89,6 +89,9 @@ class LigneFacture(models.Model):
     prix_unitaire = models.DecimalField('Prix unitaire facturé', max_digits=16, decimal_places=2)
     quantite_attendue = models.DecimalField('Reçu à facturer', max_digits=12, decimal_places=2, null=True, editable=False)
     prix_attendu = models.DecimalField('Prix commandé', max_digits=16, decimal_places=2, null=True, editable=False)
+    contrat_maintenance = models.ForeignKey('maintenance.ContratMaintenance', null=True, blank=True, on_delete=models.PROTECT,
+                                            related_name='lignes_facture', editable=False, verbose_name='Forfait de maintenance')
+    periode = models.DateField('Période facturée', null=True, blank=True, editable=False)
     categorie_immobilisation = models.ForeignKey(
         'immobilisations.CategorieImmobilisation', null=True, blank=True, on_delete=models.PROTECT, related_name='+',
         limit_choices_to={'actif': True}, verbose_name='Immobilisable — catégorie',
@@ -124,6 +127,8 @@ class LigneFacture(models.Model):
         if self.ligne_reception_id:
             r = self.ligne_reception.reception
             return f'{r.commande.numero} / {r.numero}'
+        if self.contrat_maintenance_id:
+            return f'Forfait {self.contrat_maintenance.numero} — {self.periode:%m/%Y}'
         return self.charge.numero if self.charge_id else 'Ligne libre'
     origine.short_description = 'Commande / réception'
 

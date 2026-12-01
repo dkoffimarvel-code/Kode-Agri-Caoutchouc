@@ -6,8 +6,9 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
 
-from core.crud import a_role, role_requis
+from core.crud import REGISTRE, a_role, role_requis
 from core.models import Usine, param
+from . import contrats as ct
 from . import indicateurs as ind
 from . import services as s
 from .ecrans import EQUIPE, LECTEURS, RESPONSABLES
@@ -83,3 +84,23 @@ def pieces(request):
             _erreurs(request, e)
         return redirect('maintenance-pieces')
     return render(request, 'maintenance/pieces.html', {'lignes': ind.pieces_critiques(), 'responsable': a_role(request.user, RESPONSABLES)})
+
+
+@login_required
+def factures(request):
+    """Suivi des factures des prestations externalisées (§ 10.8) ; le responsable maintenance y valide les écarts (RG-10.3)."""
+    from compta.models import FactureFournisseur
+    role_requis(request.user, RESPONSABLES + [ACHATS, COMPTA, CDG, DG])
+    if request.method == 'POST':
+        role_requis(request.user, RESPONSABLES)
+        facture = get_object_or_404(FactureFournisseur, pk=request.POST.get('facture') or 0)
+        try:
+            messages.success(request, ct.valider_ecart(facture, request.user, request.POST))
+        except ValidationError as e:
+            _erreurs(request, e)
+        return redirect('maintenance-factures')
+    du, au = _periode(request)
+    return render(request, 'maintenance/factures.html', {
+        'du': du, 'au': au, 's': ct.suivi_factures(du, au), 'responsable': a_role(request.user, RESPONSABLES),
+        'tolerance': param('TOLERANCE_FACTURE'), 'voir_factures': REGISTRE['factures-fournisseurs'].peut_voir(request.user),
+        'voir_commandes': REGISTRE['commandes-achat'].peut_voir(request.user)})

@@ -1,13 +1,15 @@
 """Écrans du module 10 — maintenance des engins et des machines."""
+from django.db.models import Q
 from django.utils import timezone
 
 from core.crud import Action, Choix, Lignes, Ressource, a_role, enregistrer, page
 from core.ecrans import ADMIN, CDG, COMPTA, DG, LABO, MAG, MAGASIN, ACHATS, MAINT, P, PROD, RESP_MAINT
-from core.models import CentreCout, Tiers
+from core.models import Article, CentreCout, Tiers
 from production.models import CentreCharge, PosteCharge
+from . import contrats as ct
 from . import services as s
-from .models import (CauseDefaillance, DemandeIntervention, Equipement, OrdreTravail, PieceCritique, PlanPreventif, Technicien,
-                     TypeMaintenance)
+from .models import (CauseDefaillance, ContratMaintenance, DemandeIntervention, Equipement, OrdreTravail, PieceCritique, PlanPreventif,
+                     Technicien, TypeMaintenance)
 
 G = 'Maintenance'
 RESPONSABLES = [RESP_MAINT, ADMIN]
@@ -142,6 +144,21 @@ class DemandesIntervention(Ressource):
             obj.save()
 
 
+def _contrats_en_vigueur():
+    jour = s.aujourd_hui()
+    return [(c.pk, f'{c.numero} — {c.prestataire.nom} — {c.equipement.designation} ({c.get_type_display().lower()})')
+            for c in ContratMaintenance.objects.filter(statut='ACTIF', date_debut__lte=jour, date_fin__gte=jour).select_related(
+                'prestataire', 'equipement')]
+
+
+def _prestations():
+    return [(a.pk, f'{a.code} — {a.designation}') for a in Article.objects.filter(type_achat='SERVICE').order_by('code')]
+
+
+def _prestataires():
+    return [(t.pk, t.nom) for t in Tiers.objects.filter(type='FRAIS_GENERAUX', actif=True).order_by('nom')]
+
+
 def _champs_ot(obj):
     if obj is not None and obj.statut in ('EN_COURS', 'TERMINE'):
         return ['technicien', 'debut', 'fin', 'arret_debut', 'arret_fin', 'cause', 'remede', 'observations']
@@ -166,7 +183,9 @@ class OrdresTravail(Ressource):
                 ('Planification', ['technicien', 'date_prevue', 'arret_prevu_debut', 'arret_prevu_fin']),
                 ('Exécution', ['debut', 'fin', 'duree_intervention', 'arret_debut', 'arret_fin', 'duree_arret', 'cause', 'remede',
                                'observations']),
-                ('Coûts et clôture', ['heures_passees', 'cout_main_oeuvre', 'cout_pieces', 'cout_total', 'valide_par', 'date_cloture'])]
+                ('Sous-traitance', ['externe', 'prestataire', 'contrat', 'commande']),
+                ('Coûts et clôture', ['heures_passees', 'cout_main_oeuvre', 'cout_pieces', 'cout_sous_traitance', 'cout_total', 'valide_par',
+                                      'date_cloture'])]
     lignes = [
         Lignes('Pièces et consommables', 'pieces', ('article', 'quantite_prevue', 'quantite_sortie', 'reste'),
                champs=['article', 'quantite_prevue'], editable=lambda o: o.statut in ('A_PLANIFIER', 'PLANIFIE', 'EN_COURS', 'ATTENTE_PIECE')),
@@ -177,6 +196,10 @@ class OrdresTravail(Ressource):
     ]
     actions = [
         Action('planifier', 'Planifier', s.planifier, lambda o: o.statut in ('A_PLANIFIER', 'PLANIFIE'), style='primaire', roles=RESPONSABLES),
+        Action('externaliser', 'Confier à un prestataire', ct.externaliser, lambda o: o.statut in ('A_PLANIFIER', 'PLANIFIE') and not o.externe,
+               roles=RESPONSABLES, champs=[('contrat', 'Sous contrat de maintenance', Choix(_contrats_en_vigueur), False),
+                                           ('article', 'Sinon, prestation à mettre en concurrence', Choix(_prestations), False),
+                                           ('prestataire', 'Prestataire pressenti', Choix(_prestataires), False)]),
         Action('demarrer', 'Démarrer l\'intervention', s.demarrer, lambda o: o.statut == 'PLANIFIE', style='primaire'),
         Action('sortir', 'Sortir les pièces du magasin', s.sortir_pieces, lambda o: o.statut == 'EN_COURS'),
         Action('verifier', 'Vérifier les pièces', s.verifier_pieces, lambda o: o.statut == 'ATTENTE_PIECE'),
@@ -192,7 +215,8 @@ class OrdresTravail(Ressource):
     lecteurs = LECTEURS + [COMPTA]
 
     def queryset(self, request):
-        return OrdreTravail.objects.select_related('equipement', 'type', 'technicien', 'cause', 'plan', 'demande')
+        return OrdreTravail.objects.select_related('equipement', 'type', 'technicien', 'cause', 'plan', 'demande', 'contrat', 'prestataire',
+                                                   'commande')
 
     def champs_pour(self, obj):
         return _champs_ot(obj)
@@ -204,8 +228,9 @@ class OrdresTravail(Ressource):
         return a_role(user, RESPONSABLES) or obj.statut in ('EN_COURS', 'TERMINE')
 
     def formulaire(self, form, request, obj):
-        if 'equipement' in form.fields:
-            form.fields['equipement'].queryset = Equipement.objects.filter(actif=True).exclude(niveau='LIGNE')
+        if 'equipement' in form.fields:                # une machine ou un sous-ensemble ; la visite d'un contrat garde sa ligne
+            form.fields['equipement'].queryset = Equipement.objects.filter(
+                Q(actif=True) & ~Q(niveau='LIGNE') | Q(pk=obj.equipement_id if obj else None))
         form.fields['technicien'].queryset = Technicien.objects.filter(actif=True)
 
 
@@ -267,7 +292,56 @@ class CausesDefaillance(Ressource):
     lecteurs = EQUIPE
 
 
+@enregistrer
+class ContratsMaintenance(Ressource):
+    """Écran 10.6 — contrat d'un prestataire externe : périmètre, durée, coût forfaitaire ou à l'intervention, visites."""
+    modele = ContratMaintenance
+    slug = 'contrats-maintenance'
+    groupe = G
+    titre = 'Contrats de maintenance'
+    pieces = True
+    colonnes = ('numero', 'prestataire', 'objet', 'equipement', 'tarif', 'date_debut', 'date_fin', 'prochaine_visite', 'statut')
+    recherche = ('numero', 'prestataire__nom', 'objet', 'equipement__code', 'equipement__designation')
+    filtres = ('statut', 'type')
+    champs = ['prestataire', 'objet', 'equipement', 'date_debut', 'date_fin', 'type', 'article', 'prix_intervention', 'montant_forfait',
+              'facturation', 'periodicite_visites', 'unite_visites', 'prochaine_visite', 'type_visites']
+    sections = [('Contrat', ['numero', 'prestataire', 'objet', 'equipement', 'statut', 'signe_par', 'date_signature']),
+                ('Durée et coût', ['date_debut', 'date_fin', 'type', 'article', 'tarif']),
+                ('Visites contractuelles', ['periodicite_visites', 'unite_visites', 'prochaine_visite', 'type_visites'])]
+    lignes = [Lignes('Ordres de travail confiés', 'ordres', ('numero', 'date', 'equipement', 'type', 'date_prevue', 'statut'), ajout=False),
+              Lignes('Commandes', 'commandes', ('numero', 'date', 'total', 'statut'), ajout=False),
+              Lignes('Factures du forfait', 'lignes_facture', ('facture', 'periode', 'prix_attendu', 'prix_unitaire'), ajout=False)]
+    actions = [
+        Action('signer', 'Signer le contrat', ct.signer, lambda c: c.statut == 'BROUILLON', style='primaire', roles=ct.SIGNATAIRES),
+        Action('commander', 'Commander la visite', ct.commander_visite,
+               lambda c: c.statut == 'ACTIF' and c.type == 'INTERVENTION' and c.prochaine_visite is not None, style='primaire',
+               roles=ct.COMMANDE_VISITES),
+        Action('facturer', 'Saisir la facture du forfait', ct.facturer_forfait, lambda c: c.type == 'FORFAIT' and c.statut != 'BROUILLON',
+               roles=ct.FACTURATION, champs=[('reference', 'N° de la facture du prestataire', 'text', True),
+                                             ('date', 'Date de la facture', 'date', True), ('periode', 'Mois facturé', 'month', True),
+                                             ('montant', 'Montant HT (FCFA)', 'number', True)]),
+        Action('clore', 'Clore le contrat', ct.clore, lambda c: c.statut == 'ACTIF', style='danger', roles=RESPONSABLES + [DG],
+               confirmer='Le contrat ne couvrira plus de nouvelle intervention.'),
+    ]
+    roles = RESPONSABLES
+    lecteurs = EQUIPE + [DG, ACHATS, COMPTA, CDG]
+    suppression = True
+
+    def queryset(self, request):
+        return ContratMaintenance.objects.select_related('prestataire', 'equipement', 'article', 'type_visites')
+
+    def modifiable(self, obj):
+        return obj.statut == 'BROUILLON'
+
+    def formulaire(self, form, request, obj):
+        form.fields['prestataire'].queryset = Tiers.objects.filter(type='FRAIS_GENERAUX', actif=True)
+        form.fields['equipement'].queryset = Equipement.objects.filter(actif=True)
+        form.fields['article'].queryset = Article.objects.filter(type_achat='SERVICE')
+        form.fields['type_visites'].queryset = TypeMaintenance.objects.filter(actif=True, famille__in=('PREVENTIF', 'REGLEMENTAIRE'))
+
+
 page(G, 'Plan de charge', 'maintenance-plan-de-charge', EQUIPE + LECTEURS)
 page(G, 'Coûts de maintenance', 'maintenance-couts', RESPONSABLES + [CDG, DG, COMPTA])
 page(G, 'Fiabilité des équipements', 'maintenance-fiabilite', EQUIPE + [CDG, DG])
 page(G, 'Pièces critiques et réapprovisionnement', 'maintenance-pieces', EQUIPE + [MAGASIN, ACHATS])
+page(G, 'Factures de maintenance', 'maintenance-factures', RESPONSABLES + [ACHATS, COMPTA, CDG, DG])

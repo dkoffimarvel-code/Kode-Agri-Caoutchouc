@@ -76,6 +76,13 @@ def _date(valeur, message):
         raise ErreurMetier(message)
 
 
+def intervenant(ot):
+    """Qui intervient : le technicien, sinon le prestataire à qui l'OT est confié."""
+    if ot.technicien_id:
+        return str(ot.technicien)
+    return ot.prestataire.nom if ot.prestataire_id else 'prestataire à désigner'
+
+
 def technicien_de(user):
     return Technicien.objects.filter(utilisateur=user, actif=True).first() if _auteur(user) else None
 
@@ -225,13 +232,13 @@ def _libelle_pieces(liste):
 
 
 def demande_achat(objet, magasin_, lignes, user=None, date_besoin=None, ordre=None):
-    """Demande d'achat soumise au circuit du module 2 : [(article, quantité)]."""
+    """Demande d'achat soumise au circuit du module 2 : [(article, quantité)] ou [(article, quantité, centre de coûts)]."""
     from achats import services as acs
     from achats.models import DemandeAchat, LigneDemande
     da = DemandeAchat.objects.create(date=aujourd_hui(), demandeur=_auteur(user), objet=objet[:200], date_besoin=date_besoin,
                                      entrepot=magasin_, ordre_travail=ordre)
-    for article, q in lignes:
-        LigneDemande.objects.create(demande=da, article=article, quantite=q)
+    for article, q, *centre in lignes:
+        LigneDemande.objects.create(demande=da, article=article, quantite=q, centre_cout=centre[0] if centre else None)
     acs.soumettre_demande(da)
     journaliser(user, da, 'Création', objet)
     return da
@@ -290,7 +297,7 @@ def planifier(ot, user=None, data=None):
     sont réservées, les manquantes demandées (RG-10.2)."""
     _exiger(ot.statut in ('A_PLANIFIER', 'PLANIFIE'), 'Cet ordre de travail n\'est plus à planifier.')
     _exiger_responsable(user, 'La planification')
-    _exiger(ot.technicien_id, 'Affectez un technicien à l\'intervention.')
+    _exiger(ot.technicien_id or ot.externe, 'Affectez un technicien à l\'intervention.')       # sauf au prestataire
     _exiger(ot.date_prevue, 'Indiquez la date prévue de l\'intervention.')
     _valider(ot)
     manque = manquantes(ot)
@@ -298,24 +305,24 @@ def planifier(ot, user=None, data=None):
         return _attente(ot, manque, _mettre_en_attente(ot, manque, user, 'PLANIFIE'))
     ot.statut = 'PLANIFIE'
     ot.save()
-    journaliser(user, ot, 'Planification', f'{ot.technicien} le {ot.date_prevue:%d/%m/%Y}')
-    return f'{ot.numero} planifié le {ot.date_prevue:%d/%m/%Y} : {ot.technicien}.'
+    journaliser(user, ot, 'Planification', f'{intervenant(ot)} le {ot.date_prevue:%d/%m/%Y}')
+    return f'{ot.numero} planifié le {ot.date_prevue:%d/%m/%Y} : {intervenant(ot)}.'
 
 
 @transaction.atomic
 def demarrer(ot, user=None, data=None):
     _exiger(ot.statut == 'PLANIFIE', 'Seul un ordre de travail planifié se démarre.')
     _exiger_equipe(user, 'L\'exécution des ordres de travail')
-    if not ot.technicien_id:                          # une urgence se prend sans planification
+    if not ot.technicien_id and not ot.externe:       # une urgence se prend sans planification
         ot.technicien = technicien_de(user)
-    _exiger(ot.technicien_id, 'Affectez un technicien à l\'intervention.')
+    _exiger(ot.technicien_id or ot.externe, 'Affectez un technicien à l\'intervention.')
     instant = maintenant()
     ot.debut = ot.debut or instant
     if ot.arret_debut is None and ot.arret_prevu_debut is not None:
         ot.arret_debut = instant                      # l'arrêt négocié commence avec l'intervention
     ot.statut = 'EN_COURS'
     ot.save()
-    journaliser(user, ot, 'Début de l\'intervention', str(ot.technicien))
+    journaliser(user, ot, 'Début de l\'intervention', intervenant(ot))
     return f'{ot.numero} démarré.'
 
 
@@ -356,7 +363,7 @@ def terminer(ot, user=None, data=None):
     """Fin de l'intervention : temps passés saisis, panne documentée, équipement remis en service."""
     _exiger(ot.statut == 'EN_COURS', 'Seule une intervention en cours se termine.')
     _exiger_equipe(user, 'L\'exécution des ordres de travail')
-    _exiger(ot.temps.exists(), 'Saisissez les temps passés sur l\'intervention.')
+    _exiger(ot.externe or ot.temps.exists(), 'Saisissez les temps passés sur l\'intervention.')
     if ot.correctif():
         _exiger(ot.cause_id and ot.remede.strip(), 'Une panne se documente : indiquez sa cause et le remède apporté.')
     ot.fin = ot.fin or maintenant()
@@ -391,6 +398,8 @@ def cloturer(ot, user=None, data=None):
     plan = ot.plan
     compteur = plan.compteur if plan is not None and plan.sur_compteur() else ot.equipement.compteurs.first()
     _exiger(releve is None or compteur is not None, 'Cet équipement n\'a pas de compteur à relever.')
+    from .contrats import receptionner
+    receptionner(ot, user)                            # RG-10.3 : la clôture d'un OT externalisé vaut réception
     ot.statut, ot.valide_par, ot.date_cloture = 'CLOTURE', _auteur(user), jour
     ot.save()
     if plan is not None:
@@ -408,6 +417,12 @@ def annuler(ot, user=None, data=None):
     _exiger_responsable(user, 'L\'annulation d\'un ordre de travail')
     motif = ((data or {}).get('motif') or '').strip()
     _exiger(motif, 'Indiquez le motif de l\'annulation.')
+    _exiger(ot.commande is None or ot.commande.statut == 'REFUSEE',
+            f'La prestation est commandée ({ot.commande.numero if ot.commande else ""}) : l\'ordre de travail ne s\'annule plus.')
+    if ot.externe:                                    # la demande de la prestation, pas encore approuvée, est retirée
+        from achats import services as acs
+        for da in ot.demandes_achat.filter(statut='SOUMISE'):
+            acs.refuser_demande(da, user, {'motif': f'{ot.numero} annulé : {motif}'})
     ot.statut = 'ANNULE'
     ot.save()
     if ot.plan is not None:

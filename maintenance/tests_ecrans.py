@@ -16,8 +16,10 @@ from django.utils import timezone
 from achats.models import DemandeAchat
 from core.models import Article, CentreCout, Tiers, Usine
 from maintenance import indicateurs as ind
-from maintenance.models import (DemandeIntervention, Equipement, OrdreTravail, PieceCritique, PlanPreventif, Releve, Technicien,
-                                TempsPasse, TypeMaintenance)
+from compta.models import FactureFournisseur
+from core.templatetags.kode import fcfa
+from maintenance.models import (ContratMaintenance, DemandeIntervention, Equipement, OrdreTravail, PieceCritique, PlanPreventif, Releve,
+                                Technicien, TempsPasse, TypeMaintenance)
 
 
 class Demo(TestCase):
@@ -213,8 +215,8 @@ class Etats(Demo):
         fiabilite = self.client.get(f'/maintenance/fiabilite/?du={debut:%Y-%m-%d}&au={self.aujourd_hui:%Y-%m-%d}')
         sechoir = next(l for l in fiabilite.context['lignes'] if l['equipement'].code == 'SECH-01')
         self.assertEqual(sechoir['pannes'], 2)                            # le brûleur et le ventilateur
-        self.assertEqual([c['cause'].code for c in fiabilite.context['causes']][:2], ['THERMIQUE', 'USURE'] if
-                         fiabilite.context['causes'][0]['cause'].code == 'THERMIQUE' else ['USURE', 'THERMIQUE'])
+        causes = [c['cause'].code for c in fiabilite.context['causes']]
+        self.assertEqual((causes[0], 'USURE' in causes), ('THERMIQUE', True))   # les brûleurs des deux séchoirs, puis le ventilateur
         usine2 = Usine.objects.get(code='U02')
         site = self.client.get(f'/maintenance/fiabilite/?usine={usine2.pk}')
         self.assertEqual((site.context['usine'], site.context['lignes']), (usine2, []))       # le parc est à l'usine 1
@@ -236,18 +238,165 @@ class Etats(Demo):
         self.assertEqual(self.client.post('/maintenance/pieces/', {'piece': roulement.pk}).status_code, 403)
 
 
+class SousTraitance(Demo):
+    """Écran 10.6 et RG-10.3 — Thermo Services entretient la ligne de séchage à l'intervention (une visite est à commander,
+    la vanne gaz du séchoir 2 a été remplacée et sa facture dépasse le tarif) ; Énergie Services entretient le groupe
+    électrogène au forfait ; le rebobinage du moteur de la presse attend l'appel d'offres."""
+
+    def contrat(self, prestataire):
+        return ContratMaintenance.objects.get(prestataire__nom__startswith=prestataire)
+
+    def test_le_responsable_prepare_le_contrat_que_la_direction_signe(self):
+        ligne = self.equipement('LH1')
+        self.connecter('maintenance')
+        formulaire = self.client.get('/e/contrats-maintenance/nouveau/').context['form']
+        self.assertEqual(({t.type for t in formulaire.fields['prestataire'].queryset}, {a.type_achat for a in formulaire.fields['article'].queryset},
+                          {t.famille for t in formulaire.fields['type_visites'].queryset}),
+                         ({'FRAIS_GENERAUX'}, {'SERVICE'}, {'PREVENTIF', 'REGLEMENTAIRE'}))
+        self.client.post('/e/contrats-maintenance/nouveau/', {
+            'prestataire': Tiers.objects.get(nom='Thermo Services CI').pk, 'objet': 'Maintenance de la ligne de granulation',
+            'equipement': ligne.pk, 'date_debut': f'{self.aujourd_hui:%Y-%m-%d}', 'date_fin': f'{self.aujourd_hui + timedelta(days=365):%Y-%m-%d}',
+            'type': 'INTERVENTION', 'article': Article.objects.get(code='PREST-SECH').pk, 'prix_intervention': '380000'})
+        contrat = ContratMaintenance.objects.get(equipement=ligne)
+        self.assertEqual((contrat.statut, contrat.tarif()), ('BROUILLON', '380 000 FCFA par intervention'))
+        page = self.client.get(f'/e/contrats-maintenance/{contrat.pk}/')
+        self.assertNotContains(page, '/action/signer/')                   # la signature revient à la direction
+        self.assertEqual(self.client.post(f'/e/contrats-maintenance/{contrat.pk}/action/signer/').status_code, 403)
+        self.connecter('dg')
+        _, message = self.poster(f'/e/contrats-maintenance/{contrat.pk}/action/signer/')
+        contrat.refresh_from_db()
+        self.assertEqual((contrat.statut, contrat.signe_par.username), ('ACTIF', 'dg'))
+        self.assertIn('signé', message)
+        self.assertEqual(self.client.post(f'/e/contrats-maintenance/{contrat.pk}/modifier/').status_code, 403)
+        self.connecter('technicien')
+        self.assertEqual(self.codes(f'/e/contrats-maintenance/{contrat.pk}/', '/e/contrats-maintenance/nouveau/'), [200, 403])
+
+    def test_l_ot_se_confie_au_prestataire_du_contrat_depuis_sa_fiche(self):
+        ot = OrdreTravail.objects.create(equipement=self.equipement('SECH-01'), type=TypeMaintenance.objects.get(code='CORRECTIVE'),
+                                         description='Brûleur : flamme instable', date_prevue=self.aujourd_hui + timedelta(days=3))
+        self.connecter('maintenance')
+        page = self.client.get(f'/e/ordres-travail/{ot.pk}/')
+        confier = next(a for a in page.context['actions'] if a.code == 'externaliser')
+        choix = {nom: [libelle for _, libelle in valeurs] for nom, _, valeurs, _ in confier.champs}
+        self.assertEqual([l.split(' — ')[1] for l in choix['contrat']], ['Énergie Services Côte d\'Ivoire', 'Thermo Services CI'])
+        self.assertIn('PREST-BOB — Rebobinage de moteur électrique', choix['article'])
+        self.assertIn('Électro Bobinage Abidjan', choix['prestataire'])
+        _, message = self.poster(f'/e/ordres-travail/{ot.pk}/action/externaliser/', {'contrat': self.contrat('Thermo').pk})
+        ot.refresh_from_db()
+        self.assertIn('pré-remplie', message)
+        self.assertEqual((ot.externe, ot.prestataire.nom, ot.demandes_achat.get().statut), (True, 'Thermo Services CI', 'SOUMISE'))
+        page = self.client.get(f'/e/ordres-travail/{ot.pk}/')
+        self.assertContains(page, 'Sous-traitance')
+        self.assertNotIn('externaliser', [a.code for a in page.context['actions']])
+        self.connecter('technicien')
+        self.assertEqual(self.client.post(f'/e/ordres-travail/{ot.pk}/action/externaliser/', {}).status_code, 403)
+
+    def test_la_cloture_a_receptionne_la_prestation_que_le_magasin_ne_receptionne_pas(self):
+        vanne = OrdreTravail.objects.get(equipement__code='SECH-02', externe=True)
+        reception = vanne.commande.receptions.get()
+        self.assertEqual((vanne.statut, reception.type, reception.statut, reception.date), ('CLOTURE', 'TRAVAUX', 'VALIDEE', vanne.date_cloture))
+        self.assertEqual(vanne.cout_sous_traitance(), 450000)            # l'écart de la facture n'est pas encore validé
+        visite = self.contrat('Thermo')
+        self.connecter('achats')
+        _, message = self.poster(f'/e/contrats-maintenance/{visite.pk}/action/commander/')
+        self.assertIn('sa validation crée l\'ordre de travail', message)
+        commande = visite.commandes.get(statut='SOUMISE')
+        self.connecter('dg')
+        self.poster(f'/e/commandes-achat/{commande.pk}/action/valider/')
+        ot = OrdreTravail.objects.get(commande=commande)
+        self.assertEqual((ot.origine, ot.statut, ot.date_prevue, ot.equipement.code), ('CONTRAT', 'PLANIFIE', self.aujourd_hui + timedelta(days=10), 'LS1'))
+        self.connecter('maintenance')                                     # la visite porte sur toute la ligne du contrat
+        formulaire = self.client.get(f'/e/ordres-travail/{ot.pk}/modifier/').context['form']
+        self.assertIn('LS1', {e.code for e in formulaire.fields['equipement'].queryset})
+        self.client.post(f'/e/ordres-travail/{ot.pk}/modifier/', {**{k: v for k, v in formulaire.initial.items() if v is not None},
+                                                                 'equipement': ot.equipement_id, 'type': ot.type_id,
+                                                                 'date_prevue': f'{ot.date_prevue:%Y-%m-%d}', 'duree_estimee': '5'})
+        ot.refresh_from_db()
+        self.assertEqual((ot.equipement.code, ot.duree_estimee), ('LS1', 5))
+        travaux = commande.receptions.get()
+        self.connecter('magasinier')
+        page = self.client.get(f'/e/receptions/{travaux.pk}/')
+        self.assertNotIn('valider', [a.code for a in page.context['actions']])
+        self.assertContains(page, ot.numero)                              # la clôture de l'OT la réceptionnera
+        self.assertEqual(self.client.post(f'/e/receptions/{travaux.pk}/action/valider/').status_code, 403)
+        self.assertEqual(self.client.post(f'/e/receptions/{travaux.pk}/lignes/lignes/{travaux.lignes.get().pk}/modifier/',
+                                          {'quantite_recue': '0'}).status_code, 403)
+        travaux.refresh_from_db()
+        self.assertEqual(travaux.statut, 'A_RECEVOIR')
+
+    def test_la_facture_bloquee_attend_le_responsable_maintenance(self):
+        facture = FactureFournisseur.objects.get(statut='EN_CONTROLE', fournisseur__nom='Thermo Services CI')
+        self.connecter('dg')
+        page = self.client.get(f'/e/factures-fournisseurs/{facture.pk}/')
+        self.assertNotIn('accepter', [a.code for a in page.context['actions']])      # pas à la direction : RG-10.3
+        self.assertContains(page, 'Écart à valider par le responsable maintenance')
+        self.assertEqual(self.client.post(f'/e/factures-fournisseurs/{facture.pk}/action/accepter/', {'motif': 'Accord'}).status_code, 403)
+        autre = FactureFournisseur.objects.exclude(pk=facture.pk).filter(statut='BROUILLON').first()
+        self.connecter('compta')
+        self.assertEqual(self.codes('/maintenance/factures/'), [200])
+        self.assertEqual(self.client.post('/maintenance/factures/', {'facture': facture.pk, 'motif': 'Accord'}).status_code, 403)
+        self.assertContains(self.client.get('/maintenance/factures/'), f'href="/e/factures-fournisseurs/{facture.pk}/"')
+        self.connecter('maintenance')
+        page = self.client.get('/maintenance/factures/')
+        self.assertEqual(page.context['s']['bloquees'], [facture])
+        self.assertNotContains(page, '/e/factures-fournisseurs/')          # il ne les ouvre pas : le détail est ici
+        self.assertNotContains(page, '/e/commandes-achat/')
+        self.assertContains(page, 'Intervention de maintenance sur séchoir')
+        self.assertContains(page, f'Attendu : {fcfa(450000)}')            # la ligne : commandé × reçu, face au facturé
+        ligne = next(l for l in page.context['s']['interventions'] if l['ot'].equipement.code == 'SECH-02')
+        self.assertEqual((ligne['engage'], ligne['facture_ht'], ligne['ecart'], ligne['etape']),
+                         (450000, 495000, 45000, 'Facture bloquée : écart à valider'))
+        self.assertContains(page, 'Valider l\'écart')
+        _, message = self.poster('/maintenance/factures/', {'facture': facture.pk, 'motif': ''})
+        self.assertIn('justifie', message)
+        _, message = self.poster('/maintenance/factures/', {'facture': facture.pk, 'motif': 'Joint de vanne remplacé en plus, accord donné'})
+        facture.refresh_from_db()
+        self.assertEqual(facture.statut, 'VALIDEE')
+        self.assertIn('comptabilisée', message)
+        self.assertEqual(OrdreTravail.objects.get(equipement__code='SECH-02', externe=True).cout_sous_traitance(), 495000)
+        self.assertEqual(self.taches().get('Factures de maintenance bloquées par un écart'), None)
+        self.connecter('technicien')
+        self.assertEqual(self.codes('/maintenance/factures/'), [403])
+        if autre is not None:
+            self.connecter('dg')
+            self.assertEqual(self.codes(f'/e/factures-fournisseurs/{autre.pk}/'), [200])
+
+    def test_le_forfait_se_facture_chaque_mois_avec_ses_ot_pour_justificatifs(self):
+        forfait = self.contrat('Énergie')
+        mois_dernier = (self.aujourd_hui.replace(day=1) - timedelta(days=1)).replace(day=1)
+        self.connecter('maintenance')
+        page = self.client.get(f'/maintenance/factures/?du={mois_dernier:%Y-%m-%d}&au={self.aujourd_hui:%Y-%m-%d}')
+        ligne, = page.context['s']['forfaits']
+        self.assertEqual(([f.statut for f in ligne['factures']], [ot.equipement.code for ot in ligne['ordres']]), (['VALIDEE'], ['GE-01']))
+        self.assertNotContains(self.client.get(f'/e/contrats-maintenance/{forfait.pk}/'), '/action/facturer/')
+        self.connecter('compta')
+        _, message = self.poster(f'/e/contrats-maintenance/{forfait.pk}/action/facturer/', {
+            'reference': f'ES-{self.aujourd_hui:%Y%m}', 'date': f'{self.aujourd_hui:%Y-%m-%d}', 'periode': f'{self.aujourd_hui:%Y-%m}',
+            'montant': '300000'})
+        self.assertIn(f'{self.aujourd_hui:%m/%Y}', message)
+        facture = FactureFournisseur.objects.get(reference=f'ES-{self.aujourd_hui:%Y%m}')
+        self.assertEqual((facture.statut, facture.lignes.get().origine()), ('BROUILLON', f'Forfait {forfait.numero} — {self.aujourd_hui:%m/%Y}'))
+        _, message = self.poster(f'/e/contrats-maintenance/{forfait.pk}/action/facturer/', {
+            'reference': 'ES-BIS', 'date': f'{self.aujourd_hui:%Y-%m-%d}', 'periode': f'{self.aujourd_hui:%Y-%m}', 'montant': '300000'})
+        self.assertIn('déjà facturée', message)
+        self.connecter('maintenance')
+        self.assertEqual(self.client.post(f'/e/contrats-maintenance/{forfait.pk}/action/facturer/', {}).status_code, 403)
+
+
 class Profils(Demo):
 
     def test_le_menu_et_l_accueil_suivent_le_profil(self):
         self.connecter('maintenance')
         self.assertEqual(self.menu('Maintenance'), [
-            'Coûts de maintenance', 'Demandes d\'intervention', 'Fiabilité des équipements', 'Ordres de travail', 'Parc d\'équipements',
-            'Pièces critiques et réapprovisionnement', 'Plan de charge', 'Plans de maintenance préventive'])
+            'Contrats de maintenance', 'Coûts de maintenance', 'Demandes d\'intervention', 'Factures de maintenance',
+            'Fiabilité des équipements', 'Ordres de travail', 'Parc d\'équipements', 'Pièces critiques et réapprovisionnement',
+            'Plan de charge', 'Plans de maintenance préventive'])
         self.assertIn('Pièces critiques', self.menu('Paramétrage'))
         maintenance = {l for l, _, _ in ind.taches(User.objects.get(username='maintenance'))}
-        self.assertEqual({l: n for l, n in self.taches().items() if l in maintenance}, {'Demandes d\'intervention à qualifier': 1, 'Ordres de travail à planifier': 2,
-                                         'Ordres de travail en attente de pièce': 1, 'Ordres de travail terminés à clôturer': 1,
-                                         'Pièces critiques à réapprovisionner': 1, 'Ordres de travail à exécuter': 1})
+        self.assertEqual({l: n for l, n in self.taches().items() if l in maintenance}, {
+            'Demandes d\'intervention à qualifier': 1, 'Ordres de travail à planifier': 3, 'Ordres de travail en attente de pièce': 1,
+            'Ordres de travail terminés à clôturer': 1, 'Pièces critiques à réapprovisionner': 1, 'Ordres de travail à exécuter': 1,
+            'Factures de maintenance bloquées par un écart': 1})
         self.assertEqual(self.codes('/e/types-maintenance/', '/e/causes-defaillance/', '/e/techniciens/'), [200, 200, 200])
         self.connecter('technicien')
         self.assertEqual(self.taches().get('Ordres de travail à exécuter'), 1)
@@ -255,7 +404,12 @@ class Profils(Demo):
         self.connecter('production')
         self.assertEqual(self.menu('Maintenance'), ['Demandes d\'intervention', 'Ordres de travail', 'Parc d\'équipements', 'Plan de charge'])
         self.connecter('compta')
-        self.assertEqual(self.menu('Maintenance'), ['Coûts de maintenance', 'Ordres de travail', 'Parc d\'équipements'])
+        self.assertEqual(self.menu('Maintenance'), ['Contrats de maintenance', 'Coûts de maintenance', 'Factures de maintenance',
+                                                    'Ordres de travail', 'Parc d\'équipements'])
+        self.connecter('achats')
+        self.assertEqual(self.taches().get('Visites contractuelles à commander'), 1)
+        self.assertEqual(self.menu('Maintenance'), ['Contrats de maintenance', 'Factures de maintenance',
+                                                    'Pièces critiques et réapprovisionnement'])
         self.connecter('rh')
         self.assertEqual(self.menu('Maintenance'), [])
 

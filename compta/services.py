@@ -125,6 +125,9 @@ def _comptabiliser_facture(f):
             lignes.append((actif, None, montant, 0))
             immobilisees.append((l, actif, montant))
             continue
+        if l.contrat_maintenance_id:                          # forfait de maintenance : la charge de sa période (§ 10.6)
+            lignes.append((l.compte, None, montant, 0, {'centre_cout': l.centre_cout, 'quantite': l.quantite, 'taux_tva': f.taux_tva}))
+            continue
         if l.quantite_attendue is None:                       # ligne libre : charge directe
             # Sur un compte d'attente, elle solde des frais d'approche reçus (dossier d'import).
             axes = {'centre_cout': l.centre_cout, 'quantite': l.quantite, 'taux_tva': f.taux_tva}

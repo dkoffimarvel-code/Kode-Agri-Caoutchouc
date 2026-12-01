@@ -123,6 +123,11 @@ class Commandes(Ressource):
         form.fields['entrepot'].queryset = Entrepot.objects.filter(type='MAGASIN')
 
 
+def _prestation_maintenance(reception):
+    """Bon de réception des travaux d'un ordre de travail externalisé : c'est la clôture de l'OT qui le valide (RG-10.3)."""
+    return reception.type == 'TRAVAUX' and reception.commande.ordres_travail.exists()
+
+
 @enregistrer
 class Receptions(Ressource):
     modele = Reception
@@ -152,6 +157,18 @@ class Receptions(Ressource):
 
     def modifiable(self, obj):
         return obj.statut == 'A_RECEVOIR'
+
+    def autorise(self, action, obj, user):
+        return not (action.code == 'valider' and _prestation_maintenance(obj))
+
+    def lignes_modifiables(self, lignes, obj, user):
+        return not _prestation_maintenance(obj)
+
+    def liens(self, obj):
+        if obj.statut == 'A_RECEVOIR' and _prestation_maintenance(obj):
+            ot = obj.commande.ordres_travail.first()
+            return [(f'Réceptionné à la clôture de l\'ordre de travail {ot.numero}', reverse('detail', args=['ordres-travail', ot.pk]))]
+        return []
 
 
 @enregistrer

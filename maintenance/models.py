@@ -34,6 +34,14 @@ def quantite(valeur):
     return signe + ' '.join([entier] + groupes) + (f',{decimales}' if decimales else '')
 
 
+def montant_recu(ligne_reception):
+    """Une prestation reçue (FCFA HT) : ce que ses factures validées en disent, sinon le prix de la commande."""
+    factures = [lf for lf in ligne_reception.factures.select_related('facture') if lf.facture.statut not in ('BROUILLON', 'EN_CONTROLE')]
+    if factures:
+        return sum(((lf.montant() * lf.facture.taux_change).quantize(Decimal('1')) for lf in factures), ZERO)
+    return ligne_reception.valeur().quantize(Decimal('1'))
+
+
 def ajouter_mois(jour, n):
     import calendar
     mois = jour.month - 1 + n
@@ -378,6 +386,93 @@ class PiecePlan(models.Model):
         ordering = ['id']
 
 
+# ---------------------------------------------------------------- Contrat de maintenance (§ 10.6)
+
+class ContratMaintenance(Document):
+    """Écran 10.6 — contrat d'un prestataire externe (un fournisseur du module 2) : périmètre dans le parc, périodicité des
+    visites, coût forfaitaire ou à l'intervention. Signé par la direction, il vaut approbation des commandes qu'il encadre."""
+    SOUCHE = 'CTM'
+    TYPES = [('INTERVENTION', 'À l\'intervention'), ('FORFAIT', 'Forfaitaire')]
+    FACTURATIONS = [('MENSUELLE', 'Mensuelle'), ('TRIMESTRIELLE', 'Trimestrielle'), ('ANNUELLE', 'Annuelle')]
+    STATUTS = [('BROUILLON', 'En préparation'), ('ACTIF', 'En vigueur'), ('CLOS', 'Clos')]
+    prestataire = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='contrats_maintenance', verbose_name='Prestataire',
+                                    limit_choices_to={'type': 'FRAIS_GENERAUX', 'actif': True})
+    objet = models.CharField('Objet', max_length=200)
+    equipement = models.ForeignKey(Equipement, on_delete=models.PROTECT, related_name='contrats', verbose_name='Périmètre',
+                                   limit_choices_to={'actif': True},
+                                   help_text='L\'équipement couvert, avec tout ce qui s\'y rattache (une ligne couvre ses machines).')
+    type = models.CharField('Coût', max_length=12, choices=TYPES, default='INTERVENTION')
+    date_debut = models.DateField('Début')
+    date_fin = models.DateField('Fin')
+    article = models.ForeignKey(Article, on_delete=models.PROTECT, related_name='+', verbose_name='Prestation',
+                                limit_choices_to={'type_achat': 'SERVICE'},
+                                help_text='Article de service commandé et facturé (son compte de charge, son centre de coûts).')
+    prix_intervention = models.DecimalField('Prix d\'une intervention (FCFA HT)', max_digits=14, decimal_places=2, null=True, blank=True)
+    montant_forfait = models.DecimalField('Forfait par période (FCFA HT)', max_digits=14, decimal_places=2, null=True, blank=True)
+    facturation = models.CharField('Facturation du forfait', max_length=13, choices=FACTURATIONS, blank=True)
+    periodicite_visites = models.PositiveSmallIntegerField('Visites : tous les', null=True, blank=True)
+    unite_visites = models.CharField('Unité', max_length=8, choices=PlanPreventif.UNITES, blank=True)
+    prochaine_visite = models.DateField('Prochaine visite', null=True, blank=True)
+    type_visites = models.ForeignKey(TypeMaintenance, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                     verbose_name='Nature des visites', limit_choices_to={'famille__in': ('PREVENTIF', 'REGLEMENTAIRE'), 'actif': True},
+                                     help_text='Vide : préventive systématique.')
+    statut = models.CharField('Statut', max_length=9, choices=STATUTS, default='BROUILLON', editable=False)
+    signe_par = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+', editable=False,
+                                  verbose_name='Signé par')
+    date_signature = models.DateField('Signé le', null=True, editable=False)
+
+    class Meta:
+        verbose_name = 'Contrat de maintenance'
+        verbose_name_plural = 'Contrats de maintenance'
+        ordering = ['-date_debut', '-id']
+
+    def __str__(self):
+        return f'{self.numero} — {self.prestataire.nom}' if self.prestataire_id else self.numero
+
+    def date_numerotation(self):
+        return self.date_debut
+
+    def clean(self):
+        erreurs = {}
+        if self.date_debut and self.date_fin and self.date_fin < self.date_debut:
+            erreurs['date_fin'] = 'Le contrat se termine après son début.'
+        if self.article_id and self.article.type_achat != 'SERVICE':
+            erreurs['article'] = 'La prestation est un article de service.'
+        if self.type == 'INTERVENTION' and not self.prix_intervention:
+            erreurs['prix_intervention'] = 'Indiquez le prix d\'une intervention.'
+        if self.type == 'FORFAIT':
+            if not self.montant_forfait:
+                erreurs['montant_forfait'] = 'Indiquez le montant du forfait.'
+            if not self.facturation:
+                erreurs['facturation'] = 'Indiquez la périodicité de facturation du forfait.'
+        if self.periodicite_visites or self.prochaine_visite:
+            if not (self.periodicite_visites and self.unite_visites):
+                erreurs['periodicite_visites'] = 'Indiquez la périodicité des visites.'
+            if not self.prochaine_visite:
+                erreurs['prochaine_visite'] = 'Indiquez la date de la première visite.'
+        if erreurs:
+            raise ValidationError(erreurs)
+
+    def en_vigueur(self, jour):
+        return self.statut == 'ACTIF' and self.date_debut <= jour <= self.date_fin
+
+    def couvre(self, equipement, jour=None):
+        """Le contrat en vigueur couvre l'équipement et tout ce qui s'y rattache."""
+        from .services import aujourd_hui
+        return self.en_vigueur(jour or aujourd_hui()) and equipement.pk in self.equipement.ids_descendants()
+
+    def visite_suivante(self, jour):
+        if self.unite_visites == 'MOIS':
+            return ajouter_mois(jour, self.periodicite_visites)
+        return jour + timedelta(days=self.periodicite_visites * (7 if self.unite_visites == 'SEMAINES' else 1))
+
+    def tarif(self):
+        if self.type == 'FORFAIT':
+            return f'{quantite(self.montant_forfait)} FCFA {self.get_facturation_display().lower()}' if self.montant_forfait else '—'
+        return f'{quantite(self.prix_intervention)} FCFA par intervention' if self.prix_intervention else '—'
+    tarif.short_description = 'Tarif'
+
+
 # ---------------------------------------------------------------- Demande d'intervention (§ 10.5)
 
 class DemandeIntervention(Document):
@@ -422,7 +517,8 @@ class OrdreTravail(Document):
                ('ATTENTE_PIECE', 'En attente de pièce'), ('TERMINE', 'Terminé — à clôturer'), ('CLOTURE', 'Clôturé'),
                ('ANNULE', 'Annulé')]
     OUVERTS = ('A_PLANIFIER', 'PLANIFIE', 'EN_COURS', 'ATTENTE_PIECE', 'TERMINE')
-    ORIGINES = [('PLAN', 'Plan préventif'), ('DEMANDE', 'Demande d\'intervention'), ('MANUEL', 'Saisie directe')]
+    ORIGINES = [('PLAN', 'Plan préventif'), ('DEMANDE', 'Demande d\'intervention'), ('MANUEL', 'Saisie directe'),
+                ('CONTRAT', 'Visite contractuelle')]
     date = models.DateField('Créé le', default=timezone.localdate, editable=False)
     equipement = models.ForeignKey(Equipement, on_delete=models.PROTECT, related_name='ordres', verbose_name='Équipement',
                                    limit_choices_to={'actif': True}, help_text='Machine ou sous-ensemble concerné.')
@@ -452,6 +548,14 @@ class OrdreTravail(Document):
                               limit_choices_to={'actif': True}, verbose_name='Cause')
     remede = models.TextField('Remède apporté', blank=True)
     observations = models.TextField('Observations', blank=True)
+    # Sous-traitance (§ 10.6)
+    externe = models.BooleanField('Confié à un prestataire', default=False, editable=False)
+    contrat = models.ForeignKey(ContratMaintenance, null=True, blank=True, on_delete=models.PROTECT, related_name='ordres', editable=False,
+                                verbose_name='Contrat de maintenance')
+    prestataire = models.ForeignKey(Tiers, null=True, blank=True, on_delete=models.PROTECT, related_name='ordres_travail', editable=False,
+                                    verbose_name='Prestataire')
+    commande = models.ForeignKey('achats.CommandeAchat', null=True, blank=True, on_delete=models.PROTECT, related_name='ordres_travail',
+                                 editable=False, verbose_name='Commande de la prestation')
     # Clôture
     statut = models.CharField('Statut', max_length=13, choices=STATUTS, default='A_PLANIFIER', editable=False)
     reprise = models.CharField('Statut à la reprise', max_length=13, blank=True, editable=False)
@@ -502,8 +606,19 @@ class OrdreTravail(Document):
         return LigneSortie.objects.filter(sortie__ordre_travail=self, sortie__statut='VALIDE').aggregate(t=Sum('valeur'))['t'] or ZERO
     cout_pieces.short_description = 'Pièces (FCFA)'
 
+    def cout_sous_traitance(self):
+        """La prestation reçue à la clôture de l'OT (RG-10.3) : au montant facturé une fois la facture validée, au prix de la
+        commande jusque-là. Un forfait se facture par période, au contrat, pas à l'OT."""
+        from achats.models import LigneReception
+        if self.commande_id is None:
+            return ZERO
+        lignes = LigneReception.objects.filter(reception__commande_id=self.commande_id, reception__type='TRAVAUX',
+                                               reception__statut='VALIDEE')
+        return sum((montant_recu(lr) for lr in lignes.select_related('ligne__commande')), ZERO)
+    cout_sous_traitance.short_description = 'Sous-traitance (FCFA)'
+
     def cout_total(self):
-        return self.cout_main_oeuvre() + self.cout_pieces()
+        return self.cout_main_oeuvre() + self.cout_pieces() + self.cout_sous_traitance()
     cout_total.short_description = 'Coût total (FCFA)'
 
 

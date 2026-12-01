@@ -15,11 +15,11 @@ planteur au conteneur embarqué et à sa traduction comptable :
 | Module 7 — Ressources humaines | Fiche employé et contrats de travail avec avenants (poste, site, compte analytique, horaire théorique, rémunération, période d'essai), pointage dans KODE, à une borne en mode kiosque ou reçu d'un logiciel de pointage par une interface (API), feuilles de pointage rapprochées de l'horaire théorique (retards, départs anticipés, heures supplémentaires, oublis), arbitrage des anomalies, contrôle puis validation avant la paie, types de congé, de permission et d'absence paramétrables, acquisition mensuelle et soldes de congés, demandes avec leur circuit de validation (responsable hiérarchique puis service RH), barème de maintien du salaire en maladie, calendrier des jours fériés, calendrier de présence, registre des absences, espace personnel du collaborateur ; **paie** : rubriques de gain, de retenue et de charge patronale dont le calcul (montant fixe, pourcentage d'une base plafonnée, formule) vit dans des versions datées, structures de paie au mois et à l'heure, cotisations CNPS et barème de l'ITS paramétrables, éléments individuels et acomptes, paie du mois calculée par le service RH, soumise puis validée par la direction, comptabilisée avec son imputation analytique et payée, bulletin imprimable, journal de paie, déclarations sociales et fiscale, masse salariale ; **missions** : ordre de mission, barème des indemnités, approbation hiérarchique, avance, décompte au retour avec les notes de frais rattachées, régularisation par la trésorerie ou par la paie, suivi des avances et coût des missions ; **recrutement** : demande de personnel et son circuit d'approbation, ouverture du poste, pipeline des candidatures par étapes paramétrables avec évaluations partagées, proposition et décision d'embauche bornée par la période d'essai de la catégorie, création de la fiche employé et du contrat sans ressaisie, suivi de la prise de fonction (déclaration CNPS, visite médicale, certificat d'aptitude) ; **formation et carrière** : plan de formation, sessions, séances et présences, résultats et mise à jour des compétences, référentiel et matrice des compétences, entretiens de carrière et leur calendrier, contributions et financements du FDFP |
 | Module 8 — Comptabilité et finance | Écritures automatiques dont le journal et les comptes se paramètrent tous (règles de comptabilisation, positions fiscales, compte de tiers par fiche), compte d'attente « biens reçus non facturés », facture fournisseur sur réception avec rapprochement à trois niveaux, factures clients de vente locale avec TVA collectée, règlements et encaissements avec écarts de change, comptes de caisse et de banque, rapprochement bancaire avec un format de relevé par banque, planning de trésorerie mensuel et hebdomadaire, position de change, régularisations avec extourne automatique, abonnements, charges à répartir, provisions, verrou de période, balance générale, grand livre, balance âgée clients |
 | Module 9 — Contrôle de gestion | Journal analytique alimenté par tous les modules (activité, grade, campagne, site, zone de collecte), routine d'import et réconciliation avec la comptabilité générale, correction des affectations, unités d'œuvre et répartition mensuelle des charges indirectes par compte général, cascade du coût de revient FOB et du coût complet, compte de résultat de gestion (mois, cumul, budget, exercice précédent), reporting des coûts par grade, site et zone, coûts standards et écarts, budget en deux couches (maquette depuis les réalisés, import Excel, validation en deux temps, verrouillage, révisions), suivi budget / réalisé avec écarts sur quantité et sur prix, bons à budgétiser CAPEX, indicateurs clés et alertes, tableau de trésorerie glissant sur treize semaines, business plan et scénarios |
-| Module 10 — Maintenance des engins et des machines | Parc d'équipements en arborescence (site, atelier, ligne, machine, sous-ensemble) rattaché aux postes de charge de la production et aux immobilisations, compteurs et relevés, cinq types de maintenance paramétrables, plans préventifs à date ou sur compteur qui génèrent leurs ordres de travail, demandes d'intervention qualifiées par le responsable maintenance (traitement en urgence d'un équipement critique à l'arrêt), ordre de travail planifié (technicien, pièces réservées, arrêt négocié avec la production), exécuté (temps passés, pièces sorties du magasin, cause et remède) puis clôturé, demande d'achat et attente de pièce, coûts par équipement, atelier, site et période, disponibilité, MTBF, MTTR et part du préventif, causes récurrentes, plan de charge, pièces critiques et réapprovisionnement, arbitrage réparer ou remplacer |
+| Module 10 — Maintenance des engins et des machines | Parc d'équipements en arborescence (site, atelier, ligne, machine, sous-ensemble) rattaché aux postes de charge de la production et aux immobilisations, compteurs et relevés, cinq types de maintenance paramétrables, plans préventifs à date ou sur compteur qui génèrent leurs ordres de travail, demandes d'intervention qualifiées par le responsable maintenance (traitement en urgence d'un équipement critique à l'arrêt), ordre de travail planifié (technicien, pièces réservées, arrêt négocié avec la production), exécuté (temps passés, pièces sorties du magasin, cause et remède) puis clôturé, demande d'achat et attente de pièce, coûts par équipement, atelier, site et période, disponibilité, MTBF, MTTR et part du préventif, causes récurrentes, plan de charge, pièces critiques et réapprovisionnement, arbitrage réparer ou remplacer ; **sous-traitance** : contrats de maintenance (périmètre, durée, coût forfaitaire ou à l'intervention, visites périodiques) signés par la direction, ordre de travail confié à un prestataire par l'un des trois circuits d'achat (demande pré-remplie au tarif du contrat convertie en commande à son approbation, appel d'offres sans contrat, commande de la visite contractuelle qui crée l'OT), clôture de l'OT qui vaut réception de la prestation, facture rapprochée de la commande et bloquée au-delà de la tolérance jusqu'à la validation du responsable maintenance, forfait facturé par période avec les OT pour justificatifs, suivi des factures et coût de sous-traitance par équipement |
 
-Restent à développer : le module 11 (parc automobile) et, dans le module 10, les contrats de maintenance et la
-sous-traitance (deuxième livraison). Dans le module 9, la paie, les missions et les pièces consommées par la maintenance
-alimentent le journal analytique ; le parc automobile le fera à son arrivée, par le même mécanisme.
+Reste à développer : le module 11 (parc automobile). Dans le module 9, la paie, les missions, les pièces consommées et
+les prestations reçues par la maintenance alimentent le journal analytique ; le parc automobile le fera à son arrivée, par
+le même mécanisme.
 
 ## Démarrage
 
@@ -83,7 +83,12 @@ ventilateur du séchoir réparé avec deux roulements sortis du magasin. En cour
 l'arrêt, le joint de porte du brûleur attend sa pièce (demande d'achat émise), la pose d'un détecteur de métaux sur le
 shredder est à clôturer, une panne de la crêpeuse 3 signalée par `production` est à qualifier. Le relevé du groupe
 électrogène a franchi le seuil de sa vidange ; deux plans à date ont généré leur ordre de travail, dont le graissage du
-séchoir, planifié avec son arrêt négocié.
+séchoir, planifié avec son arrêt négocié. Côté prestataires : Thermo Services CI entretient la ligne de séchage sous un
+contrat à l'intervention signé par `dg` — sa visite trimestrielle est à commander par `achats`, et la vanne gaz du séchoir 2,
+remplacée sous contrat et clôturée ce matin, a une facture 10 % au-dessus du tarif qui attend le responsable maintenance ;
+Énergie Services entretient le groupe électrogène au forfait mensuel (facture du mois dernier comptabilisée, dépannage du
+démarreur pour justificatif, vidange à venir confiée au prestataire) ; le rebobinage du moteur de la presse attend
+l'appel d'offres des achats.
 
 Sans `--demo`, seule la base de paramétrage est créée (souches, articles, comptes, grille des grades…).
 En production : définir `KODE_SECRET_KEY`, `KODE_DEBUG=0`, `KODE_HOSTS` et les variables `KODE_DB_*` (PostgreSQL).
@@ -142,8 +147,9 @@ collaborateur reçoit l'entretien de son échéance la plus proche, sans rattrap
 
 À l'arrivée de la maintenance (module 10), `initialiser` crée les cinq types de maintenance, neuf causes de
 défaillance, les rôles « Maintenance » (techniciens) et « Responsable maintenance » et les souches des demandes
-d'intervention et des ordres de travail. Le parc, les compteurs, les plans préventifs, les techniciens (avec leur coût
-horaire standard) et les pièces critiques se saisissent ensuite. Les ordres de travail préventifs à date se génèrent
+d'intervention, des ordres de travail et des contrats de maintenance. Le parc, les compteurs, les plans préventifs, les
+techniciens (avec leur coût horaire standard), les pièces critiques et les contrats se saisissent ensuite ; une prestation
+s'achète sur un article de service (famille « Maintenance et travaux », compte 624, centre de la maintenance). Les ordres de travail préventifs à date se génèrent
 depuis le plan de charge (bouton du responsable) ou chaque jour par une tâche planifiée :
 
 ```bash
@@ -168,9 +174,11 @@ python manage.py test
   paie : une formule est analysée puis calculée, jamais exécutée comme du code ; `rh/recrutement.py`,
   `rh/carriere.py` — recrutement, formation et suivi de carrière.
 - `maintenance/services.py` — règles du module 10 (relevés et plans préventifs, ordre de travail, pièces, demandes
-  d'intervention) ; `maintenance/indicateurs.py` — coûts, fiabilité, plan de charge et pièces critiques. Le module 2
-  signale chaque réception validée (`achats/signals.py`) : les OT en attente de pièce reprennent sans que les achats
-  connaissent la maintenance.
+  d'intervention) ; `maintenance/contrats.py` — contrats, prestataires et facturation de la sous-traitance (§ 10.6,
+  RG-10.3) ; `maintenance/indicateurs.py` — coûts, fiabilité, plan de charge et pièces critiques. Le module 2 signale
+  ses événements (`achats/signals.py` : demande approuvée, commande créée, commande validée, réception validée) : les OT
+  en attente de pièce reprennent, la prestation d'un contrat se commande et la visite contractuelle crée son OT sans que
+  les achats connaissent la maintenance.
 - `core/fabrique.py` — fabriques de données réservées aux tests.
 
 ### Interface de pointage
@@ -610,7 +618,7 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
 - **Numérotation** : un document antidaté sur une période précédente reprend la suite de sa période (exemple : une
   écriture de décembre passée après l'extourne du 1ᵉʳ janvier), sans jamais réutiliser un numéro.
 
-### Module 10 — Maintenance (première livraison : parc, préventif et ordres de travail)
+### Module 10 — Maintenance des engins et des machines
 
 - **Parc d'équipements** (§ 10.1) : une fiche par équipement — code, désignation, numéro de série, marque, modèle,
   puissance, capacité, année de mise en service, criticité (critique, important, secondaire), centre de coûts (l'axe
@@ -643,9 +651,35 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   coûts de l'équipement, qui porte la charge en comptabilité et en analytique. Une pièce indisponible déclenche une
   demande d'achat soumise au circuit du module 2 et met l'OT en attente ; la réception de la commande le libère
   automatiquement, les plus urgents d'abord.
+- **Contrats de maintenance** (§ 10.6) : prestataire (un fournisseur du module 2), objet, périmètre dans le parc (un
+  équipement et tout ce qui s'y rattache : une ligne couvre ses machines), durée, prestation achetée (un article de
+  service, qui porte son compte de charge et son centre de coûts), coût à l'intervention ou forfait facturé par mois,
+  trimestre ou année, visites périodiques. Préparé par le responsable maintenance, le contrat est signé par la
+  direction : la signature vaut approbation des commandes qu'il encadre. Le contrat signé se joint à sa fiche.
+- **Trois circuits d'achat** : l'OT se confie à un prestataire tant qu'il n'a pas commencé. (1) Sous un contrat à
+  l'intervention qui couvre l'équipement, l'OT émet une demande d'achat pré-remplie avec le prestataire et le tarif du
+  contrat ; son approbation (module 2) la convertit en commande, qui suit ensuite la validation habituelle. Sous un
+  forfait, rien à commander : l'OT est rattaché au prestataire. (2) Sans contrat, la demande d'achat porte la prestation et,
+  le cas échéant, le prestataire pressenti ; approuvée, elle part en appel d'offres, et la commande de l'offre retenue
+  met à jour l'OT avec son fournisseur. (3) À l'approche d'une visite prévue au contrat (quinze jours, le paramètre des
+  plans préventifs), les achats commandent la visite, sans demande d'achat ; la validation de la commande crée l'OT
+  préventif externalisé à la date de la visite, sur le périmètre du contrat (une ligne entière si le contrat la couvre),
+  et annonce la suivante. Chaque document référence le précédent ; un OT
+  externalisé s'exécute sans technicien ni temps internes exigés ; il ne s'annule plus une fois sa prestation commandée
+  (l'annulation retire la demande d'achat encore en attente).
+- **De la commande à la comptabilisation** (RG-10.3) : la clôture de l'OT vaut réception de la prestation — elle valide
+  le bon de réception de travaux de sa commande, à sa date, ce qui constate la charge (compte 624 « Entretien,
+  réparations et maintenance », analytique au centre de coûts de l'équipement) et autorise la facture ; le magasin ne
+  peut plus valider ce bon lui-même. La facture se rapproche de la commande et de la réception (module 8) ; au-delà de la
+  tolérance (paramètre, 2 %), elle est bloquée jusqu'à la validation du responsable maintenance, qui seul accepte
+  l'écart d'une facture de maintenance (la direction le garde pour les autres factures). Le forfait se facture par
+  période, depuis la fiche du contrat, rapproché du montant du contrat ; sa charge va au compte et au centre de la
+  prestation. Les OT clôturés de la période en sont le justificatif.
 - **Coûts et indicateurs** (§ 10.7) : coût de l'OT = main-d'œuvre (heures × coût horaire standard du technicien, figé
-  au jour de la saisie) + pièces sorties ; il se consolide par équipement (avec ce qui s'y rattache), atelier, site et
-  période, chaque coût à sa date. Disponibilité = (temps requis − arrêts) / temps requis ; MTBF = temps de marche /
+  au jour de la saisie) + pièces sorties + sous-traitance (la prestation reçue, au montant facturé une fois la facture
+  validée, au prix de la commande jusque-là) ; il se consolide par équipement (avec ce qui s'y rattache), atelier, site et
+  période, chaque coût à sa date — la prestation à sa réception, le forfait à la date de sa facture, sur l'équipement du
+  contrat. Disponibilité = (temps requis − arrêts) / temps requis ; MTBF = temps de marche /
   nombre de pannes ; MTTR = durée moyenne des réparations ; part du préventif = préventif et réglementaire face au
   correctif, parmi les OT démarrés dans la période ; causes récurrentes des pannes. Réparer ou remplacer : au-delà de la
   valeur nette comptable de l'immobilisation, le coût de maintenance des douze derniers mois signale un remplacement à
@@ -653,11 +687,16 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
 - **États** (§ 10.8) : plan de charge (heures estimées par technicien et par semaine, OT ouverts par priorité,
   calendrier préventif, arrêts négociés, disponibilité des postes de charge pour la production), carnet de santé sur la
   fiche machine, coûts, fiabilité, pièces critiques (stock, réservé, disponible, minimum, en commande) avec leur
-  demande de réapprovisionnement.
+  demande de réapprovisionnement, suivi des factures de maintenance (rapprochement commande / OT-réception / facture des
+  prestations à l'intervention, factures des forfaits avec leurs OT, factures bloquées et validation de l'écart).
 - **Rôles** : « Responsable maintenance » (qualification, planification, clôture, plans, paramétrage) et
   « Maintenance » (techniciens : exécution et relevés). La production suit le parc, les OT et le plan de charge ; le
-  contrôle de gestion, les coûts et la fiabilité.
+  contrôle de gestion, les coûts et la fiabilité. La direction signe les contrats, les achats commandent les visites
+  contractuelles, la comptabilité saisit les factures des forfaits.
 - **Limites connues** : la main-d'œuvre est une valorisation de gestion, sans écriture (les salaires sont déjà
   comptabilisés par la paie) ; les compteurs se relèvent à la main ou à la clôture d'un OT, pas encore depuis les
-  déclarations de production ; le disponible au magasin est calculé, sans réservation physique ; les contrats de
-  maintenance et la sous-traitance arrivent avec la deuxième livraison.
+  déclarations de production ; le disponible au magasin est calculé, sans réservation physique ; une commande de
+  prestation validée ne s'annule pas (le module 2 ne prévoit pas l'annulation d'une commande validée) ; un contrat a un
+  prestataire, un périmètre et un tarif, sans barème par nature d'intervention ; les visites d'un forfait se planifient
+  par un plan préventif, et l'OT se confie alors au prestataire du forfait ; la facture d'un forfait se saisit pour un
+  mois (pour un forfait trimestriel ou annuel, le premier mois de la période), rapprochée du montant du forfait.

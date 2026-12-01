@@ -1,7 +1,7 @@
 """Écrans du module 8."""
 from django.urls import reverse
 
-from core.crud import Action, Choix, Lignes, Ressource, enregistrer, page
+from core.crud import Action, Choix, Lignes, Ressource, a_role, enregistrer, page
 from core.ecrans import ADMIN, COMPTA, DG, LABO, LOG, MAG
 from core.models import CompteTresorerie, MouvementTresorerie, Tiers
 from ventes.models import FactureVente
@@ -52,11 +52,22 @@ class Factures(_Compta):
     def modifiable(self, obj):
         return obj.statut == 'BROUILLON'
 
+    def autorise(self, action, obj, user):
+        """RG-10.3 — l'écart d'une facture de maintenance ne s'accepte qu'au responsable maintenance, depuis son suivi."""
+        if action.code == 'accepter':
+            from maintenance.contrats import de_maintenance
+            return a_role(user, [ADMIN]) or not de_maintenance(obj)
+        return True
+
     def liens(self, obj):
         if obj.statut == 'VALIDEE':
             return [('Régler', reverse('creer', args=['reglements']) +
                      f'?facture_fournisseur={obj.pk}&montant={obj.reste()}&taux_change={obj.taux_change}'
                      f'&mode={obj.fournisseur.mode_reglement}')]
+        if obj.statut == 'EN_CONTROLE':
+            from maintenance.contrats import de_maintenance
+            if de_maintenance(obj):
+                return [('Écart à valider par le responsable maintenance', reverse('maintenance-factures'))]
         return []
 
 

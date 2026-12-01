@@ -57,6 +57,7 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('SFO', 'Session de formation', 'SFO-', 'AAAA', 4, 'ANNUELLE'),
     ('ENT', 'Entretien de carrière', 'ENT-', 'AAAA', 4, 'ANNUELLE'),
     ('DI', 'Demande d\'intervention', 'DI-', 'AAAA', 4, 'ANNUELLE'), ('OT', 'Ordre de travail', 'OT-', 'AAAA', 4, 'ANNUELLE'),
+    ('CTM', 'Contrat de maintenance', 'CTM-', 'AAAA', 4, 'ANNUELLE'),
 ]
 def _pdf(texte):
     """Un PDF d'une page portant une ligne de texte : justificatif factice du jeu de démonstration."""
@@ -716,6 +717,79 @@ class Command(BaseCommand):
         # Une panne signalée ce matin par la production, à qualifier.
         DemandeIntervention.objects.create(equipement=crepeuse, date=maintenant - timedelta(minutes=30), emetteur=prod,
                                            symptome='Cliquetis au démarrage de la crêpeuse 3.')
+        self.demo_sous_traitance(auj, a, ot, realise, cause, resp, tech, ls1, groupe)
+
+    def demo_sous_traitance(self, auj, a, ot, realise, cause, resp, tech, ls1, groupe):
+        """Module 10, prestataires externes (§ 10.6, RG-10.3) : un contrat à l'intervention pour la ligne de séchage, dont la
+        prochaine visite est à commander et dont une prestation clôturée attend la validation de l'écart de sa facture ; un
+        forfait pour le groupe électrogène, facturé le mois dernier ; un rebobinage mis en concurrence."""
+        from achats import services as acs
+        from compta import services as cs
+        from core.models import CategorieArticle
+        from maintenance import contrats as ct
+        from maintenance import services as ms
+        from maintenance.models import ContratMaintenance, Equipement, OrdreTravail, ajouter_mois
+        achats, dg, compta = (User.objects.get(username=nom) for nom in ('achats', 'dg', 'compta'))
+        travaux = CategorieArticle.objects.get(code='TRAVAUX')
+        prestataire = lambda nom, localite: Tiers.objects.create(type='FRAIS_GENERAUX', nom=nom, localite=localite)   # noqa: E731
+        thermo = prestataire('Thermo Services CI', 'Abidjan, zone industrielle de Yopougon')
+        energie = prestataire('Énergie Services Côte d\'Ivoire', 'Abidjan, Vridi')
+        bobinage = prestataire('Électro Bobinage Abidjan', 'Abidjan, Koumassi')
+        service = lambda code, designation: Article.objects.create(code=code, designation=designation, categorie='SERVICE',   # noqa: E731
+                                                                   famille=travaux, unite='u')
+        intervention = service('PREST-SECH', 'Intervention de maintenance sur séchoir')
+        entretien = service('FORF-GE', 'Forfait d\'entretien du groupe électrogène')
+        rebobinage = service('PREST-BOB', 'Rebobinage de moteur électrique')
+        debut, fin = date(auj.year - 1, auj.month, 1), date(auj.year + 1, auj.month, 1) - timedelta(days=1)
+        sechage = ContratMaintenance.objects.create(
+            prestataire=thermo, objet='Maintenance des séchoirs et de leurs brûleurs', equipement=ls1, type='INTERVENTION',
+            date_debut=debut, date_fin=fin, article=intervention, prix_intervention=450000, periodicite_visites=3, unite_visites='MOIS',
+            prochaine_visite=auj + timedelta(days=10))
+        forfait = ContratMaintenance.objects.create(
+            prestataire=energie, objet='Entretien et dépannage du groupe électrogène 250 kVA', equipement=groupe, type='FORFAIT',
+            date_debut=debut, date_fin=fin, article=entretien, montant_forfait=300000, facturation='MENSUELLE')
+        for contrat in (sechage, forfait):
+            ct.signer(contrat, dg)
+
+        # Sous contrat : la vanne gaz du séchoir 2, commandée, réalisée il y a huit jours et clôturée ce matin — sa facture
+        # dépasse le tarif du contrat et attend le responsable maintenance.
+        vanne = ot(Equipement.objects.get(code='SECH-02'), 'CORRECTIVE', 'Remplacer la vanne gaz du brûleur du séchoir 2.',
+                   date_prevue=auj - timedelta(days=8), duree_estimee=6)
+        ct.externaliser(vanne, resp, {'contrat': sechage.pk})
+        acs.approuver_demande(vanne.demandes_achat.get(), achats)
+        vanne.refresh_from_db()
+        acs.soumettre_commande(vanne.commande)
+        acs.valider_commande(vanne.commande, dg)
+        ms.planifier(vanne, resp)
+        vanne.debut = vanne.arret_debut = a(8, 7)
+        vanne.save()
+        ms.demarrer(vanne, tech)
+        vanne.fin = vanne.arret_fin = a(8, 13)
+        vanne.cause, vanne.remede = cause('THERMIQUE'), 'Vanne gaz remplacée par Thermo Services, combustion réglée.'
+        vanne.save()
+        ms.terminer(vanne, tech)
+        ms.cloturer(vanne, resp)
+        facture = cs.creer_facture(thermo, f'TS-{auj.year}-0418', auj, [vanne.commande.receptions.get().lignes.get().pk])
+        facture.lignes.update(prix_unitaire=495000)                       # 10 % au-dessus du tarif : pièce d'usure en plus
+        cs.valider_facture(facture, compta)
+
+        # Sans contrat : le rebobinage du moteur de la presse, demandé aux achats pour un appel d'offres.
+        moteur = ot(Equipement.objects.get(code='PRESSE-01'), 'CORRECTIVE', 'Rebobiner le moteur principal de la presse à balles.',
+                    duree_estimee=8)
+        ct.externaliser(moteur, resp, {'article': rebobinage.pk, 'prestataire': bobinage.pk})
+
+        # Au forfait : le dépannage du mois dernier justifie la facture du mois, la vidange à venir est confiée au prestataire.
+        mois_dernier = ajouter_mois(auj.replace(day=1), -1)
+        dix = lambda h: timezone.make_aware(datetime.combine(mois_dernier + timedelta(days=9), time(h)))    # noqa: E731
+        demarreur = ot(groupe, 'CORRECTIVE', 'Le groupe ne démarre plus : dépannage par le prestataire.', externe=True, contrat=forfait,
+                       prestataire=energie, date_prevue=mois_dernier + timedelta(days=9), debut=dix(8), fin=dix(11), arret_debut=dix(7),
+                       arret_fin=dix(11), cause=cause('ELECTRIQUE'), remede='Démarreur remplacé par Énergie Services.')
+        realise(demarreur, [], cloture=mois_dernier + timedelta(days=9))
+        ct.facturer_forfait(forfait, compta, {'reference': f'ES-{mois_dernier:%Y%m}', 'date': f'{auj.replace(day=1) - timedelta(days=1):%Y-%m-%d}',
+                                              'periode': f'{mois_dernier:%Y-%m}', 'montant': '300000'})
+        cs.valider_facture(forfait.lignes_facture.get().facture, compta)
+        vidange = OrdreTravail.objects.get(equipement=groupe, statut='A_PLANIFIER')
+        ct.externaliser(vidange, resp, {'contrat': forfait.pk})
 
     def referentiel_rh(self):
         """Module 7 : catégories professionnelles (période d'essai maximale, RG-7.7) et horaires théoriques de départ."""

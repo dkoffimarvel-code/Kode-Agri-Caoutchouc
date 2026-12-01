@@ -10,7 +10,7 @@ from core.crud import a_role
 from core.models import ZERO, entrepot, stock
 from . import services as s
 from .models import (DemandeIntervention, Equipement, OrdreTravail, PieceCritique, PlanPreventif, TempsPasse, ajouter_mois,
-                     heures)
+                     heures, montant_recu)
 
 PREVENTIF = ('PREVENTIF', 'REGLEMENTAIRE')                # face au correctif, pour le ratio préventif / correctif
 UN = Decimal('1')
@@ -28,20 +28,29 @@ def _pct(part, total, pas='0.1'):
 
 def cout_ot(ot):
     """Coût cumulé de l'OT : main-d'œuvre valorisée, pièces sorties du magasin, sous-traitance."""
-    mo, pieces, sous_traitance = ot.cout_main_oeuvre(), ot.cout_pieces(), ZERO
+    mo, pieces, sous_traitance = ot.cout_main_oeuvre(), ot.cout_pieces(), ot.cout_sous_traitance()
     return {'main_oeuvre': mo, 'pieces': pieces, 'sous_traitance': sous_traitance, 'total': mo + pieces + sous_traitance}
 
 
 def _couts_directs(debut, fin):
     """{équipement : {nature : montant}} des coûts engagés sur la période, chacun à sa date : le temps passé à son jour,
-    la pièce à sa sortie du magasin."""
-    from achats.models import LigneSortie
+    la pièce à sa sortie du magasin, la prestation à sa réception (la clôture de l'OT), le forfait à sa facture."""
+    from achats.models import LigneReception, LigneSortie
+    from compta.models import LigneFacture
     directs = defaultdict(lambda: defaultdict(lambda: ZERO))
     for t in TempsPasse.objects.filter(date__range=(debut, fin)).select_related('ordre'):
         directs[t.ordre.equipement_id]['main_oeuvre'] += t.cout()
     for l in LigneSortie.objects.filter(sortie__ordre_travail__isnull=False, sortie__statut='VALIDE',
                                         sortie__date__range=(debut, fin)).select_related('sortie__ordre_travail'):
         directs[l.sortie.ordre_travail.equipement_id]['pieces'] += l.valeur
+    for lr in (LigneReception.objects.filter(reception__type='TRAVAUX', reception__statut='VALIDEE', reception__date__range=(debut, fin))
+               .exclude(reception__commande__ordres_travail=None).select_related('ligne__commande')
+               .prefetch_related('reception__commande__ordres_travail')):
+        ot = lr.reception.commande.ordres_travail.all()[0]
+        directs[ot.equipement_id]['sous_traitance'] += montant_recu(lr)
+    for lf in (LigneFacture.objects.filter(contrat_maintenance__isnull=False, facture__date__range=(debut, fin))
+               .exclude(facture__statut__in=('BROUILLON', 'EN_CONTROLE')).select_related('facture', 'contrat_maintenance')):
+        directs[lf.contrat_maintenance.equipement_id]['sous_traitance'] += (lf.montant() * lf.facture.taux_change).quantize(Decimal('1'))
     return directs
 
 
@@ -194,7 +203,9 @@ def pieces_critiques():
 
 def taches(user):
     """Ce que la maintenance attend de l'utilisateur : [(libellé, nombre, adresse)]."""
-    from core.ecrans import ADMIN, MAINT, RESP_MAINT
+    from compta.models import FactureFournisseur
+    from core.ecrans import ACHATS, ADMIN, MAINT, RESP_MAINT
+    from . import contrats as ct
     liste = []
     ordres = reverse('liste', args=['ordres-travail'])
     if a_role(user, [RESP_MAINT, ADMIN]):
@@ -205,7 +216,12 @@ def taches(user):
                    f'{ordres}?statut=ATTENTE_PIECE'),
                   ('Ordres de travail terminés à clôturer', OrdreTravail.objects.filter(statut='TERMINE').count(), f'{ordres}?statut=TERMINE'),
                   ('Plans préventifs arrivés à échéance', len(s.plans_echus()), reverse('maintenance-plan-de-charge')),
-                  ('Pièces critiques à réapprovisionner', sum(l['a_commander'] for l in pieces_critiques()), reverse('maintenance-pieces'))]
+                  ('Pièces critiques à réapprovisionner', sum(l['a_commander'] for l in pieces_critiques()), reverse('maintenance-pieces')),
+                  ('Factures de maintenance bloquées par un écart',
+                   sum(ct.de_maintenance(f) for f in FactureFournisseur.objects.filter(statut='EN_CONTROLE')), reverse('maintenance-factures'))]
+    if a_role(user, [ACHATS, ADMIN]):
+        liste.append(('Visites contractuelles à commander', len(ct.visites_a_commander()),
+                      reverse('liste', args=['contrats-maintenance']) + '?statut=ACTIF'))
     technicien = s.technicien_de(user)
     if technicien is not None and a_role(user, [MAINT, RESP_MAINT, ADMIN]):
         liste.append(('Ordres de travail à exécuter', OrdreTravail.objects.filter(statut__in=('PLANIFIE', 'EN_COURS'), technicien=technicien).count(),

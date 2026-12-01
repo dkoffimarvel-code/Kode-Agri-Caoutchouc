@@ -7,8 +7,9 @@ from django.utils import timezone
 
 from core.models import (ZERO, Article, CentreCout, EcritureAnalytique, ErreurMetier, PieceJointe, comptabiliser,
                          corriger_imputation, deverser, journaliser, mouvement, param, param_texte, stock)
-from .models import CommandeAchat, DossierImport, LigneCommande, LigneInventaire, LigneOffre, LigneReception, Reception
-from .signals import reception_validee
+from .models import (CommandeAchat, DemandeAchat, DossierImport, LigneCommande, LigneInventaire, LigneOffre, LigneReception,
+                     Reception)
+from .signals import commande_creee, commande_validee, demande_approuvee, reception_validee
 
 CENT = Decimal('0.01')
 
@@ -40,6 +41,9 @@ def approuver_demande(da, user=None, data=None):
     da.statut = 'APPROUVEE'
     da.save()
     journaliser(user, da, 'Approbation')
+    demande_approuvee.send(sender=DemandeAchat, demande=da, user=user)
+    if da.statut == 'COMMANDEE':                      # convertie aussitôt en commande (prestation sous contrat, § 10.6)
+        return f'Demande approuvée et convertie en commande {da.commandes.get().numero}, à soumettre à validation.'
     return 'Demande approuvée : saisissez les offres des fournisseurs consultés.'
 
 
@@ -92,6 +96,7 @@ def retenir_offre(offre, user=None, data=None):
     da.statut = 'COMMANDEE'
     da.save()
     journaliser(user, da, 'Offre retenue', f'{offre.fournisseur.nom} — commande {cmd.numero}')
+    commande_creee.send(sender=CommandeAchat, commande=cmd, user=user)
     return f'Offre retenue : commande {cmd.numero} créée, à soumettre à validation.'
 
 
@@ -154,6 +159,7 @@ def valider_commande(cmd, user=None, data=None):
     cmd.statut = 'VALIDEE'
     cmd.save()
     journaliser(user, cmd, 'Validation')
+    commande_validee.send(sender=CommandeAchat, commande=cmd, user=user)
     return message
 
 

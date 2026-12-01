@@ -135,6 +135,8 @@ class CommandeAchat(Document):
     devise = models.CharField('Devise', max_length=3, default='XOF')
     taux_change = models.DecimalField('Taux de change (FCFA pour 1 unité)', max_digits=12, decimal_places=4, default=1)
     conditions = models.CharField('Conditions de paiement', max_length=120, blank=True)
+    contrat_maintenance = models.ForeignKey('maintenance.ContratMaintenance', null=True, blank=True, on_delete=models.PROTECT,
+                                            related_name='commandes', editable=False, verbose_name='Contrat de maintenance')
     bon_capex = models.ForeignKey('gestion.BonCapex', null=True, blank=True, on_delete=models.PROTECT, related_name='commandes',
                                   limit_choices_to={'statut': 'APPROUVE'}, verbose_name='Bon à budgétiser (CAPEX)',
                                   help_text='Pour un investissement : la commande engage la dotation du bon.')

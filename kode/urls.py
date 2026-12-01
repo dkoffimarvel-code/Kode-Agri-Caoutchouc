@@ -70,6 +70,7 @@ urlpatterns = [
     path('maintenance/couts/', mv.couts, name='maintenance-couts'),
     path('maintenance/fiabilite/', mv.fiabilite, name='maintenance-fiabilite'),
     path('maintenance/pieces/', mv.pieces, name='maintenance-pieces'),
+    path('maintenance/factures/', mv.factures, name='maintenance-factures'),
     path('immobilisations/', iv.parc, name='immobilisations-parc'),
     path('immobilisations/dotations/', iv.dotations, name='immobilisations-dotations'),
     path('gestion/', gv.tableau_de_bord, name='gestion-tableau-de-bord'),
