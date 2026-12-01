@@ -233,6 +233,12 @@ class Command(BaseCommand):
         from ventes.models import Armateur
         for nom in ROLES:
             Group.objects.get_or_create(name=nom)
+        # Circuits d'approbation des demandes : la Direction seule par défaut, à compléter dans le paramétrage.
+        from core.models import CircuitApprobation, EtapeCircuit
+        for code, _lib in CircuitApprobation.TYPES:
+            circuit = CircuitApprobation.objects.get_or_create(code=code)[0]
+            if not circuit.etapes.exists():
+                EtapeCircuit.objects.create(circuit=circuit, rang=1, role=Group.objects.get(name=DG))
         for code, lib, prefixe, annee, longueur, raz in SOUCHES:
             Souche.objects.get_or_create(code=code, defaults=dict(libelle=lib, prefixe=prefixe, annee=annee,
                                                                   longueur=longueur, raz=raz))

@@ -13,6 +13,7 @@ from .ecrans import ADMIN, CDG, COMPTA, DG, LOG, MAG, PROD
 
 # Dans l'ordre des modules du cahier des charges.
 FOURNISSEURS = [
+    'core.approbations',           # demandes à approuver (avenants de commande, annulations…)
     'planteurs.taches',            # 1 — planteurs et coopératives
     'achats.taches',               # 2 — achats et stock
     'immobilisations.taches',      # 3 — immobilisations

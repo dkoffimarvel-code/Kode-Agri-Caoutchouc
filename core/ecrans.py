@@ -2,8 +2,8 @@
 from .crud import Action, Lignes, Ressource, a_role, enregistrer, page
 from django.db.models import Case, IntegerField, Value, When
 
-from .models import (SANS_JOURNAL, SCHEMAS, Article, Campagne, CategorieArticle, CentreCout, CentreGestion, Compte,
-                     ConfigurationFNE, Courriel, EchangeFNE,
+from .models import (SANS_JOURNAL, SCHEMAS, Article, Campagne, CategorieArticle, CentreCout, CentreGestion,
+                     CircuitApprobation, Compte, ConfigurationFNE, Courriel, EchangeFNE,
                      Ecriture,
                      Entrepot, FormatReleve, Historique, Journal, MouvementStock, Parametre, PositionFiscale, RegleComptable,
                      Societe, Souche, Tiers, Usine, ZoneCollecte, centres_visibles, filtrer_par_centre)
@@ -176,6 +176,22 @@ class Parametres(Ressource):
     champs = ['libelle', 'valeur']
     creation = False
     roles = [ADMIN]
+
+
+@enregistrer
+class Circuits(Ressource):
+    """Étapes d'approbation de chaque type de demande (avenants de commande, annulations d'immobilisations…)."""
+    modele = CircuitApprobation
+    slug = 'circuits-approbation'
+    groupe = P
+    titre = 'Circuits d\'approbation'
+    colonnes = ('code', 'etapes_resume')
+    sections = [('', ['code', 'etapes_resume'])]
+    lignes = [Lignes('Étapes — chacune attend la décision d\'un rôle, dans l\'ordre des rangs', 'etapes', ('rang', 'role'),
+                     champs=['rang', 'role'])]
+    creation = False
+    roles = [ADMIN]
+    lecteurs = []
 
 
 @enregistrer

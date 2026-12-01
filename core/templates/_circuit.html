@@ -1,0 +1,10 @@
+{% load kode %}<h2>Circuit d'approbation</h2>
+<p class="note">{% if demande.statut == 'BROUILLON' %}À sa soumission, la demande suivra ces étapes ; elle ne sera exécutée qu'à la dernière approbation.{% elif demande.statut == 'SOUMISE' %}Décision attendue de : <b>{{ demande.role_attendu }}</b>. La demande ne sera exécutée qu'à la dernière approbation.{% elif demande.statut == 'APPROUVEE' %}Demande approuvée et exécutée le {{ demande.date_decision|date:'d/m/Y à H:i' }}.{% else %}Demande refusée{% if demande.motif_refus %} : {{ demande.motif_refus }}{% endif %}.{% endif %}</p>
+<div class="tableau"><table><thead><tr><th>Étape</th><th>Rôle approbateur</th><th>État</th><th>Par</th><th>Le</th><th>Commentaire</th></tr></thead><tbody>
+{% for e in circuit %}<tr><td>{{ e.rang }}</td><td>{{ e.role }}</td><td>{% if e.etat == 'APPROUVEE' %}<span class="badge ok">Approuvée</span>{% elif e.etat == 'REFUSEE' %}<span class="badge ko">Refusée</span>{% elif e.etat == 'EN_ATTENTE' %}<span class="badge attente">En attente</span>{% else %}<span class="badge neutre">À venir</span>{% endif %}</td>
+<td>{% if e.par %}{{ e.par.get_full_name|default:e.par.username }}{% endif %}</td><td>{% if e.date %}{{ e.date|date:'d/m/Y H:i' }}{% endif %}</td><td>{{ e.commentaire|default:'' }}</td></tr>
+{% empty %}<tr><td colspan="6">Aucune étape : complétez le circuit dans le paramétrage.</td></tr>{% endfor %}
+</tbody></table></div>
+{% if decisions %}<h2>Historique des décisions</h2><div class="tableau"><table><thead><tr><th>Le</th><th>Étape</th><th>Rôle</th><th>Par</th><th>Décision</th><th>Commentaire</th></tr></thead><tbody>
+{% for a in decisions %}<tr><td>{{ a.date|date:'d/m/Y H:i' }}</td><td>{{ a.etape }}</td><td>{{ a.role }}</td><td>{% if a.utilisateur %}{{ a.utilisateur.get_full_name|default:a.utilisateur.username }}{% endif %}</td><td>{{ a.get_decision_display }}</td><td>{{ a.commentaire }}</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}

@@ -1593,6 +1593,105 @@ class Soumission(models.Model):
         indexes = [models.Index(fields=['objet_type', 'objet_id'])]
 
 
+# ---------------------------------------------------------------- Circuits d'approbation (corrections des modules 2 et 3)
+
+class CircuitApprobation(models.Model):
+    """Les étapes d'approbation d'un type de demande : chaque étape attend la décision d'un rôle."""
+    TYPES = [('AVENANT_COMMANDE', 'Avenant de commande d\'achat'),
+             ('ANNULATION_COMMANDE', 'Annulation du reste d\'une commande d\'achat'),
+             ('ANNULATION_MISE_EN_SERVICE', 'Annulation d\'une mise en service d\'immobilisation'),
+             ('ANNULATION_DOTATIONS', 'Annulation de dotations aux amortissements comptabilisées')]
+    code = models.CharField('Type de demande', max_length=30, unique=True, choices=TYPES)
+
+    class Meta:
+        verbose_name = 'Circuit d\'approbation'
+        verbose_name_plural = 'Circuits d\'approbation'
+        ordering = ['code']
+
+    def __str__(self):
+        return self.get_code_display()
+
+    def etapes_resume(self):
+        return ' → '.join(e.role.name for e in self.etapes.select_related('role')) or '(aucune étape)'
+    etapes_resume.short_description = 'Étapes'
+
+
+class EtapeCircuit(models.Model):
+    circuit = models.ForeignKey(CircuitApprobation, on_delete=models.CASCADE, related_name='etapes')
+    rang = models.PositiveSmallIntegerField('Rang')
+    role = models.ForeignKey('auth.Group', on_delete=models.PROTECT, related_name='+', verbose_name='Rôle approbateur')
+
+    class Meta:
+        verbose_name = 'Étape de circuit'
+        ordering = ['rang']
+        unique_together = [('circuit', 'rang')]
+
+    def __str__(self):
+        return f'{self.rang}. {self.role.name}'
+
+
+class Approbation(models.Model):
+    """Journal des décisions prises sur une demande, étape par étape."""
+    DECISIONS = [('APPROUVEE', 'Approuvée'), ('REFUSEE', 'Refusée')]
+    objet_type = models.CharField(max_length=60)
+    objet_id = models.PositiveIntegerField()
+    etape = models.PositiveSmallIntegerField('Étape')
+    role = models.CharField('Rôle', max_length=80)
+    utilisateur = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+',
+                                    verbose_name='Par')
+    date = models.DateTimeField('Le', auto_now_add=True)
+    decision = models.CharField('Décision', max_length=10, choices=DECISIONS)
+    commentaire = models.CharField('Commentaire', max_length=300, blank=True)
+
+    class Meta:
+        verbose_name = 'Décision d\'approbation'
+        ordering = ['date', 'id']
+        indexes = [models.Index(fields=['objet_type', 'objet_id'])]
+
+
+class DemandeApprouvable(models.Model):
+    """Demande soumise au circuit d'approbation de son type, exécutée seulement à la dernière approbation.
+
+    Une sous-classe donne `type_circuit()`, `executer(user)` (ce que la demande fait une fois approuvée) et, au besoin,
+    `controler()`, repris à la soumission puis juste avant l'exécution. Les services sont dans `core.approbations`.
+    """
+    STATUTS = [('BROUILLON', 'Brouillon'), ('SOUMISE', 'En attente d\'approbation'), ('APPROUVEE', 'Approuvée — exécutée'),
+               ('REFUSEE', 'Refusée')]
+    demandeur = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+',
+                                  editable=False, verbose_name='Demandeur')
+    motif = models.TextField('Motif de la demande')
+    statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
+    etape = models.PositiveSmallIntegerField('Étape en cours', default=0, editable=False)
+    roles_circuit = models.CharField('Circuit', max_length=300, blank=True, editable=False,
+                                     help_text='Rôles des étapes, figés à la soumission.')
+    date_soumission = models.DateTimeField('Soumise le', null=True, editable=False)
+    date_decision = models.DateTimeField('Décidée le', null=True, editable=False)
+    motif_refus = models.TextField('Motif du refus', blank=True, editable=False)
+
+    class Meta:
+        abstract = True
+
+    def type_circuit(self):
+        raise NotImplementedError
+
+    def controler(self):
+        """Contrôles de la demande, à la soumission puis juste avant l'exécution : lève ErreurMetier."""
+
+    def executer(self, user):
+        raise NotImplementedError
+
+    def roles(self):
+        return [r for r in self.roles_circuit.split('|') if r]
+
+    def role_attendu(self):
+        roles = self.roles()
+        return roles[self.etape - 1] if self.statut == 'SOUMISE' and 1 <= self.etape <= len(roles) else None
+    role_attendu.short_description = 'Décision attendue de'
+
+    def decisions(self):
+        return Approbation.objects.filter(objet_type=self._meta.label_lower, objet_id=self.pk).order_by('date', 'id')
+
+
 # ---------------------------------------------------------------- Identité de l'entreprise
 
 class Societe(models.Model):
