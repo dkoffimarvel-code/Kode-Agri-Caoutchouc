@@ -37,6 +37,7 @@ urlpatterns = [
     path('planteurs/bordereau/<int:pk>/', pv.bordereau_paiement, name='bordereau_paiement'),
     path('planteurs/virement/<int:pk>/', pv.fichier_virement, name='fichier_virement'),
     path('achats/comparatif/<int:pk>/', av.comparatif, name='comparatif'),
+    path('achats/commande/<int:pk>/imprimer/', av.commande_imprimer, name='commande_imprimer'),
     path('achats/stocks/', av.etat_stocks, name='etat_stocks'),
     path('compta/a-facturer/', cv.receptions_a_facturer, name='receptions_a_facturer'),
     path('compta/releve/', cv.import_releve, name='import_releve'),

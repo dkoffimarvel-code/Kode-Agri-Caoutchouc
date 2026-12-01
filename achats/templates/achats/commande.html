@@ -1,0 +1,12 @@
+{% extends 'impression.html' %}{% load kode %}{% block titre %}Bon de commande {{ cmd.numero }}{% endblock %}
+{% block reference %}<b>Bon de commande</b><br>{{ cmd.numero }}<br>{{ cmd.date|date:'d/m/Y' }}{% if cmd.statut == 'ANNULEE' %}<br><b>ANNULÉE</b>{% endif %}{% endblock %}
+{% block contenu %}
+<p><b>{{ cmd.fournisseur.nom }}</b> ({{ cmd.fournisseur.code }}){% if cmd.fournisseur.localite %}<br>{{ cmd.fournisseur.localite }}{% endif %}
+{% if cmd.fournisseur.ncc %}<br>NCC : {{ cmd.fournisseur.ncc }}{% endif %}</p>
+<p>Livraison : {{ cmd.entrepot }}{% if cmd.conditions %}<br>Conditions de paiement : {{ cmd.conditions }}{% endif %}{% if cmd.demande %}<br>Demande d'achat : {{ cmd.demande.numero }}{% endif %}</p>
+<table><thead><tr><th>Article</th><th>Désignation</th><th class="num">Quantité</th><th>Unité</th><th class="num">Prix unitaire ({{ cmd.devise }})</th><th class="num">Montant ({{ cmd.devise }})</th></tr></thead>
+{% for l in lignes %}<tr><td>{{ l.article.code }}</td><td>{{ l.article.designation }}</td><td class="num">{{ l.quantite|num }}</td><td>{{ l.article.unite_achat }}</td><td class="num">{{ l.prix_unitaire|num }}</td><td class="num">{{ l.montant|num }}</td></tr>{% endfor %}
+<tfoot><tr><td colspan="5">Total</td><td class="num">{{ cmd.total|num }} {{ cmd.devise }}</td></tr></tfoot></table>
+{% if avenants %}<p class="mentions"><b>Avenants appliqués</b> :{% for a in avenants %}<br>{{ a.numero }} du {{ a.date_decision|date:'d/m/Y' }} — {{ a.get_nature_display }} : {{ a.motif }}{% endfor %}</p>{% endif %}
+<p class="mentions">Merci de rappeler le numéro {{ cmd.numero }} sur votre bon de livraison et votre facture.</p>
+{% endblock %}

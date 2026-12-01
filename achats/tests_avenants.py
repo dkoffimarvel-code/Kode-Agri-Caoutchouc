@@ -255,6 +255,23 @@ class Ecrans(Base):
         self.assertNotContains(self.client.get(f'/e/receptions/{reliquat.pk}/'), '/action/annuler_reliquat/')
         self.assertNotContains(self.client.get(f'/e/receptions/{reliquat.pk}/'), 'Abandonner ce reliquat')
 
+    def test_bon_de_commande_imprimable_cite_ses_avenants(self):
+        cmd = self.commande()
+        a = self.avenant(cmd, motif='Besoin révisé par la maintenance')
+        self.regler(a, self.a, quantite=16)
+        ap.soumettre(a, self.acheteur)
+        ap.approuver(a, self.direction)
+        self.client.force_login(self.acheteur)
+        self.assertContains(self.client.get(f'/e/commandes-achat/{cmd.pk}/'), f'/achats/commande/{cmd.pk}/imprimer/')
+        page = self.client.get(f'/achats/commande/{cmd.pk}/imprimer/')
+        self.assertEqual(page.status_code, 200)
+        for attendu in (cmd.numero, 'CFAO Équipement', 'Bon de commande', a.numero, 'Besoin révisé par la maintenance', '16'):
+            self.assertContains(page, attendu)
+        brouillon = CommandeAchat.objects.create(fournisseur=self.cfao, date=timezone.localdate(), entrepot=self.magasin)
+        self.assertEqual(self.client.get(f'/achats/commande/{brouillon.pk}/imprimer/').status_code, 404)
+        self.client.force_login(utilisateur('labo2', 'Laboratoire'))
+        self.assertEqual(self.client.get(f'/achats/commande/{cmd.pk}/imprimer/').status_code, 403)
+
     def test_la_direction_approuve_depuis_l_ecran(self):
         cmd = self.commande()
         av.demander_annulation(cmd, self.acheteur, {'motif': 'Plus besoin'})

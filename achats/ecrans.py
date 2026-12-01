@@ -136,6 +136,11 @@ class Commandes(Ressource):
     def formulaire(self, form, request, obj):
         form.fields['entrepot'].queryset = Entrepot.objects.filter(type='MAGASIN')
 
+    def liens(self, obj):
+        if obj.statut in ('VALIDEE', 'SOLDEE', 'ANNULEE'):
+            return [('Imprimer le bon de commande', reverse('commande_imprimer', args=[obj.pk]))]
+        return []
+
 
 @enregistrer
 class Avenants(Ressource):
