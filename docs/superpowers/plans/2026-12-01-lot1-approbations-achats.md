@@ -46,7 +46,7 @@ la dernière approbation. La demande d'achat porte un fournisseur, par défaut l
 
 ---
 
-### Tâche 1 : Socle du circuit d'approbation (`core`)
+### Task 1: Socle du circuit d'approbation (`core`)
 
 **Fichiers**
 - Modifier `core/models.py` : modèles `CircuitApprobation`, `EtapeCircuit`, `Approbation` et `DemandeApprouvable`
@@ -178,7 +178,7 @@ la dernière approbation. La demande d'achat porte un fournisseur, par défaut l
 - [ ] **Étape 5 : commit** « Socle : circuits d'approbation paramétrables et demandes exécutées à la dernière
   approbation ».
 
-### Tâche 2 : Avenants et annulations de commande (M2-1)
+### Task 2: Avenants et annulations de commande (M2-1)
 
 **Fichiers**
 - Modifier `achats/models.py` :
@@ -282,7 +282,7 @@ la dernière approbation. La demande d'achat porte un fournisseur, par défaut l
   OK.
 - [ ] **Étape 5 : commit** « Achats : avenants et annulation des commandes validées par circuit d'approbation ».
 
-### Tâche 3 : Bon de commande imprimable
+### Task 3: Bon de commande imprimable
 
 **Fichiers**
 - Modifier `achats/views.py` : `commande_imprimer(request, pk)`.
@@ -308,7 +308,7 @@ quantité, prix, montant), total en devise, puis « Avenants appliqués : AVC-�
 - [ ] `python manage.py test achats.tests_avenants`. Attendu : OK.
 - [ ] Commit « Achats : bon de commande imprimable ».
 
-### Tâche 4 : Fournisseur de demande d'achat (M2-3)
+### Task 4: Fournisseur de demande d'achat (M2-3)
 
 **Fichiers**
 - Modifier `core/models.py` : `PARAMS_DEFAUT['FOURNISSEUR_DEMANDE_ACHAT'] = ('Fournisseur générique des demandes
@@ -353,7 +353,7 @@ quantité, prix, montant), total en devise, puis « Avenants appliqués : AVC-�
 - [ ] `python manage.py test achats compta.tests`. Attendu : OK.
 - [ ] Commit « Achats : fournisseur de demande d'achat paramétrable ».
 
-### Tâche 5 : Démonstration, documentation et vérification du lot
+### Task 5: Démonstration, documentation et vérification du lot
 
 **Fichiers**
 - Modifier `core/management/commands/initialiser.py`, dans `demo_achats` :
