@@ -28,6 +28,7 @@ DECISIONS = {'approuver', 'refuser', 'valider', 'rejeter', 'codir', 'rouvrir', '
 # eux-mêmes depuis un écran (saisie par un tiers, espace personnel). Un collaborateur est joint par son compte.
 DEMANDEURS = {
     'achats.demandeachat': ('demandeur',),
+    'achats.avenantcommande': ('demandeur',),
     'frais.notefrais': ('collaborateur', 'saisie_par'),
     'rh.demandeabsence': ('salarie', 'saisie_par'),
     'rh.ordremission': ('missionnaire', 'saisie_par'),

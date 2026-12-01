@@ -1,17 +1,24 @@
 """Écrans du module 2."""
 from django.urls import reverse
 
+from core.approbations import actions_circuit, autorise_circuit, etat_circuit
 from core.crud import Action, Choix, Lignes, Ressource, enregistrer, page
 from core.ecrans import ACHATS, ADMIN, COMPTA, DG, MAGASIN
 from core.models import CentreCout, Entrepot
+from . import avenants
 from . import services as s
-from .models import (CommandeAchat, DemandeAchat, DossierImport, Inventaire, Offre, Reception,
+from .models import (AvenantCommande, CommandeAchat, DemandeAchat, DossierImport, Inventaire, Offre, Reception,
                      SortieStock, TransfertStock)
 
 G = 'Achats et stock'
 ACHETEURS = [ACHATS, ADMIN]
 MAGASINIERS = [MAGASIN, ADMIN]
 MOTIF = [('motif', 'Motif du refus', 'text', False)]
+MOTIF_AVENANT = [('motif', 'Motif', 'text', True)]
+
+
+def _sans_avenant_ouvert(cmd):
+    return cmd.statut == 'VALIDEE' and avenants.ouvert(cmd) is None
 
 
 @enregistrer
@@ -107,11 +114,18 @@ class Commandes(Ressource):
                champs=['article', 'quantite', 'prix_unitaire', 'centre_cout'],
                editable=lambda c: c.statut in ('BROUILLON', 'REFUSEE')),
         Lignes('Réceptions', 'receptions', ('numero', 'type', 'date', 'partielle', 'valeur', 'statut')),
+        Lignes('Avenants et demandes d\'annulation', 'avenants', ('numero', 'date', 'nature', 'motif', 'statut', 'role_attendu')),
     ]
     actions = [
         Action('soumettre', 'Envoyer en validation', s.soumettre_commande, lambda c: c.statut in ('BROUILLON', 'REFUSEE'), style='primaire'),
         Action('valider', 'Valider la commande', s.valider_commande, lambda c: c.statut == 'SOUMISE', style='primaire', roles=[DG, ADMIN]),
         Action('refuser', 'Refuser', s.refuser_commande, lambda c: c.statut == 'SOUMISE', style='danger', roles=[DG, ADMIN], champs=MOTIF),
+        # Une commande validée ne se défait que par une demande approuvée selon son circuit (M2-1).
+        Action('avenant', 'Préparer un avenant', avenants.preparer_avenant, _sans_avenant_ouvert, roles=ACHETEURS,
+               champs=MOTIF_AVENANT),
+        Action('annuler', 'Demander l\'annulation du reste', avenants.demander_annulation, _sans_avenant_ouvert, style='danger',
+               roles=ACHETEURS, champs=MOTIF_AVENANT,
+               confirmer='Demander l\'annulation de tout ce qui reste à recevoir ? La demande partira en approbation.'),
     ]
     roles = ACHETEURS
     lecteurs = [COMPTA, MAGASIN]
@@ -121,6 +135,43 @@ class Commandes(Ressource):
 
     def formulaire(self, form, request, obj):
         form.fields['entrepot'].queryset = Entrepot.objects.filter(type='MAGASIN')
+
+
+@enregistrer
+class Avenants(Ressource):
+    """Avenants et demandes d'annulation des commandes validées : exécutés seulement à la dernière approbation."""
+    modele = AvenantCommande
+    slug = 'avenants-commande'
+    groupe = G
+    titre = 'Avenants de commande'
+    colonnes = ('numero', 'date', 'commande', 'fournisseur', 'nature', 'demandeur', 'statut', 'role_attendu')
+    recherche = ('numero', 'commande__numero', 'commande__fournisseur__nom', 'motif')
+    filtres = ('statut', 'nature')
+    champs = ['motif']
+    sections = [('', ['numero', 'commande', 'fournisseur', 'nature', 'date', 'motif', 'demandeur', 'statut', 'role_attendu',
+                      'motif_refus'])]
+    lignes = [Lignes('Lignes de l\'avenant — nouvelles quantités et nouveaux prix', 'lignes',
+                     ('article', 'quantite_avant', 'quantite', 'prix_avant', 'prix_unitaire', 'recu', 'centre_cout'),
+                     champs=['article', 'quantite', 'prix_unitaire', 'centre_cout'],
+                     editable=lambda a: a.nature == 'MODIFICATION' and a.statut in ('BROUILLON', 'REFUSEE'))]
+    actions = actions_circuit(ACHETEURS)
+    gabarit = '_circuit.html'
+    creation = False
+    roles = ACHETEURS
+    lecteurs = None                   # l'approbateur peut avoir tout rôle : la fiche se consulte librement
+
+    def modifiable(self, obj):
+        return obj.statut in ('BROUILLON', 'REFUSEE')
+
+    def autorise(self, action, obj, user):
+        return autorise_circuit(action, obj, user)
+
+    def formulaire_ligne(self, lignes, form, request, obj):
+        if form.instance.ligne_id and 'article' in form.fields:
+            form.fields['article'].disabled = True          # une ligne de la commande garde son article
+
+    def contexte(self, obj, request):
+        return {'demande': obj, 'circuit': etat_circuit(obj), 'decisions': obj.decisions()}
 
 
 def _prestation_maintenance(reception):
@@ -148,9 +199,11 @@ class Receptions(Ressource):
     actions = [
         Action('valider', 'Valider la réception', s.valider_reception, lambda r: r.statut == 'A_RECEVOIR', style='primaire',
                confirmer='Valider la réception avec les quantités saisies ?'),
-        Action('solder', 'Abandonner ce reliquat', s.solder_reception,
-               lambda r: r.statut == 'A_RECEVOIR' and r.commande.receptions.filter(statut='VALIDEE').exists(),
-               style='danger', roles=ACHETEURS, confirmer='Le fournisseur ne livrera pas le solde ?'),
+        Action('annuler_reliquat', 'Demander l\'annulation du reliquat', avenants.demander_annulation_reliquat,
+               lambda r: r.statut == 'A_RECEVOIR' and r.commande.receptions.filter(statut='VALIDEE').exists()
+               and _sans_avenant_ouvert(r.commande),
+               style='danger', roles=ACHETEURS, champs=[('motif', 'Motif (facultatif)', 'text', False)],
+               confirmer='Le fournisseur ne livrera pas le solde ? La demande d\'annulation partira en approbation.'),
     ]
     roles = MAGASINIERS + [ACHATS]
     lecteurs = [COMPTA]

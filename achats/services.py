@@ -252,22 +252,6 @@ def valider_reception(rec, user=None, data=None):
     return message
 
 
-@transaction.atomic
-def solder_reception(rec, user=None, data=None):
-    """Renonce au reliquat d'une commande (le fournisseur ne livrera pas le solde)."""
-    if rec.statut != 'A_RECEVOIR':
-        raise ErreurMetier('Cette réception est déjà validée.')
-    cmd = rec.commande
-    if not cmd.receptions.filter(statut='VALIDEE').exists():
-        raise ErreurMetier('Aucune livraison n\'a encore été reçue sur cette commande.')
-    journaliser(user, cmd, 'Reliquat abandonné', rec.numero)
-    rec.delete()
-    if not cmd.receptions.filter(statut='A_RECEVOIR').exists():
-        cmd.statut = 'SOLDEE'
-        cmd.save()
-    return 'Reliquat abandonné.'
-
-
 # ---------------------------------------------------------------- Transferts, sorties, inventaires
 
 def _sortir(article, entrepot, quantite, d, reference, libelle):

@@ -5,8 +5,9 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Sum
+from django.utils import timezone
 
-from core.models import ZERO, Article, CentreCout, Document, Entrepot, Tiers, stock
+from core.models import ZERO, Article, CentreCout, DemandeApprouvable, Document, Entrepot, Tiers, stock
 
 FG = {'famille__isnull': False}
 FOURNISSEURS = {'type__in': ('FRAIS_GENERAUX', 'TRANSITAIRE')}
@@ -127,7 +128,7 @@ class LigneOffre(models.Model):
 class CommandeAchat(Document):
     SOUCHE = 'CDA'
     STATUTS = [('BROUILLON', 'Brouillon'), ('SOUMISE', 'En attente de validation'), ('VALIDEE', 'Validée — en réception'),
-               ('SOLDEE', 'Soldée'), ('REFUSEE', 'Refusée')]
+               ('SOLDEE', 'Soldée'), ('REFUSEE', 'Refusée'), ('ANNULEE', 'Annulée')]
     fournisseur = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='commandes_achat',
                                     limit_choices_to={'type': 'FRAIS_GENERAUX'}, verbose_name='Fournisseur')
     date = models.DateField('Date')
@@ -200,7 +201,7 @@ class LigneCommande(models.Model):
     cout_complet.short_description = 'Coût complet (FCFA)'
 
     def cout_unitaire(self):
-        return self.cout_complet() / self.quantite
+        return self.cout_complet() / self.quantite if self.quantite else ZERO
 
     def quantite_recue(self):
         return self.receptions.filter(reception__statut='VALIDEE').aggregate(t=Sum('quantite_recue'))['t'] or ZERO
@@ -268,6 +269,78 @@ class LigneReception(models.Model):
     def valeur(self):
         return (self.quantite_recue * self.ligne.cout_unitaire()).quantize(CENT)
     valeur.short_description = 'Valeur (FCFA)'
+
+
+# ---------------------------------------------------------------- Avenant et annulation d'une commande validée (M2-1)
+
+class AvenantCommande(Document, DemandeApprouvable):
+    """Modification ou annulation du reste d'une commande validée, exécutée seulement à la dernière approbation."""
+    SOUCHE = 'AVC'
+    NATURES = [('MODIFICATION', 'Modification de la commande'), ('ANNULATION', 'Annulation du reste à recevoir')]
+    commande = models.ForeignKey(CommandeAchat, on_delete=models.PROTECT, related_name='avenants', editable=False,
+                                 verbose_name='Commande')
+    nature = models.CharField('Nature', max_length=12, choices=NATURES, editable=False)
+    date = models.DateField('Date', default=timezone.localdate, editable=False)
+
+    class Meta:
+        verbose_name = 'Avenant de commande'
+        verbose_name_plural = 'Avenants de commande'
+        ordering = ['-date', '-id']
+
+    def type_circuit(self):
+        return 'AVENANT_COMMANDE' if self.nature == 'MODIFICATION' else 'ANNULATION_COMMANDE'
+
+    def controler(self):
+        from .avenants import controler_avenant
+        controler_avenant(self)
+
+    def executer(self, user):
+        from .avenants import appliquer_avenant
+        return appliquer_avenant(self, user)
+
+    def fournisseur(self):
+        return self.commande.fournisseur
+    fournisseur.short_description = 'Fournisseur'
+
+
+class LigneAvenant(models.Model):
+    """Nouvelle quantité et nouveau prix d'une ligne de la commande, ou ligne nouvelle (sans ligne de commande)."""
+    avenant = models.ForeignKey(AvenantCommande, on_delete=models.CASCADE, related_name='lignes')
+    ligne = models.ForeignKey(LigneCommande, null=True, blank=True, on_delete=models.PROTECT, related_name='avenants',
+                              editable=False, verbose_name='Ligne de commande')
+    article = models.ForeignKey(Article, null=True, blank=True, on_delete=models.PROTECT, limit_choices_to=FG,
+                                verbose_name='Article')
+    quantite = models.DecimalField('Nouvelle quantité', max_digits=12, decimal_places=2)
+    prix_unitaire = models.DecimalField('Nouveau prix unitaire (devise)', max_digits=14, decimal_places=2)
+    centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT,
+                                    verbose_name='Centre de coûts', help_text='Imposé pour les articles stockables.')
+    quantite_avant = models.DecimalField('Quantité avant', max_digits=12, decimal_places=2, null=True, editable=False)
+    prix_avant = models.DecimalField('Prix avant', max_digits=14, decimal_places=2, null=True, editable=False)
+
+    class Meta:
+        ordering = ['id']
+
+    def __str__(self):
+        return f'{self.avenant.numero} / {self.article.code if self.article_id else "ligne nouvelle"}'
+
+    def clean(self):
+        if self.quantite is not None and self.quantite < 0:
+            raise ValidationError('La quantité ne peut pas être négative.')
+        if self.prix_unitaire is not None and self.prix_unitaire < 0:
+            raise ValidationError('Le prix ne peut pas être négatif.')
+        if not self.ligne_id and not self.article_id:
+            raise ValidationError('Choisissez l\'article de la ligne nouvelle.')
+
+    def save(self, *args, **kwargs):
+        if self.ligne_id:
+            self.article_id = self.ligne.article_id
+        if self.article_id and (self.article.stockable or not self.centre_cout_id):
+            self.centre_cout = self.article.centre_cout
+        super().save(*args, **kwargs)
+
+    def recu(self):
+        return self.ligne.quantite_recue() if self.ligne_id else ZERO
+    recu.short_description = 'Déjà reçu'
 
 
 # ---------------------------------------------------------------- Dossier d'import

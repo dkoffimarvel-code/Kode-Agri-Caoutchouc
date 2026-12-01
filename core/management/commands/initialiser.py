@@ -39,6 +39,7 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('FF', 'Facture fournisseur', 'FF-', 'AAAA', 4, 'ANNUELLE'), ('FC', 'Facture client', 'FC-', 'AAAA', 4, 'ANNUELLE'), ('RGL', 'Règlement / encaissement', 'RGL-', 'AAAA', 5, 'ANNUELLE'),
     ('REG', 'Régularisation d\'arrêté', 'REG-', 'AAAA', 4, 'ANNUELLE'), ('PRV', 'Provision', 'PRV-', 'AAAA', 4, 'ANNUELLE'),
     ('DA', 'Demande d\'achat', 'DA-', 'AAAA', 4, 'ANNUELLE'), ('CDA', 'Commande d\'achat frais généraux', 'CDA-', 'AAAA', 4, 'ANNUELLE'),
+    ('AVC', 'Avenant de commande d\'achat', 'AVC-', 'AAAA', 4, 'ANNUELLE'),
     ('RCP', 'Réception frais généraux', 'RCP-', 'AAAA', 4, 'ANNUELLE'), ('IMP', 'Dossier d\'import', 'IMP-', 'AAAA', 4, 'ANNUELLE'),
     ('TRF', 'Transfert de stock', 'TRF-', 'AAAA', 4, 'ANNUELLE'), ('BSM', 'Bon de sortie magasin', 'BSM-', 'AAAA', 4, 'ANNUELLE'),
     ('INV', 'Commande d\'inventaire', 'INV-', 'AAAA', 4, 'ANNUELLE'),
