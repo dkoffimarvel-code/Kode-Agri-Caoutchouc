@@ -24,7 +24,7 @@ from core.models import (PARAMS_DEFAUT, Ecriture, EcritureAnalytique, ErreurMeti
 from production.models import Colis
 from ventes import services as vs
 from ventes.contrats import ANCIENS_TARIFS, clore_contrat, reprendre_anciens_tarifs, signer_contrat, tarif
-from ventes.frais import A_COMPLETER, SAISI, Frais, commander_frais
+from ventes.frais import A_COMPLETER, SAISI, Frais, commander_frais, resume
 from ventes.models import (ChargeLogistique, ContratLogistique, ContratVente, Conteneur, EquivalentConteneur,
                            FraisSupplementaire, LigneSousContrat, OrdreVoyage, PrixReferenceCAF, SousContrat, TarifLogistique)
 from ventes.services import generer_dus, generer_parafiscalite, scinder_sous_contrat, soumettre_sous_contrat
@@ -279,6 +279,19 @@ class CommandesDAppel(Demo):
     def test_un_transitaire_se_commande(self):
         self.client.force_login(self.achats)
         self.assertContains(self.client.get(reverse('creer', args=['commandes-achat'])), self.transitaire.nom)
+
+    def test_le_compte_rendu_donne_l_etat_de_chaque_commande(self):
+        [tarifee] = commander_frais(self.transporteur, self.j, [Frais('VOYAGE_SIMPLE', 1, '')], voyage=self.voyage)
+        self.assertEqual(resume([tarifee]), f'Commandes de frais : {tarifee.numero} validée d\'office '
+                                            f'(contrat {tarifee.contrat_logistique.numero}).')
+        ContratLogistique.objects.update(statut='CLOS')
+        a_completer, saisie = commander_frais(self.transporteur, self.j, [Frais('VOYAGE_SIMPLE', 1, ''),
+                                                                          Frais('IMMOBILISATION', 1, '', 40000)],
+                                              voyage=self.voyage)
+        self.assertEqual((a_completer.statut, saisie.statut), ('BROUILLON', 'SOUMISE'))
+        self.assertEqual(resume([a_completer, saisie]), f'Commandes de frais : {a_completer.numero} à compléter par les '
+                                                        f'achats ; {saisie.numero} soumise à la direction générale.')
+        self.assertEqual(resume([]), '')
 
 
 class Evenements(Demo):
