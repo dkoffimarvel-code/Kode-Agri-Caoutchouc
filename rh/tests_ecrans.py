@@ -394,7 +394,7 @@ class EcransPaie(Demo):
         self.connecter('compta')
         self.assertEqual(self.taches().get('Acomptes sur salaires à verser'), 2)
         _, message = self.poster(f'/e/acomptes/{a_verser.pk}/action/verser/')
-        self.assertIn('Acompte de 30 000 FCFA versé à Lassina Ouattara', message)
+        self.assertIn('Acompte de 30\u202f000 FCFA versé à Lassina Ouattara', message)
         a_verser.refresh_from_db()
         self.assertEqual((a_verser.statut, a_verser.element.rubrique.code, a_verser.element.mois_debut,
                           MouvementTresorerie.objects.get(reference=a_verser.numero).montant),
@@ -440,7 +440,7 @@ class EcransMissions(Demo):
         for texte in ('Demander la mission', 'Indemnités prévues', '2 jours', '1 nuit'):
             self.assertContains(page, texte)
         page, message = self.poster(f'/e/missions/{mission.pk}/action/soumettre/')
-        self.assertIn('65 000 FCFA d\'indemnités prévues', message)
+        self.assertIn('65\u202f000 FCFA d\'indemnités prévues', message)
         self.assertContains(page, 'Décision attendue : Direction générale')
         self.assertNotContains(page, 'Approuver')
         self.assertEqual(self.client.post(f'/e/missions/{mission.pk}/action/approuver/').status_code, 403)
@@ -504,7 +504,7 @@ class EcransMissions(Demo):
         self.assertEqual(OrdreMission.objects.get(pk=nadia.pk).avance_versee, 20000)
         # Au retour d'Awa : 105 000 F d'indemnités pour 80 000 F d'avance, soit 25 000 F à lui verser.
         page, message = self.poster(f'/e/missions/{terminee.pk}/action/decompter/', {'date_retour': '', 'date': ''})
-        self.assertIn('complément de 25 000 FCFA à verser', message)
+        self.assertIn('complément de 25\u202f000 FCFA à verser', message)
         suivi = self.client.get('/rh/missions/avances/')
         self.assertEqual([suivi.context[k] for k in ('a_justifier', 'trop_percus', 'complements')], [20000, 35000, 25000])
         self.assertContains(page, 'Complément de 25\u202f000 FCFA à verser')       # espace fine insécable à l'écran

@@ -8,7 +8,7 @@ from django.db import transaction
 from core.crud import a_role
 from core.ecrans import ADMIN, DG
 from core.hierarchie import approbateurs, approuve_pour, fiche, gestionnaire, perimetre
-from core.models import ErreurMetier, Tiers, journaliser, param
+from core.models import ErreurMetier, Tiers, journaliser, montant_affiche, param
 from . import services as s
 from .models import (Candidature, Contrat, DemandePersonnel, EtapeRecrutement, Poste, PriseDeFonction, ajouter_mois)
 
@@ -36,7 +36,7 @@ def soumettre(demande, user=None, data=None):
     demande.statut = 'SOUMISE' if approbateurs(demande.demandeur) else 'VALIDATION_RH'
     demande.date_soumission, demande.saisie_par = s.aujourd_hui(), s._auteur(user)
     demande.save()
-    journaliser(user, demande, 'Soumission', f'{demande.effectif} poste(s), {s.fcfa(demande.masse_salariale())} FCFA par an')
+    journaliser(user, demande, 'Soumission', f'{demande.effectif} poste(s), {montant_affiche(demande.masse_salariale())} par an')
     return f'Demande {demande.numero} soumise.'
 
 
@@ -204,7 +204,7 @@ def proposer(candidature, user=None, data=None):
     candidature.mode_remuneration = mode
     candidature.essai_mois, candidature.date_prise_fonction, candidature.date_fin_cdd = essai or None, prise, fin_cdd
     candidature.save()
-    journaliser(user, candidature, 'Proposition', f'{type_contrat}, {s.fcfa(salaire)} FCFA, prise de fonction le {prise:%d/%m/%Y}')
+    journaliser(user, candidature, 'Proposition', f'{type_contrat}, {montant_affiche(salaire)}, prise de fonction le {prise:%d/%m/%Y}')
     return f'Proposition faite à {candidature.nom}.'
 
 

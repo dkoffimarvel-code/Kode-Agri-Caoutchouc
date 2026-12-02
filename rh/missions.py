@@ -8,8 +8,8 @@ from django.db.models import Q
 from core.crud import a_role, initiale
 from core.ecrans import ADMIN, COMPTA, DG
 from core.hierarchie import approuve_pour, fiche, gestionnaire, perimetre
-from core.models import (ZERO, CompteTresorerie, ErreurMetier, compte_regle, date_saisie, ecrire, journal_regle, journaliser,
-                         lettrer, lettrer_solde, mouvement_tresorerie)
+from core.models import (ZERO, CompteTresorerie, ErreurMetier, code_devise_societe, compte_regle, date_saisie, ecrire,
+                         journal_regle, journaliser, lettrer, lettrer_solde, montant_affiche, mouvement_tresorerie)
 from core.models import comptabiliser as ecrire_selon_regle
 from . import services as s
 from .models import (BaremeMission, DemandeAbsence, ElementPaie, FeuillePointage, OrdreMission, PeriodePaie, RubriquePaie,
@@ -23,7 +23,6 @@ def _exiger(condition, message):
         raise ErreurMetier(message)
 
 
-_fcfa = s.fcfa
 
 
 def _sienne(mission, user):
@@ -36,8 +35,9 @@ def _jour(data):
 
 
 def _tresorerie(data, usage):
-    tresorerie = CompteTresorerie.objects.filter(pk=(data or {}).get('compte_tresorerie') or 0, actif=True, devise='XOF').first()
-    _exiger(tresorerie is not None, f'Choisissez le compte de caisse ou de banque en FCFA {usage}.')
+    code = code_devise_societe()
+    tresorerie = CompteTresorerie.objects.filter(pk=(data or {}).get('compte_tresorerie') or 0, actif=True, devise=code).first()
+    _exiger(tresorerie is not None, f'Choisissez le compte de caisse ou de banque en {code} {usage}.')
     return tresorerie
 
 
@@ -94,11 +94,11 @@ def soumettre(mission, user=None, data=None):
                                                         mission.date_debut)
     prevues = mission.indemnites_prevues()
     _exiger(mission.avance_demandee <= prevues,
-            f'L\'avance demandée ({_fcfa(mission.avance_demandee)} FCFA) dépasse les indemnités prévues ({_fcfa(prevues)} FCFA).')
+            f'L\'avance demandée ({montant_affiche(mission.avance_demandee)}) dépasse les indemnités prévues ({montant_affiche(prevues)}).')
     mission.statut, mission.saisie_par = 'SOUMIS', s._auteur(user)
     mission.save()
-    journaliser(user, mission, 'Demande', f'{_fcfa(prevues)} FCFA d\'indemnités prévues')
-    return f'Ordre de mission {mission.numero} soumis : {_fcfa(prevues)} FCFA d\'indemnités prévues.'
+    journaliser(user, mission, 'Demande', f'{montant_affiche(prevues)} d\'indemnités prévues')
+    return f'Ordre de mission {mission.numero} soumis : {montant_affiche(prevues)} d\'indemnités prévues.'
 
 
 def _exiger_approbateur(mission, user):
@@ -147,7 +147,7 @@ def annuler(mission, user=None, data=None):
         mouvement_tresorerie(tresorerie, jour, libelle, mission.numero, mission.avance_versee, nature='FOURNISSEURS')
         mission.regularise = mission.avance_versee
         lettrer_solde(salarie, compte_regle('REGUL_MISSION', 'credit'))
-        detail = f'{_fcfa(mission.avance_versee)} FCFA d\'avance remboursés par {tresorerie.code}'
+        detail = f'{montant_affiche(mission.avance_versee)} d\'avance remboursés par {tresorerie.code}'
     else:
         _exiger(user is None or _sienne(mission, user) or gestionnaire(user),
                 'Seuls le missionnaire et le service RH annulent un ordre de mission.')
@@ -171,15 +171,15 @@ def verser_avance(mission, user=None, data=None):
     _exiger(mission.avance_demandee > 0, 'Aucune avance n\'a été demandée pour cette mission.')
     montant = Decimal(str(data.get('montant') or mission.avance_demandee).replace(',', '.')).quantize(Decimal('0.01'))
     _exiger(0 < montant <= mission.avance_demandee,
-            f'Le versement ne dépasse pas l\'avance demandée ({_fcfa(mission.avance_demandee)} FCFA).')
+            f'Le versement ne dépasse pas l\'avance demandée ({montant_affiche(mission.avance_demandee)}).')
     tresorerie, jour, salarie = _tresorerie(data, 'qui verse l\'avance'), _jour(data), mission.missionnaire
     libelle = f'Avance de mission {mission.numero} — {salarie.nom}'
     ecrire_selon_regle('AVANCE_MISSION', jour, libelle, montant, salarie, mission.numero, compte_credit=tresorerie.compte)
     mouvement_tresorerie(tresorerie, jour, libelle, mission.numero, -montant, nature='FOURNISSEURS')
     mission.avance_versee = montant
     mission.save()
-    journaliser(user, mission, 'Avance versée', f'{_fcfa(montant)} FCFA par {tresorerie.code}')
-    return f'Avance de {_fcfa(montant)} FCFA versée à {salarie.nom}.'
+    journaliser(user, mission, 'Avance versée', f'{montant_affiche(montant)} par {tresorerie.code}')
+    return f'Avance de {montant_affiche(montant)} versée à {salarie.nom}.'
 
 
 def _cloturer(mission, user):
@@ -227,13 +227,14 @@ def decompter(mission, user=None, data=None):
         mission.frais_imputes += total
     mission.statut = 'DECOMPTE'
     mission.save()
-    journaliser(user, mission, 'Décompte', f'{_fcfa(mission.cout())} FCFA justifiés pour {_fcfa(mission.avance_versee)} FCFA d\'avance')
+    journaliser(user, mission, 'Décompte',
+                f'{montant_affiche(mission.cout())} justifiés pour {montant_affiche(mission.avance_versee)} d\'avance')
     solde = mission.solde()
     if solde == 0:
         _cloturer(mission, user)
         return f'Mission {mission.numero} décomptée : l\'avance est exactement justifiée, la mission est clôturée.'
     return (f'Mission {mission.numero} décomptée : ' +
-            (f'trop-perçu de {_fcfa(solde)} FCFA à récupérer.' if solde > 0 else f'complément de {_fcfa(-solde)} FCFA à verser.'))
+            (f'trop-perçu de {montant_affiche(solde)} à récupérer.' if solde > 0 else f'complément de {montant_affiche(-solde)} à verser.'))
 
 
 @transaction.atomic
@@ -274,7 +275,7 @@ def regulariser(mission, user=None, data=None):
                                                  mois_fin=mois, libelle=f'Mission {mission.numero}')
     mission.save()
     journaliser(user, mission, 'Régularisation inscrite en paie', f'{rubrique.code} — {mois:%m/%Y}')
-    return f'{_fcfa(abs(solde))} FCFA inscrits sur la paie de {mois:%m/%Y} ({rubrique.libelle}).'
+    return f'{montant_affiche(abs(solde))} inscrits sur la paie de {mois:%m/%Y} ({rubrique.libelle}).'
 
 
 def solder_par_la_paie(periode, user=None):

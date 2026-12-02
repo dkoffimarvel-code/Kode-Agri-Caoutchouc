@@ -11,7 +11,7 @@
 <tr><td colspan="3">Net imposable : {{ b.net_imposable|montant }} — impôt sur les traitements et salaires</td><td></td><td class="num">{{ b.impot|montant }}</td><td></td></tr>
 {% if b.autres_retenues %}<tr><td colspan="3">Autres retenues</td><td></td><td class="num">{{ b.autres_retenues|montant }}</td><td></td></tr>{% endif %}
 <tr><td colspan="3">Charges patronales</td><td></td><td></td><td class="num">{{ b.charges_patronales|montant }}</td></tr>
-<tr><td colspan="3"><b>Net à payer</b></td><td class="num" colspan="2"><b>{{ b.net_a_payer|montant }} FCFA</b></td><td></td></tr></tfoot></table>
+<tr><td colspan="3"><b>Net à payer</b></td><td class="num" colspan="2"><b>{{ b.net_a_payer|montant }} {{ devise_societe.symbole }}</b></td><td></td></tr></tfoot></table>
 {% if resume %}<p class="note">{% for libelle, v in resume %}{{ libelle }} : {{ v|jours }}{% if not forloop.last %} · {% endif %}{% endfor %}</p>{% endif %}
 <p class="note">Règlement : {{ salarie.get_mode_reglement_display }}{% if salarie.banque %} — {{ salarie.banque }} {{ salarie.rib }}{% elif salarie.numero_mobile %} — {{ salarie.numero_mobile }}{% endif %}.{% if b.statut != 'VALIDE' %} Bulletin provisoire : la paie du mois n'est pas encore validée.{% endif %}</p>
 <div class="signatures"><div>L'employeur</div><div>Le salarié</div></div>

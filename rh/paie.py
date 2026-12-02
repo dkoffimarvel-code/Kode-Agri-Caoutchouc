@@ -1,6 +1,6 @@
 """Calcul de la paie (§ 7.3) : barèmes, données du mois, bulletins, validation."""
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from types import SimpleNamespace
 
 from django.db import transaction
@@ -9,8 +9,9 @@ from django.db.models import Count, Q, Sum
 from core.crud import a_role, initiale
 from core.ecrans import ADMIN, CDG, COMPTA, DG
 from core.hierarchie import fiche, gestionnaire
-from core.models import (ZERO, CompteTresorerie, ErreurMetier, Tiers, compte_regle, date_saisie, ecrire, journal_regle,
-                         journaliser, lettrer, lettrer_solde, mouvement_tresorerie, param)
+from core.models import (ZERO, CompteTresorerie, ErreurMetier, Tiers, arrondi, code_devise_societe, compte_regle, date_saisie,
+                         devise_societe, ecrire, journal_regle, journaliser, lettrer, lettrer_solde, montant_affiche,
+                         mouvement_tresorerie, param)
 from core.models import comptabiliser as ecrire_selon_regle
 from . import services as s
 from .formules import DONNEES_PAIE, ErreurFormule, evaluer, noms
@@ -20,20 +21,12 @@ from .models import (Acompte, BaremeImpot, Bulletin, ElementPaie, FeuillePointag
 
 COMPTABLES = [COMPTA, ADMIN]
 
-FRANC = Decimal('1')
 CENTIME = Decimal('0.01')
 
 
 def _exiger(condition, message):
     if not condition:
         raise ErreurMetier(message)
-
-
-def _franc(montant):
-    return Decimal(montant).quantize(FRANC, ROUND_HALF_UP)
-
-
-_fcfa = s.fcfa
 
 
 def _texte(valeur):
@@ -206,6 +199,7 @@ def _calcul(periode, salarie, user=None):
                                    f'« {contrat.get_mode_remuneration_display().lower()} », et son contrat n\'en désigne pas.')
     donnees = donnees_du_mois(salarie, contrat, mois, user)
     fonctions, elements = _fonctions(mois), _elements(salarie, mois)
+    devise = devise_societe()                     # chaque ligne s'arrondit aux décimales de la devise de tenue
     contexte, lignes = dict(donnees), []
     t = dict(brut=ZERO, brut_cotisable=ZERO, brut_imposable=ZERO, cotisations_salariales=ZERO, impot=ZERO, autres_retenues=ZERO,
              charges_patronales=ZERO)
@@ -233,7 +227,7 @@ def _calcul(periode, salarie, user=None):
                 raise ErreurMetier(f'Rubrique {rubrique.code} : {e}')
         else:
             montant = elements.get(rubrique.pk, ZERO)
-        montant = _franc(montant)
+        montant = arrondi(montant, devise)
         contexte[rubrique.code] = montant
         if not montant:
             continue
@@ -251,7 +245,7 @@ def _calcul(periode, salarie, user=None):
             nature=rubrique.nature, categorie=rubrique.categorie, base=base, taux=taux, montant=montant,
             soumis_cotisations=rubrique.soumis_cotisations, soumis_impot=rubrique.soumis_impot, affichage=rubrique.affichage))
     net = t['brut'] - t['cotisations_salariales'] - t['impot'] - t['autres_retenues']
-    _exiger(net >= 0, f'{salarie.nom} : net à payer négatif ({_fcfa(net)} F) — réduisez ou étalez les retenues du mois.')
+    _exiger(net >= 0, f'{salarie.nom} : net à payer négatif ({montant_affiche(net, devise)}) — réduisez ou étalez les retenues du mois.')
     t.update(net_imposable=t['brut_imposable'] - t['cotisations_salariales'], net_a_payer=net)
     return SimpleNamespace(contrat=contrat, structure=structure, lignes=lignes, totaux=t,
                            donnees={nom: _texte(valeur) for nom, valeur in donnees.items()})
@@ -320,7 +314,7 @@ def soumettre(periode, user=None, data=None):
     periode.statut = 'SOUMISE'
     periode.save()
     journaliser(user, periode, 'Soumission', f'{len(bulletins)} bulletin(s)')
-    return f'{periode} soumise à la direction : {len(bulletins)} bulletin(s), {_fcfa(periode.net_a_payer())} FCFA nets à payer.'
+    return f'{periode} soumise à la direction : {len(bulletins)} bulletin(s), {montant_affiche(periode.net_a_payer())} nets à payer.'
 
 
 @transaction.atomic
@@ -438,7 +432,7 @@ def comptabiliser(periode, user=None, data=None):
     from . import missions
     missions.solder_par_la_paie(periode, user)        # RG-7.5 : trop-perçus retenus et compléments versés avec cette paie
     journaliser(user, periode, 'Comptabilisation', f'Pièce {piece.numero}')
-    return f'{periode} comptabilisée (pièce {piece.numero}) : {_fcfa(periode.net_a_payer())} FCFA sont dus au personnel.'
+    return f'{periode} comptabilisée (pièce {piece.numero}) : {montant_affiche(periode.net_a_payer())} sont dus au personnel.'
 
 
 @transaction.atomic
@@ -449,8 +443,9 @@ def payer(periode, user=None, data=None):
     _exiger(periode.statut != 'PAYEE', f'{periode} est déjà payée.')
     _exiger(periode.statut == 'COMPTABILISEE', f'{periode} doit être comptabilisée avant d\'être payée.')
     _exiger(user is None or a_role(user, COMPTABLES), 'Le paiement des salaires revient à la comptabilité.')
-    tresorerie = CompteTresorerie.objects.filter(pk=data.get('compte_tresorerie') or 0, actif=True, devise='XOF').first()
-    _exiger(tresorerie is not None, 'Choisissez le compte de caisse ou de banque en FCFA qui paie les salaires.')
+    code = code_devise_societe()
+    tresorerie = CompteTresorerie.objects.filter(pk=data.get('compte_tresorerie') or 0, actif=True, devise=code).first()
+    _exiger(tresorerie is not None, f'Choisissez le compte de caisse ou de banque en {code} qui paie les salaires.')
     jour, piece, total = date_saisie(data), piece_de(periode), ZERO
     libelle = f'Paiement des salaires — {periode}'
     for bulletin in periode.bulletins.select_related('salarie'):       # un net nul ne s'écrit pas : rien n'est dû
@@ -462,8 +457,8 @@ def payer(periode, user=None, data=None):
     mouvement_tresorerie(tresorerie, jour, libelle, data.get('reference') or piece, -total, nature='FOURNISSEURS')
     periode.statut, periode.date_paiement, periode.compte_tresorerie = 'PAYEE', jour, tresorerie
     periode.save()
-    journaliser(user, periode, 'Paiement', f'{_fcfa(total)} FCFA par {tresorerie.code}')
-    return f'{_fcfa(total)} FCFA de salaires payés par {tresorerie.libelle}.'
+    journaliser(user, periode, 'Paiement', f'{montant_affiche(total)} par {tresorerie.code}')
+    return f'{montant_affiche(total)} de salaires payés par {tresorerie.libelle}.'
 
 
 def exiger_reprise(salarie, mois, rubrique):
@@ -502,8 +497,8 @@ def verser_acompte(acompte, user=None, data=None):
                                                  libelle=f'Acompte {acompte.numero} du {acompte.date:%d/%m/%Y}')
     acompte.statut = 'VERSE'
     acompte.save()
-    journaliser(user, acompte, 'Versement', f'{_fcfa(acompte.montant)} FCFA par {tresorerie.code}')
-    return f'Acompte de {_fcfa(acompte.montant)} FCFA versé à {salarie.nom} ; il sera retenu sur la paie de {acompte.mois:%m/%Y}.'
+    journaliser(user, acompte, 'Versement', f'{montant_affiche(acompte.montant)} par {tresorerie.code}')
+    return f'Acompte de {montant_affiche(acompte.montant)} versé à {salarie.nom} ; il sera retenu sur la paie de {acompte.mois:%m/%Y}.'
 
 
 # ---------------------------------------------------------------- États (§ 7.3.5)

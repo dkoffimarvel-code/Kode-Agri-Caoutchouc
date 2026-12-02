@@ -96,8 +96,8 @@ class Rubriques(Base):
     def test_le_calcul_de_chaque_rubrique_se_lit_en_clair(self):
         resumes = {r.code: r.calcul() for r in RubriquePaie.objects.filter(code__in=('PRIM_TRANSPORT', 'CNPS_PF', 'FDFP_TA', 'ITS',
                                                                                          'ACOMPTE'))}
-        self.assertEqual(resumes, {'PRIM_TRANSPORT': '30 000 F par mois',
-                                   'CNPS_PF': '5 % de BRUT_COTISABLE, plafonné à 70 000 F', 'FDFP_TA': '0,4 % de BRUT_IMPOSABLE',
+        self.assertEqual(resumes, {'PRIM_TRANSPORT': '30\u202f000 FCFA par mois',
+                                   'CNPS_PF': '5 % de BRUT_COTISABLE, plafonné à 70\u202f000 FCFA', 'FDFP_TA': '0,4 % de BRUT_IMPOSABLE',
                                    'ITS': 'max(arrondi(ITS(NET_IMPOSABLE)) - RICF(PARTS), 0)',
                                    'ACOMPTE': 'Montant saisi pour chaque salarié'})
         future = RubriquePaie.objects.create(code='PRIME_FUTURE', libelle='Prime à venir', nature='GAIN', categorie='INDEMNITE',
@@ -554,7 +554,7 @@ class Periode(Base):
                                                                                               'PAIE-2026-03'))
         CompteTresorerie.objects.filter(pk=mobile.pk).update(actif=False)
         for refuse in (mobile, CompteTresorerie.objects.get(code='BQ-USD')):
-            with self.assertRaisesMessage(ErreurMetier, 'compte de caisse ou de banque en FCFA'):
+            with self.assertRaisesMessage(ErreurMetier, 'compte de caisse ou de banque en XOF'):
                 paie.payer(self.periode, self.comptable, {'compte_tresorerie': refuse.pk})
         self.assertEqual(sorted((l.compte.numero, l.tiers, l.debit, l.credit) for l in piece.lignes.all()), [
             ('422', self.koffi, 0, 383936),                              # net à payer, au nom du salarié

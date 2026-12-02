@@ -2,6 +2,7 @@
 centime, les messages et les pages portent le symbole €, jamais le franc CFA."""
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal as D
+from unittest import mock
 
 from django.contrib.auth.models import User
 from django.core.management import call_command
@@ -16,11 +17,18 @@ from compta import services as s
 from compta.models import FactureClient, FactureFournisseur, LigneFactureClient, PlanPeriodique, Reglement
 from core.crud import nombre
 from core.fabrique import fdt_en_stock
-from core.models import (FAMILLES_STOCK, Article, CategorieArticle, Compte, CompteTresorerie, ConfigurationFNE, Entrepot,
-                         ErreurMetier, LigneEcriture, MouvementTresorerie, Parametre, Parcelle, Societe, Tiers, Usine)
+from core.models import (FAMILLES_STOCK, Article, CategorieArticle, CentreCout, Compte, CompteTresorerie, ConfigurationFNE,
+                         Entrepot, ErreurMetier, LigneEcriture, MouvementTresorerie, Parametre, Parcelle, Societe, Tiers, Usine,
+                         montant_affiche)
 from core.tests_devises import passer_en
 from planteurs import services as ps
 from planteurs.models import CommandeAchatFDT, LotFDT, PrixApromac, TicketPesee
+from rh import missions as rm
+from rh import paie
+from rh import services as rs
+from rh.formules import evaluer
+from rh.models import BaremeMission, Contrat, OrdreMission, PeriodePaie, RubriquePaie
+from rh.tests_paie import Base as BasePaie
 from ventes import services as vs
 from ventes.models import ChargeLogistique, ContratVente, FactureVente, PrixReferenceCAF, SousContrat
 
@@ -308,3 +316,71 @@ class Planteurs(EnEuros):
         self.assertEqual(f.montant_livraisons, D('555.30'))
         for url in (f'/planteurs/decompte/{f.pk}/', f'/planteurs/compte/{planteur.pk}/', '/planteurs/encours/'):
             self.page(url)
+
+
+class Paie(BasePaie):
+    """La paie d'une société dont la comptabilité est tenue en euros : rh.tests_paie.Base, la devise choisie avant
+    l'installation."""
+    page = EnEuros.page
+    MARS = date(2026, 3, 1)
+
+    @classmethod
+    def setUpTestData(cls):
+        passer_en('EUR')
+        super().setUpTestData()
+        cls.direction = User.objects.create_superuser('direction', password='x')
+
+    def test_bulletin_au_centime(self):
+        salarie = self.salarie('Awa Koné', date(2026, 1, 1), D('2345.67'))
+        b = paie.calculer(PeriodePaie.objects.get_or_create(mois=self.MARS)[0], salarie)
+        lignes = {l.rubrique.code: l.montant for l in b.lignes.all()}
+        self.assertEqual((lignes['SAL_BASE'], lignes['CNPS_RETRAITE']), (D('2345.67'), D('147.78')))     # 6,3 % de 2 345,67 €
+        montants = list(lignes.values()) + [b.brut, b.cotisations_salariales, b.impot, b.autres_retenues, b.net_a_payer]
+        self.assertTrue(all(m == m.quantize(D('0.01')) for m in montants), montants)
+        self.assertNotEqual(b.net_a_payer % 1, 0)                                   # le net garde ses centimes
+        self.page(reverse('rh-bulletin', args=[b.pk]))
+
+    def test_le_calcul_des_rubriques_se_lit_dans_la_devise(self):
+        calculs = {r.code: r.calcul() for r in RubriquePaie.objects.filter(code__in=('PRIM_TRANSPORT', 'CNPS_PF'))}
+        self.assertEqual(calculs, {'PRIM_TRANSPORT': '30\u202f000 € par mois',
+                                   'CNPS_PF': '5 % de BRUT_COTISABLE, plafonné à 70\u202f000 €'})
+
+    def test_formule_arrondie_aux_decimales_de_la_devise(self):
+        self.assertEqual(evaluer('arrondi(x)', {'x': D('1.555')}), D('1.56'))
+        self.assertEqual(evaluer('arrondi(x, 0)', {'x': D('1.555')}), 2)
+        passer_en('XOF')
+        self.assertEqual(evaluer('arrondi(x)', {'x': D('1.555')}), 2)
+
+    def test_paiement_des_salaires_dans_la_devise_de_la_societe(self):
+        from rh.ecrans import _comptes_de_paiement
+        self.assertEqual({CompteTresorerie.objects.get(pk=pk).devise for pk, _ in _comptes_de_paiement()}, {'EUR'})
+        self.salarie('Awa Koné', date(2026, 1, 1), D('2345.67'))
+        periode = PeriodePaie.objects.create(mois=self.MARS)
+        with mock.patch.object(rs, 'aujourd_hui', return_value=date(2026, 3, 28)):
+            paie.preparer(periode, self.rh)
+            self.approuver(periode)
+            paie.comptabiliser(periode, self.comptable, {'date': '2026-03-30'})
+        with self.assertRaisesMessage(ErreurMetier, 'Choisissez le compte de caisse ou de banque en EUR qui paie les salaires.'):
+            paie.payer(periode, self.comptable, {'compte_tresorerie': CompteTresorerie.objects.get(code='BQ-USD').pk})
+        message = paie.payer(periode, self.comptable, {'compte_tresorerie': CompteTresorerie.objects.get(code='BQ-EUR').pk,
+                                                       'date': '2026-04-02'})
+        self.assertTrue(message.startswith(f'{montant_affiche(periode.net_a_payer())} de salaires payés'), message)
+
+    def test_avance_de_mission_en_euros(self):
+        chef = Tiers.objects.create(type='SALARIE', nom='Chef de collecte', utilisateur=User.objects.create_user('chef'))
+        awa = Tiers.objects.create(type='SALARIE', nom='Awa Koné', utilisateur=User.objects.create_user('awa'),
+                                   responsable=chef)
+        collecte = CentreCout.objects.get(code='COLLECTE')
+        rs.activer_contrat(Contrat.objects.create(salarie=awa, type='CDI', date_debut=date(2022, 1, 3), poste=self.poste,
+                                                  salaire_base=2000, centre_cout=collecte))
+        BaremeMission.objects.create(destination='NATIONAL', duree_min=1, per_diem=100, hebergement=80)
+        with mock.patch.object(rs, 'aujourd_hui', return_value=date(2026, 3, 2)):
+            mission = OrdreMission.objects.create(
+                missionnaire=awa, objet='Tournée de collecte', destination='Aboisso', zone_destination='NATIONAL',
+                date_debut=date(2026, 3, 10), date_fin=date(2026, 3, 12), transport='VEHICULE_SERVICE', frais_transport=10,
+                avance_demandee=D('150.50'), centre_cout=collecte)
+            rm.soumettre(mission, awa.utilisateur)
+            rm.approuver(mission, chef.utilisateur)
+            message = rm.verser_avance(mission, self.comptable, {'compte_tresorerie': CompteTresorerie.objects.get(code='CAISSE').pk,
+                                                                 'date': '2026-03-09'})
+        self.assertEqual(message, 'Avance de 150,50 € versée à Awa Koné.')

@@ -212,7 +212,7 @@ class Ordres(Base):
             m.annuler(mission, self.awa.utilisateur)                     # il y a de l'argent à reprendre
         with self.assertRaisesMessage(ErreurMetier, 'compte'):
             m.annuler(mission, self.comptable, {})
-        self.assertIn('80 000 FCFA d\'avance remboursés par CAISSE',
+        self.assertIn('80\u202f000 FCFA d\'avance remboursés par CAISSE',
                       m.annuler(mission, self.comptable, {'compte_tresorerie': self.caisse.pk, 'date': '2026-03-09'}))
         remboursement = MouvementTresorerie.objects.filter(reference=mission.numero).order_by('id').last()
         self.assertEqual((mission.statut, mission.solde(), self.compte_avances(), remboursement.montant, remboursement.date),
@@ -240,7 +240,7 @@ class Avances(Base):
         mobile = CompteTresorerie.objects.get(code='MOMO')
         CompteTresorerie.objects.filter(pk=mobile.pk).update(actif=False)
         for refuse in (mobile, CompteTresorerie.objects.get(code='BQ-USD')):
-            with self.assertRaisesMessage(ErreurMetier, 'en FCFA qui verse l\'avance'):
+            with self.assertRaisesMessage(ErreurMetier, 'en XOF qui verse l\'avance'):
                 m.verser_avance(mission, self.comptable, {**versement, 'compte_tresorerie': refuse.pk})
         m.verser_avance(mission, self.comptable, versement)
         ligne = LigneEcriture.objects.get(tiers=self.awa, compte__numero='4211')

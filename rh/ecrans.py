@@ -5,7 +5,7 @@ from django.urls import reverse
 from core.crud import Action, Choix, Lignes, Ressource, a_role, enregistrer, page
 from core.ecrans import ADMIN, BORNE, COMPTA, DG, P, RessourceTiers
 from core.hierarchie import approbateurs, approuve_pour, fiche, gestionnaire
-from core.models import CompteTresorerie, Tiers, param
+from core.models import CompteTresorerie, Tiers, code_devise_societe, montant_affiche, param
 from frais import services as fs
 from . import carriere
 from . import missions as ms
@@ -325,7 +325,7 @@ class Demandes(RessourceTemps):
 # ---------------------------------------------------------------- Paie (§ 7.3)
 
 def _comptes_de_paiement():
-    return [(c.pk, str(c)) for c in CompteTresorerie.objects.filter(actif=True, devise='XOF')]
+    return [(c.pk, str(c)) for c in CompteTresorerie.objects.filter(actif=True, devise=code_devise_societe())]
 
 
 def _mois(form, *champs):
@@ -415,7 +415,7 @@ class Periodes(RessourcePaie):
 
 def _recalculer(bulletin, user=None, data=None):
     bulletin = paie.calculer(bulletin.periode, bulletin.salarie, user)
-    return f'Bulletin {bulletin.numero} recalculé : {s.fcfa(bulletin.net_a_payer)} FCFA nets à payer.'
+    return f'Bulletin {bulletin.numero} recalculé : {montant_affiche(bulletin.net_a_payer)} nets à payer.'
 
 
 @enregistrer
@@ -523,7 +523,7 @@ class Acomptes(RessourcePaie):
 
     def formulaire(self, form, request, obj):
         _salaries_actifs(form)
-        form.fields['compte_tresorerie'].queryset = CompteTresorerie.objects.filter(actif=True, devise='XOF')
+        form.fields['compte_tresorerie'].queryset = CompteTresorerie.objects.filter(actif=True, devise=code_devise_societe())
         _mois(form, 'mois')
 
 

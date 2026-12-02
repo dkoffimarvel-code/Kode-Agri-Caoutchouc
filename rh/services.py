@@ -36,10 +36,6 @@ def _jours(n):
     return f'{Decimal(n).normalize():f}'.replace('.', ',')
 
 
-def fcfa(montant):
-    """Montant en francs, milliers séparés : 1 250 000."""
-    return f'{montant:,.0f}'.replace(',', ' ')
-
 
 def _valider(objet):
     try:
