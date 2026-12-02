@@ -13,7 +13,8 @@ from django.utils import timezone
 from achats import services as s
 from achats.models import CommandeAchat, DemandeAchat, LigneCommande, LigneDemande, Offre, fournisseur_generique
 from core.ecrans import ACHATS
-from core.models import Article, CategorieArticle, Entrepot, ErreurMetier, Parametre, Tiers, param_texte
+from core.models import (Article, CategorieArticle, Entrepot, ErreurMetier, Parametre, Tiers, code_devise_societe,
+                         param_texte)
 
 
 def utilisateur(nom, *roles):
@@ -81,6 +82,19 @@ class FournisseurDeDemande(Base):
         s.soumettre_demande(generique)
         s.approuver_demande(generique, self.acheteur)
         self.assertFalse(generique.offres.exists())                  # le générique attend l'appel d'offres
+
+    def test_l_offre_preparee_est_dans_la_devise_de_la_societe_sauf_pour_un_fournisseur_etranger(self):
+        """Un fournisseur local fait son offre dans la devise de la société, quelle que soit la devise de sa fiche
+        (« EUR » par défaut) ; un fournisseur étranger dans la sienne."""
+        local = Tiers.objects.create(type='FRAIS_GENERAUX', nom='Quincaillerie du Plateau', localite='Abidjan',
+                                     devise='EUR')
+        etranger = Tiers.objects.create(type='FRAIS_GENERAUX', nom='Rubber Tools Inc.', localite='Houston',
+                                        etranger=True, devise='USD')
+        for fournisseur, devise in ((local, code_devise_societe()), (etranger, 'USD')):
+            da = self.demande(fournisseur=fournisseur)
+            s.soumettre_demande(da)
+            s.approuver_demande(da, self.acheteur)
+            self.assertEqual(da.offres.get().devise, devise, fournisseur.nom)
 
     def test_formulaire_de_demande_propose_le_generique(self):
         self.client.force_login(self.acheteur)
