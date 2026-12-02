@@ -1235,28 +1235,35 @@ def deverser(d, compte_, montant, axes=None, origine='', piece='', libelle='', l
         ligne=ligne, deversement_direct=ligne is None)
 
 
-def imputer(ligne, axes=None, origine=''):
-    """Journal analytique d'une ligne comptable.
-
-    `axes` est un dictionnaire d'axes (voir AXES) ou une liste de dictionnaires pondérés par « part » : la ligne est alors
-    ventilée, la dernière part absorbant les arrondis. Sans précision, une ligne de charge ou de produit va à l'activité de
-    son compte et une ligne de bilan n'est pas imputée.
-    """
-    if axes is None:
-        if ligne.compte.nature == 'BILAN':
-            return []
-        axes = {}
+def ventiler(total, axes):
+    """[(montant, axes)] : `total` ventilé sur un dictionnaire d'axes (voir AXES) ou sur une liste de dictionnaires
+    pondérés par « part », la dernière part absorbant les arrondis. Une part nulle sans quantité est omise."""
     ventilation = [axes] if isinstance(axes, dict) else list(axes)
-    total, e = ligne.debit - ligne.credit, ligne.ecriture
     parts = sum((Decimal(str(v.get('part', 1))) for v in ventilation), ZERO)
-    reste, crees = total, []
+    reste, resultat = total, []
     for i, v in enumerate(ventilation):
         dernier = i == len(ventilation) - 1
         montant = reste if dernier or not parts else (total * Decimal(str(v.get('part', 1))) / parts).quantize(Decimal('0.01'))
         reste -= montant
         if montant or v.get('quantite'):
-            crees.append(deverser(e.date, ligne.compte, montant, v, origine, e.piece, e.libelle, ligne))
-    return crees
+            resultat.append((montant, v))
+    return resultat
+
+
+def imputer(ligne, axes=None, origine=''):
+    """Journal analytique d'une ligne comptable.
+
+    `axes` est un dictionnaire d'axes (voir AXES) ou une liste de dictionnaires pondérés par « part » : la ligne est alors
+    ventilée (voir `ventiler`). Sans précision, une ligne de charge ou de produit va à l'activité de son compte et une
+    ligne de bilan n'est pas imputée.
+    """
+    if axes is None:
+        if ligne.compte.nature == 'BILAN':
+            return []
+        axes = {}
+    e = ligne.ecriture
+    return [deverser(e.date, ligne.compte, montant, v, origine, e.piece, e.libelle, ligne)
+            for montant, v in ventiler(ligne.debit - ligne.credit, axes)]
 
 
 def ecrire(journal, d, libelle, lignes, piece='', origine=''):
@@ -1414,6 +1421,39 @@ def comptabiliser(evenement, d, libelle, montant, tiers=None, piece='', compte_d
         (debit, tiers if 'D' in schema.tiers else None, d_, c_, _axes_regle(analytique_debit, r.centre_debit)),
         (credit, tiers if 'C' in schema.tiers else None, c_, d_, _axes_regle(analytique_credit, r.centre_credit))],
         piece, evenement)
+
+
+def comptabiliser_stock(evenement, mode, d, libelle, montant, piece='', analytique_debit=None, analytique_credit=None):
+    """Flux d'un stock tenu par famille (M2-2 : CONSO_FDT, ENTREE_PF, SORTIE_PF).
+
+    En inventaire permanent, l'écriture de la règle. En intermittent, aucune écriture générale : les mêmes lignes
+    analytiques (origine, pièce, axes, quantités, montants), en déversement direct sur le compte de résultat de la règle,
+    qui remplace le compte de stock ; le centre de stock garde la valeur en attente de régularisation. Retourne l'écriture,
+    ou la liste des lignes analytiques.
+    """
+    if mode != 'INTERMITTENT':
+        return comptabiliser(evenement, d, libelle, montant, piece=piece, analytique_debit=analytique_debit,
+                             analytique_credit=analytique_credit)
+    montant = Decimal(montant).quantize(Decimal('0.01'))
+    if montant == 0:
+        return []
+    verifier_periode(d)
+    r, schema = regle(evenement), SCHEMAS[evenement]
+    comptes = {'debit': r.compte_debit, 'credit': r.compte_credit}
+    stock_ = [cote for cote, c in comptes.items() if c is not None and c.nature == 'BILAN']
+    resultat = [c for c in comptes.values() if c is not None and c.nature != 'BILAN']
+    if len(stock_) != 1 or len(resultat) != 1:
+        raise ErreurMetier(f'« {schema.libelle} » : en inventaire intermittent, la règle doit porter un compte de stock et un '
+                           'compte de résultat.')
+    jambes = []
+    for cote, signe, axes in (('debit', 1, analytique_debit), ('credit', -1, analytique_credit)):
+        ventilation = ventiler(signe * montant, _axes_regle(axes, getattr(r, f'centre_{cote}')) or {})
+        if cote == stock_[0] and any(v.get('centre_cout') is None or v['centre_cout'].type == 'PRINCIPAL'
+                                     for _, v in ventilation):
+            raise ErreurMetier(f'« {schema.libelle} » : en inventaire intermittent, le côté stock de la règle doit être '
+                               'imputé à un centre de stock ; paramétrez-le dans la règle de comptabilisation.')
+        jambes += ventilation
+    return [deverser(d, resultat[0], m, v, evenement, piece, libelle) for m, v in jambes]
 
 
 def _lettrer_si_soldees(lignes):

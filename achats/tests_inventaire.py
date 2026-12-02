@@ -14,9 +14,9 @@ from django.urls import reverse
 
 from compta import services as cs
 from compta.models import FactureClient
-from core.models import (FAMILLES_STOCK, Article, CategorieArticle, CentreCout, Compte, ConfigurationFNE, EcritureAnalytique,
-                         Entrepot, LigneEcriture, Parametre, RegleComptable, Tiers, Usine, entrepot, famille_stock,
-                         mode_inventaire, mouvement)
+from core.models import (FAMILLES_STOCK, Article, CategorieArticle, CentreCout, Compte, ConfigurationFNE, Ecriture,
+                         EcritureAnalytique, Entrepot, ErreurMetier, LigneEcriture, Parametre, RegleComptable, Tiers, Usine,
+                         comptabiliser_stock, entrepot, famille_stock, mode_inventaire, mouvement)
 from production.models import CentreCharge
 from . import services as acs
 from .models import CommandeAchat, LigneCommande, LigneSortie, SortieStock
@@ -145,3 +145,53 @@ class Familles(Base):
         achat.refresh_from_db()
         fdt.refresh_from_db()
         self.assertEqual((achat.mode, fdt.mode), ('INTERMITTENT', 'PERMANENT'))
+
+
+class Ecritures(Base):
+    def lignes(self, piece):
+        return sorted(EcritureAnalytique.objects.filter(piece=piece).values_list(
+            'origine', 'activite', 'centre_cout__code', 'usine__code', 'quantite', 'montant'), key=repr)
+
+    def test_permanent_passe_l_ecriture_de_la_regle(self):
+        axes = {'usine': self.usine}
+        comptabiliser_stock('CONSO_FDT', 'PERMANENT', J, 'Consommation', 1000, piece='P-1',
+                            analytique_debit={**axes, 'quantite': 10}, analytique_credit={**axes, 'quantite': -10})
+        self.assertEqual((self.solde('6032'), self.solde('321')), (1000, -1000))
+
+    def test_intermittent_deverse_les_memes_lignes_analytiques(self):
+        axes = {'usine': self.usine}
+        for mode, piece in (('PERMANENT', 'P-1'), ('INTERMITTENT', 'P-2')):
+            comptabiliser_stock('CONSO_FDT', mode, J, 'Consommation', 1000, piece=piece,
+                                analytique_debit={**axes, 'quantite': 10}, analytique_credit={**axes, 'quantite': -10})
+        self.assertEqual(self.lignes('P-2'), self.lignes('P-1'))
+        self.assertFalse(Ecriture.objects.filter(piece='P-2').exists())
+        directs = EcritureAnalytique.objects.filter(piece='P-2')
+        self.assertEqual({(e.compte.numero, e.deversement_direct) for e in directs}, {('6032', True)})
+
+    def test_intermittent_ventile_par_grade(self):
+        tsr10, offspecs = Article.objects.get(code='TSR10'), Article.objects.get(code='OFFSPECS')
+        parts = [{'grade': tsr10, 'usine': self.usine, 'part': 2, 'quantite': 2520},
+                 {'grade': offspecs, 'usine': self.usine, 'part': 1, 'quantite': 1260}]
+        comptabiliser_stock('ENTREE_PF', 'INTERMITTENT', J, 'Production', D('1000.01'), piece='P-3',
+                            analytique_debit=parts, analytique_credit=parts)
+        self.assertEqual(self.analytique('centre_cout__code', piece='P-3'), {None: D('-1000.01'), 'STK-PF': D('1000.01')})
+        self.assertEqual(self.analytique('grade__code', piece='P-3', activite='STOCK_PF'),
+                         {'OFFSPECS': D('-333.34'), 'TSR10': D('-666.67')})
+
+    def test_intermittent_montant_negatif_ou_nul(self):
+        self.assertEqual(comptabiliser_stock('SORTIE_PF', 'INTERMITTENT', J, 'Retour', 0, piece='P-4'), [])
+        comptabiliser_stock('SORTIE_PF', 'INTERMITTENT', J, 'Retour', -500, piece='P-5')
+        self.assertEqual(self.analytique('activite', piece='P-5'), {'': 500, 'STOCK_PF': -500})
+
+    def test_intermittent_refuse_une_periode_verrouillee(self):
+        Parametre.objects.filter(cle='DATE_VERROU').update(valeur='2026-03-31')
+        with self.assertRaises(ErreurMetier):
+            comptabiliser_stock('CONSO_FDT', 'INTERMITTENT', J, 'Consommation', 1000, piece='P-6')
+        self.assertFalse(EcritureAnalytique.objects.filter(piece='P-6').exists())
+
+    def test_intermittent_exige_un_centre_de_stock(self):
+        """Sans centre de stock, la valeur en attente tomberait dans l'activité du compte et la consommation s'annulerait."""
+        RegleComptable.objects.filter(evenement='CONSO_FDT').update(centre_credit=None)
+        with self.assertRaises(ErreurMetier):
+            comptabiliser_stock('CONSO_FDT', 'INTERMITTENT', J, 'Consommation', 1000, piece='P-7')
+        self.assertFalse(EcritureAnalytique.objects.filter(piece='P-7').exists())
