@@ -554,6 +554,16 @@ class UnitesDOeuvre(Base):
         page = self.client.get(reverse('detail', args=['immobilisations', i.pk])).content.decode()
         self.assertIn('Suivi des unités d\'œuvre', page)
 
+    def test_pas_de_suivi_avant_la_mise_en_service_ni_pour_un_bien_lineaire(self):
+        """Le suivi des unités d'œuvre ne s'affiche ni sur un bien par unités encore en brouillon, ni sur un bien amorti
+        en linéaire, même en service."""
+        brouillon, lineaire = self.unites(releve_depart=1000), self.en_service(designation='Presse')
+        self.client.force_login(utilisateur('compta', COMPTA))
+        for i in (brouillon, lineaire):
+            page = self.client.get(reverse('detail', args=['immobilisations', i.pk]))
+            self.assertEqual((page.context['suivi'], i.methode), (None, 'UNITES' if i == brouillon else 'LINEAIRE'))
+            self.assertNotContains(page, 'Suivi des unités d\'œuvre')
+
     def test_une_dotation_due_sur_les_releves_est_signalee_au_controle_de_gestion(self):
         """Janvier et février relevés mais pas dotés : 1 320 000 F manquent au coût de revient le 15 mars. Le relevé du
         10 mars n'y compte pas : mars, mois en cours, n'est pas en retard."""
