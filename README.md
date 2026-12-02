@@ -432,10 +432,11 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   nomme un vrai fournisseur voit son offre préparée à l'approbation, prix à compléter. Le générique ne reçoit ni offre,
   ni commande, ni facture.
 - **Avenants et annulation des commandes** : une commande validée ne se défait que par une demande approuvée.
-  - *Avenant* : nouvelles quantités, nouveaux prix, lignes nouvelles ; *annulation du reste* : chaque ligne ramenée à
-    la quantité reçue au moment de l'approbation, une livraison validée entre-temps restant acquise (depuis la
-    commande, ou « Demander l'annulation du reliquat » depuis une réception en attente, qui remplace l'ancien
-    « Abandonner ce reliquat »).
+  - *Avenant* (« Préparer un avenant » sur la commande) : nouvelles quantités, nouveaux prix, lignes nouvelles ;
+    *annulation du reste* (« Demander l'annulation du reste » sur la commande, ou « Demander l'annulation du
+    reliquat » depuis une réception en attente, qui remplace l'ancien « Abandonner ce reliquat ») : chaque ligne
+    ramenée à la quantité reçue au moment de l'approbation, une livraison validée entre-temps restant acquise. La
+    liste Achats et stock → Avenants de commande les suit toutes ; elle ne crée rien.
   - La demande suit le circuit d'approbation de son type (Paramétrage → Circuits d'approbation : une étape par rôle, la
     Direction seule par défaut), figé à la soumission. Rien ne change avant la dernière approbation ; ni le demandeur
     ni l'auteur de la soumission ne décident de la demande, une même personne n'approuve qu'une étape,
@@ -1203,9 +1204,11 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
 
 ### Corrections des modules 2 à 6
 
-Quinze corrections ont suivi la livraison des onze modules. Chacune s'utilise depuis les écrans, figure dans la
-démonstration et est couverte par des tests ; le détail est dans les paragraphes cités. Une base existante se met à
-jour par `migrate` puis `initialiser` (voir « Mettre à jour une base existante »).
+Quinze corrections ont suivi la livraison des onze modules. Chacune s'utilise depuis les écrans et est couverte par
+des tests ; la démonstration les montre toutes sauf deux : M2-2, car elle reste en inventaire permanent (les tests
+couvrent l'intermittent), et M3-5, qu'on essaie depuis n'importe quelle fiche en service. Le détail est dans les
+paragraphes cités. Une base existante se met à jour par `migrate` puis `initialiser` (voir « Mettre à jour une base
+existante »).
 
 - **Circuits d'approbation** (socle commun, `core/approbations.py`) : Paramétrage → Circuits d'approbation, une étape
   par rôle, la Direction seule par défaut. Le circuit est figé à la soumission ; rien ne s'exécute avant la dernière
@@ -1213,8 +1216,9 @@ jour par `migrate` puis `initialiser` (voir « Mettre à jour une base existante
   annulations de commandes, et aux annulations d'immobilisations.
 - **Module 2 — Achats et stock** :
   - *M2-1* : une commande validée se modifie par un avenant (quantités, prix, lignes nouvelles) ou s'annule pour son
-    reste, par une demande approuvée (Achats et stock → Avenants de commande ; « Demander l'annulation du reliquat »
-    depuis une réception en attente). Voir « Avenants et annulation des commandes ».
+    reste, par une demande approuvée (« Préparer un avenant » ou « Demander l'annulation du reste » sur la commande,
+    « Demander l'annulation du reliquat » depuis une réception en attente ; Achats et stock → Avenants de commande
+    pour les suivre). Voir « Avenants et annulation des commandes ».
   - *M2-2* : inventaire permanent ou intermittent par famille de stock (achats stockés, fond de tasse, produits finis),
     avec la régularisation et le changement de mode (Achats et stock → Régularisation des stocks). Voir « Mode
     d'inventaire ».
