@@ -7,7 +7,8 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Sum
 
-from core.models import ZERO, CentreCout, CertifiableFNE, Compte, CompteTresorerie, Document, MouvementTresorerie, Tiers, param
+from core.models import (ZERO, CentreCout, CertifiableFNE, Compte, CompteTresorerie, Document, MouvementTresorerie, Tiers,
+                         arrondi, code_devise_societe, en_devise_societe, est_locale, param, valider_devise)
 
 CENT = Decimal('0.01')
 FOURNISSEURS = {'type__in': ('FRAIS_GENERAUX', 'TRANSITAIRE')}
@@ -24,8 +25,9 @@ class FactureFournisseur(Document):
     reference = models.CharField('N° de facture du fournisseur', max_length=60)
     date = models.DateField('Date de facture')
     echeance = models.DateField('Échéance', null=True, blank=True, help_text='Vide : délai de paiement par défaut.')
-    devise = models.CharField('Devise', max_length=3, default='XOF')
-    taux_change = models.DecimalField('Taux de change (FCFA pour 1 unité)', max_digits=12, decimal_places=4, default=1)
+    devise = models.CharField('Devise', max_length=3, default=code_devise_societe, validators=[valider_devise])
+    taux_change = models.DecimalField('Cours (devise de la société pour 1 unité)', max_digits=18, decimal_places=8,
+                                      default=1)
     taux_tva = models.DecimalField('Taux de TVA (%)', max_digits=5, decimal_places=2, null=True, blank=True,
                                    help_text='Vide : déterminé par la position fiscale du fournisseur (local / étranger).')
     statut = models.CharField('Statut', max_length=12, choices=STATUTS, default='BROUILLON', editable=False)
@@ -38,6 +40,8 @@ class FactureFournisseur(Document):
         ordering = ['-date', '-id']
 
     def save(self, *args, **kwargs):
+        if est_locale(self.devise):
+            self.taux_change = 1                    # une facture dans la devise de la société est toujours au cours 1
         if self.taux_tva is None:
             # RG-8.3 : la position fiscale du fournisseur fixe le taux (étranger : TVA et droits via le dossier d'import).
             self.taux_tva = self.fournisseur.position().taux_tva_achats
@@ -190,10 +194,15 @@ class LigneFacture(models.Model):
 # ---------------------------------------------------------------- Facture client (ventes locales)
 
 class FactureClient(Document, CertifiableFNE):
-    """Facture de vente locale en FCFA : colis vendus depuis le stock et lignes libres, avec TVA collectée."""
+    """Facture de vente locale dans la devise de la société : colis vendus depuis le stock et lignes libres, avec TVA
+    collectée."""
     SOUCHE = 'FC'
     STATUTS = [('BROUILLON', 'Brouillon'), ('VALIDEE', 'Validée — à encaisser'), ('SOLDEE', 'Encaissée')]
-    devise, taux_change = 'XOF', Decimal(1)          # même interface que les factures en devise, pour les règlements
+    taux_change = Decimal(1)                         # même interface que les factures en devise, pour les règlements
+
+    @property
+    def devise(self):
+        return code_devise_societe()
     client = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='factures_client',
                                limit_choices_to={'type': 'CLIENT'}, verbose_name='Client')
     date = models.DateField('Date de facture')
@@ -304,10 +313,12 @@ class Reglement(Document):
     compte_tresorerie = models.ForeignKey(CompteTresorerie, on_delete=models.PROTECT, verbose_name='Compte de trésorerie')
     mode = models.CharField('Moyen de paiement', max_length=10, choices=Tiers.MODES, default='VIREMENT')
     montant = models.DecimalField('Montant (devise de la facture)', max_digits=16, decimal_places=2)
-    taux_change = models.DecimalField('Cours du jour (FCFA pour 1 unité)', max_digits=12, decimal_places=4, default=1)
+    taux_change = models.DecimalField('Cours du jour (devise de la société pour 1 unité)', max_digits=18, decimal_places=8,
+                                      default=1)
     reference = models.CharField('Référence de paiement', max_length=40, blank=True)
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
-    ecart_change = models.DecimalField('Écart de change (FCFA)', max_digits=16, decimal_places=2, default=ZERO, editable=False)
+    ecart_change = models.DecimalField('Écart de change (devise de la société)', max_digits=16, decimal_places=2, default=ZERO,
+                                       editable=False)
 
     class Meta:
         verbose_name = 'Règlement / encaissement'
@@ -386,7 +397,7 @@ class EcheanceTresorerie(models.Model):
     rubrique = models.CharField('Rubrique', max_length=15, choices=RUBRIQUES)
     nature = models.CharField('Nature', max_length=100)
     date = models.DateField('Échéance')
-    montant = models.DecimalField('Montant (FCFA)', max_digits=18, decimal_places=2,
+    montant = models.DecimalField('Montant (devise de la société)', max_digits=18, decimal_places=2,
                                   help_text='Toujours positif : le sens découle de la rubrique.')
     realisee = models.BooleanField('Réalisée (ne plus projeter)', default=False)
 
@@ -441,7 +452,7 @@ class Regularisation(Document):
         if self.montant is None and self.montant_total and self.periode_debut and self.periode_fin:
             total = _mois_entre(self.periode_debut, self.periode_fin)
             restants = _mois_entre(self.date, self.periode_fin) - 1
-            self.montant = (self.montant_total * restants / total).quantize(Decimal('1'))
+            self.montant = arrondi(self.montant_total * restants / total)
         super().save(*args, **kwargs)
 
     def date_extourne(self):
@@ -472,7 +483,7 @@ class PlanPeriodique(models.Model):
         return self.libelle
 
     def quote_part(self):
-        return (self.montant_total / self.nb_periodes).quantize(Decimal('1'))
+        return arrondi(self.montant_total / self.nb_periodes)
     quote_part.short_description = 'Quote-part mensuelle'
 
     def cumul(self):
@@ -553,8 +564,8 @@ class Avoir(Document, CertifiableFNE):
     date = models.DateField('Date de l\'avoir')
     nature = models.CharField('Nature', max_length=10, choices=NATURES)
     motif = models.TextField('Motif')
-    devise = models.CharField('Devise', max_length=3, default='XOF', editable=False)
-    taux_change = models.DecimalField('Cours de la facture', max_digits=12, decimal_places=4, default=1, editable=False)
+    devise = models.CharField('Devise', max_length=3, default=code_devise_societe, editable=False)
+    taux_change = models.DecimalField('Cours de la facture', max_digits=18, decimal_places=8, default=1, editable=False)
     taux_tva = models.DecimalField('Taux de TVA (%)', max_digits=5, decimal_places=2, default=ZERO, editable=False)
     montant_impute = models.DecimalField('Imputé sur la facture d\'origine', max_digits=16, decimal_places=2, default=ZERO,
                                          editable=False)
@@ -583,8 +594,8 @@ class Avoir(Document, CertifiableFNE):
     total_ttc.short_description = 'Total TTC'
 
     def montant_fcfa(self):
-        return (self.total_ttc() * self.taux_change).quantize(Decimal('1'))
-    montant_fcfa.short_description = 'Contre-valeur (FCFA)'
+        return en_devise_societe(self.total_ttc(), self.taux_change)
+    montant_fcfa.short_description = 'Contre-valeur (devise de la société)'
 
     def rembourse(self):
         return self.reglements.filter(statut='VALIDE').aggregate(t=Sum('montant'))['t'] or ZERO
@@ -638,7 +649,7 @@ class ImputationAvoir(models.Model):
     facture_vente = models.ForeignKey('ventes.FactureVente', null=True, blank=True, on_delete=models.PROTECT, related_name='+')
     date = models.DateField('Date')
     montant = models.DecimalField('Montant (devise)', max_digits=16, decimal_places=2)
-    ecart_change = models.DecimalField('Écart de change (FCFA)', max_digits=16, decimal_places=2, default=ZERO)
+    ecart_change = models.DecimalField('Écart de change (devise de la société)', max_digits=16, decimal_places=2, default=ZERO)
 
     class Meta:
         verbose_name = 'Imputation d\'avoir'

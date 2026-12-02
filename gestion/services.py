@@ -13,12 +13,13 @@ from django.utils.http import urlencode
 from django.dispatch import receiver
 
 from core.crud import a_role                                    # noqa: F401 — utilisé par les pages
+from core.crud import nombre as en_chiffres
 from core.models import (ACTIVITES, RUBRIQUES, ZERO, Article, Campagne, CentreCout, Compte, CompteTresorerie,
                          EcritureAnalytique, ErreurMetier, LigneEcriture, MouvementTresorerie, Usine, ZoneCollecte,
-                         activite_de, campagne_du, corriger_imputation, deverser, imputation_corrigee, imputer,
-                         journaliser, param, param_texte)
+                         activite_de, arrondi, campagne_du, code_devise_societe, corriger_imputation, deverser,
+                         devise_societe, imputation_corrigee, imputer, journaliser, montant_affiche, param, param_texte)
 from .models import (MOIS, BonCapex, Budget, CleRepartition, CoutStandard, Indicateur, LigneBudget, LigneBudgetDetail,
-                     Repartition, UniteOeuvre, fin_de_mois)
+                     Repartition, UniteOeuvre, fin_de_mois, unite_indicateur)
 
 CENT = Decimal('0.01')
 RESULTAT = ('CHARGE', 'PRODUIT')
@@ -109,7 +110,7 @@ def corriger(ecriture, user=None, data=None):
     if not axes:
         raise ErreurMetier('Indiquez au moins un axe à corriger.')
     cible = corriger_imputation(ecriture, user, nombre(data['montant']) if data.get('montant') else None, **axes)
-    return f'Affectation corrigée : {_fcfa(cible.montant)} FCFA — {cible.get_activite_display() or "en attente de répartition"}.'
+    return f'Affectation corrigée : {montant_affiche(cible.montant)} — {cible.get_activite_display() or "en attente de répartition"}.'
 
 
 # ---------------------------------------------------------------- Affectation des coûts (§ 9.1.3)
@@ -189,7 +190,7 @@ def repartir(mois, user=None):
     reparti = ZERO
     for rep in Repartition.objects.filter(mois=mois).select_related('charge'):
         reparti += _repartir(rep)
-        journaliser(user, rep, 'Répartition', f'{rep.montant} FCFA')
+        journaliser(user, rep, 'Répartition', montant_affiche(rep.montant))
     return reparti
 
 
@@ -290,8 +291,9 @@ def somme(*valeurs):
 
 
 def cascade(debut, fin, grade=None, **axes):
-    """Coûts unitaires en cascade, en F par kilo : matière + usinage (par kilo produit), mise à FOB = coût de revient FOB,
-    puis frais de vente et de structure (par kilo vendu) = coût complet, rapproché du prix de vente moyen.
+    """Coûts unitaires en cascade, dans la devise de la société par kilo : matière + usinage (par kilo produit), mise à
+    FOB = coût de revient FOB, puis frais de vente et de structure (par kilo vendu) = coût complet, rapproché du prix de
+    vente moyen.
 
     Par grade : la matière et l'usinage sont des coûts conjoints (même coût au kilo pour tous les grades) ; les frais en
     aval portant un grade lui sont propres, les autres se partagent au prorata des kilos vendus.
@@ -321,7 +323,7 @@ def cascade(debut, fin, grade=None, **axes):
     c['prix_vente'] = par_kg(c['chiffre_affaires'], c['kg_vendus'])
     c['marge'] = None if c['prix_vente'] is None or c['cout_complet'] is None else c['prix_vente'] - c['cout_complet']
     c['taux_marge'] = (c['marge'] * 100 / c['prix_vente']).quantize(CENT) if c['marge'] is not None and c['prix_vente'] else None
-    c['marge_totale'] = None if c['marge'] is None else (c['marge'] * c['kg_vendus']).quantize(Decimal('1'))
+    c['marge_totale'] = None if c['marge'] is None else arrondi(c['marge'] * c['kg_vendus'])
     return c
 
 
@@ -798,13 +800,13 @@ def _matiere(standard, kg_fdt, kg_produits, cout):
     """Écart matière décomposé : prix d'achat du fond de tasse, puis quantité consommée (rendement)."""
     if not standard or not kg_fdt:
         return None, None
-    prix = ((cout / kg_fdt - standard.prix_fdt) * kg_fdt).quantize(Decimal('1'))
-    quantite = ((kg_fdt - kg_produits * 100 / standard.rendement) * standard.prix_fdt).quantize(Decimal('1'))
+    prix = arrondi((cout / kg_fdt - standard.prix_fdt) * kg_fdt)
+    quantite = arrondi((kg_fdt - kg_produits * 100 / standard.rendement) * standard.prix_fdt)
     return prix, quantite
 
 
 def ecarts_standard(debut, fin, **axes):
-    """Coût réel et coût standard par activité, en F par kilo ; l'écart total s'obtient sur le volume de la période."""
+    """Coût réel et coût standard par activité, par kilo ; l'écart total s'obtient sur le volume de la période."""
     c, standard = cascade(debut, fin, **axes), standard_de(debut, axes.get('campagne'))
     lignes = []
     for code, libelle, cle, volume in LIGNES_COUT:
@@ -814,7 +816,7 @@ def ecarts_standard(debut, fin, **axes):
             l['ecart_unitaire'] = l['reel'] - l['standard']
             l['favorable'] = l['ecart_unitaire'] <= 0
             if volume:
-                l['ecart'] = (l['ecart_unitaire'] * c[volume]).quantize(Decimal('1'))
+                l['ecart'] = arrondi(l['ecart_unitaire'] * c[volume])
         lignes.append(l)
     matiere = lignes[0]
     matiere['ecart_prix'], matiere['ecart_quantite'] = _matiere(
@@ -842,8 +844,9 @@ def ecarts_par_of(debut, fin, **axes):
 # ---------------------------------------------------------------- Trésorerie (§ 9.3, 9.4.2)
 
 def tresorerie_nette(d):
-    """Position consolidée en FCFA à une date : soldes initiaux en FCFA et contre-valeur des mouvements."""
-    initial = total(CompteTresorerie.objects.filter(devise='XOF'), 'solde_initial')
+    """Position consolidée dans la devise de la société à une date : soldes initiaux des comptes tenus dans cette devise
+    et contre-valeur des mouvements."""
+    initial = total(CompteTresorerie.objects.filter(devise=code_devise_societe()), 'solde_initial')
     return initial + total(MouvementTresorerie.objects.filter(date__lte=d), 'contre_valeur')
 
 
@@ -923,8 +926,9 @@ def indicateurs(debut, fin, **axes):
     reglages = {i.code: i for i in Indicateur.objects.all()}
     standard = standard_de(debut, axes.get('campagne'))
     resultat = []
-    for code, (libelle, unite, haut, definition) in Indicateur.DEFINITIONS.items():
-        reglage, valeur = reglages.get(code), valeurs[code]
+    symbole = devise_societe().symbole
+    for code, (libelle, _, haut, definition) in Indicateur.DEFINITIONS.items():
+        reglage, valeur, unite = reglages.get(code), valeurs[code], unite_indicateur(code, symbole)
         seuil = reglage.seuil if reglage else None
         if code == 'TRESORERIE' and seuil is None:
             seuil = param('SEUIL_TRESORERIE')
@@ -939,8 +943,9 @@ def indicateurs(debut, fin, **axes):
     return resultat
 
 
-def _fcfa(montant):
-    return f'{montant:,.0f}'.replace(',', '\u202f')
+def _valeur(valeur):
+    """Une valeur d'indicateur dans un message d'alerte : à la précision de la devise de tenue, milliers séparés."""
+    return en_chiffres(arrondi(valeur))
 
 
 def alertes(aujourdhui=None):
@@ -951,9 +956,9 @@ def alertes(aujourdhui=None):
     liste = []
     for i in indicateurs(debut, aujourdhui):
         if i['alerte']:
-            motif = f'au-dessus du standard ({_fcfa(i["standard"])})' if i['standard'] is not None and i['valeur'] > i['standard'] \
-                else f'seuil d\'alerte : {_fcfa(i["seuil"])}'
-            liste.append({'code': i['code'], 'message': f'{i["libelle"]} : {_fcfa(i["valeur"])} {i["unite"]} — {motif}.',
+            motif = f'au-dessus du standard ({_valeur(i["standard"])})' if i['standard'] is not None and i['valeur'] > i['standard'] \
+                else f'seuil d\'alerte : {_valeur(i["seuil"])}'
+            liste.append({'code': i['code'], 'message': f'{i["libelle"]} : {_valeur(i["valeur"])} {i["unite"]} — {motif}.',
                           'url': 'gestion-tableau-de-bord'})
     budget = budget_de_reference(aujourdhui.year)
     seuil = Indicateur.objects.filter(code='ECART_BUDGET').values_list('seuil', flat=True).first()
@@ -961,13 +966,13 @@ def alertes(aujourdhui=None):
         for l in suivi_budget(budget, 1, aujourdhui.month):
             if l['cout'] and l['taux'] is not None and l['taux'] > seuil:
                 liste.append({'code': f'BUDGET_{l["code"]}', 'url': 'gestion-suivi-budget',
-                              'message': f'Dépassement budgétaire — {l["libelle"]} : {_fcfa(l["realise"])} FCFA réalisés pour '
-                                         f'{_fcfa(l["budget"])} budgétés en cumul (+ {l["taux"]:.1f} %).'})
+                              'message': f'Dépassement budgétaire — {l["libelle"]} : {montant_affiche(l["realise"])} réalisés '
+                                         f'pour {montant_affiche(l["budget"])} budgétés en cumul (+ {l["taux"]:.1f} %).'})
     t = tresorerie_glissante(aujourdhui)
     if t['alerte']:
         semaine = next(s for s in t['semaines'] if s['alerte'])
         liste.append({'code': 'TRESORERIE_PREVUE', 'url': 'gestion-tresorerie',
-                      'message': f'Trésorerie prévisionnelle sous le seuil de sécurité ({_fcfa(t["seuil"])} FCFA) dès la semaine '
+                      'message': f'Trésorerie prévisionnelle sous le seuil de sécurité ({montant_affiche(t["seuil"])}) dès la semaine '
                                  f'du {semaine["debut"]:%d/%m/%Y}.'})
     r = reconciliation(date(aujourdhui.year, 1, 1), aujourdhui)
     if r['nb_non_imputees']:
@@ -980,7 +985,7 @@ def alertes(aujourdhui=None):
         + dotations_unites_dues(debut - timedelta(days=1))          # unités d'œuvre : dues sur les relevés des mois écoulés
     if dotations:
         liste.append({'code': 'DOTATIONS', 'url': 'immobilisations-dotations',
-                      'message': f'{_fcfa(dotations)} FCFA de dotations aux amortissements des mois écoulés ne sont pas '
+                      'message': f'{montant_affiche(dotations)} de dotations aux amortissements des mois écoulés ne sont pas '
                                  'comptabilisés : ils manquent au coût de revient.'})
     mois_precedent = _periode_precedente(debut, aujourdhui)[0]
     en_retard = [e['charge'].code for e in etat_repartition(mois_precedent) if e['a_repartir']]
@@ -1011,7 +1016,7 @@ def ajouter_ligne_mensualisee(budget, user=None, data=None):
     reste_m, reste_q = montant, quantite
     for i, m in enumerate(mois):
         dernier = i == len(mois) - 1
-        part_m = reste_m if dernier else (montant / len(mois)).quantize(Decimal('1'))
+        part_m = reste_m if dernier else arrondi(montant / len(mois))
         part_q = reste_q if dernier else (quantite / len(mois)).quantize(Decimal('0.001'))
         reste_m, reste_q = reste_m - part_m, reste_q - part_q
         ligne = LigneBudgetDetail(
@@ -1021,7 +1026,7 @@ def ajouter_ligne_mensualisee(budget, user=None, data=None):
             prix_unitaire=(part_m / part_q).quantize(Decimal('0.0001')) if part_q else ZERO)
         ligne.full_clean()
         ligne.save()
-    return f'{len(mois)} ligne(s) de détail ajoutée(s) pour {montant:.0f} FCFA.'
+    return f'{len(mois)} ligne(s) de détail ajoutée(s) pour {montant_affiche(montant)}.'
 
 
 def planifier_bons_capex(budget, user=None, data=None):

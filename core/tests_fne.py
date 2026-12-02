@@ -104,6 +104,23 @@ class Certification(Base):
         self.assertNotIn(CLE, str(echange.requete))
         self.assertEqual(ConfigurationFNE.courante().solde_stickers, self.dgi.solde)
 
+    def test_transmission_refusee_hors_xof(self):
+        from core.tests_devises import passer_en
+        passer_en('EUR')
+        f = self.facture()
+        f.statut, f.fne_statut = 'VALIDEE', 'A_CERTIFIER'
+        f.save()
+        message = ('La plateforme FNE de la DGI ne certifie que des montants en XOF ; la comptabilité est tenue en EUR. '
+                   'Certifiez ce document sur la plateforme, puis saisissez son numéro.')
+        self.assertEqual(fne.transmettre(f), (False, message))
+        f.refresh_from_db()
+        self.assertEqual((f.fne_statut, f.fne_message), ('ECHEC', message))
+        self.assertEqual(self.dgi.requetes, [])                      # rien n'est parti vers la plateforme
+        self.assertFalse(fne.visible_certifier(f))
+        fne.saisir(f, data={'reference': 'FNE-1'})
+        f.refresh_from_db()
+        self.assertEqual((f.fne_statut, f.fne_reference), ('MANUELLE', 'FNE-1'))
+
     def test_la_requete_respecte_la_procedure_de_la_dgi(self):
         self.facture(valider=True)
         chemin, entetes, corps = self.dgi.requetes[-1]

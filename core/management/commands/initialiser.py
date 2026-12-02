@@ -16,7 +16,18 @@ from django.utils import timezone
 
 from core.ecrans import ADMIN, CDG, COLLECTE, COMPTA, DG, LABO, LOG, MAG, PROD, ROLES
 from core.models import (PARAMS_DEFAUT, Article, Campagne, CentreCout, CentreGestion, Compte, Entrepot, Journal, Parametre,
-                         Parcelle, PositionFiscale, RegleComptable, Souche, Tiers, Usine, ZoneCollecte, ecrire)
+                         Parcelle, PositionFiscale, RegleComptable, Souche, Tiers, Usine, ZoneCollecte, arrondi,
+                         code_devise_societe, devise_societe, ecrire)
+
+# Cours de démonstration, en francs CFA pour une unité : ceux d'une autre devise de tenue s'en déduisent (cours_demo).
+COURS_EN_XOF = {'XOF': D(1), 'EUR': D('655.957'), 'USD': D('605')}
+
+
+def cours_demo(code):
+    """Le cours de démonstration d'une devise : unités de la devise de tenue pour une unité de `code`, à huit décimales.
+    Une devise de tenue absente de COURS_EN_XOF garde les cours en francs CFA."""
+    return (COURS_EN_XOF[code] / COURS_EN_XOF.get(code_devise_societe(), D(1))).quantize(D('0.00000001'))
+
 
 # Relevés du compteur d'heures du séchoir 1 par le technicien : (il y a N jours, heures cumulées).
 RELEVES_SECHOIR = ((60, 4820), (30, 5380), (2, 5935))
@@ -249,7 +260,9 @@ class Command(BaseCommand):
             self.demo()
 
     def referentiel(self):
-        from core.models import CategorieArticle, CentreCout
+        from core.models import CategorieArticle, CentreCout, charger_devises, code_devise_societe, completer_referentiel
+        charger_devises()
+        devise = code_devise_societe()
         from production.models import CentreCharge, PosteCharge, SeuilGrade, StatutColis, TypeContaminant
         from ventes.models import Armateur
         for nom in ROLES:
@@ -276,7 +289,7 @@ class Command(BaseCommand):
         # Fournisseur générique des demandes d'achat (M2-3) : support du besoin en amont de l'appel d'offres.
         from achats.models import DemandeAchat
         generique = Tiers.objects.get_or_create(type='FRAIS_GENERAUX', nom='Fournisseur à désigner (demande d\'achat)',
-                                                defaults=dict(localite='—', devise='XOF'))[0]
+                                                defaults=dict(localite='—', devise=devise))[0]
         Parametre.objects.filter(cle='FOURNISSEUR_DEMANDE_ACHAT', valeur='').update(valeur=generique.code)
         DemandeAchat.objects.filter(fournisseur__isnull=True).update(fournisseur=generique)
         for code, lib, cat, suivi in ARTICLES:
@@ -337,12 +350,17 @@ class Command(BaseCommand):
         FormatReleve.objects.get_or_create(nom='Standard — débit et crédit séparés', defaults=dict(
             colonne_date=1, colonne_libelle=2, colonne_reference=3, mode_montant='DEBIT_CREDIT', colonne_debit=4,
             colonne_credit=5))
-        for code, lib, type_, num, devise, mode in (('CAISSE', 'Caisse principale', 'CAISSE', '571', 'XOF', 'CAISSE'),
-                                                    ('BQ-XOF', 'Banque — compte d\'exploitation', 'BANQUE', '521', 'XOF', 'VIREMENT'),
-                                                    ('BQ-USD', 'Banque — compte en devises', 'BANQUE', '5212', 'USD', ''),
-                                                    ('MOMO', 'Mobile money', 'MOBILE', '5215', 'XOF', 'MOBILE')):
+        # Comptes locaux dans la devise de tenue ; le compte bancaire d'exploitation (521) se crée sous le code BQ-<devise>
+        # tant qu'aucun compte de trésorerie ne porte le 521 (une base en XOF garde donc BQ-XOF).
+        for code, lib, type_, num, devise_compte, mode in (
+                ('CAISSE', 'Caisse principale', 'CAISSE', '571', devise, 'CAISSE'),
+                (f'BQ-{devise}', 'Banque — compte d\'exploitation', 'BANQUE', '521', devise, 'VIREMENT'),
+                ('BQ-USD', 'Banque — compte en devises', 'BANQUE', '5212', 'USD', ''),
+                ('MOMO', 'Mobile money', 'MOBILE', '5215', devise, 'MOBILE')):
+            if num == '521' and CompteTresorerie.objects.filter(compte__numero='521').exists():
+                continue
             CompteTresorerie.objects.get_or_create(code=code, defaults=dict(
-                libelle=lib, type=type_, compte=c(num), devise=devise, mode_defaut=mode,
+                libelle=lib, type=type_, compte=c(num), devise=devise_compte, mode_defaut=mode,
                 format_releve=None if type_ == 'CAISSE' else standard))
         for evt, journal, debit, credit in REGLES:
             RegleComptable.objects.get_or_create(evenement=evt, defaults=dict(
@@ -401,6 +419,8 @@ class Command(BaseCommand):
             Armateur.objects.get_or_create(nom=nom, defaults=dict(jours_detention=jours, bmc_obligatoire=bmc))
         self.referentiel_maintenance()
         self.referentiel_parc()
+        # Mise à jour d'une base existante : les codes de devise déjà employés rejoignent le référentiel (M6-1).
+        completer_referentiel()
 
     def referentiel_parc(self):
         """Module 11 : le gasoil de la cuve et les documents réglementaires des véhicules et des engins (§ 11.4)."""
@@ -489,7 +509,7 @@ class Command(BaseCommand):
               position_fiscale=export, conditions_paiement='PREFINANCEMENT', p0_min=30, pri_min=40,
               accepte_defaut_texture=True)
         # Client local : position fiscale locale par défaut (TVA collectée), acheteur de caoutchouc déclassé.
-        tiers('CLIENT', 'Plastiques et Semelles du Sud', 'Abidjan — Yopougon', devise='XOF', incoterm='',
+        tiers('CLIENT', 'Plastiques et Semelles du Sud', 'Abidjan — Yopougon', devise=code_devise_societe(), incoterm='',
               adresse_livraison='Zone industrielle de Yopougon', accepte_defaut_texture=True)
 
         avance = Avance.objects.create(tiers=p1, type=prefi, date=debut, montant=150000, motif='Préfinancement de campagne')
@@ -581,7 +601,8 @@ class Command(BaseCommand):
             navire='MSC ADELAIDE', armateur=Armateur.objects.get(nom='MSC'), numero_voyage='AZ648R', booking='MSCU7741205',
             date_booking=jour(11), pays_destination='Allemagne', date_embarquement_prevue=auj + timedelta(days=18),
             banque_domiciliation='SGCI', transitaire=transitaire, shipper='KODE Caoutchouc SA, Abidjan',
-            consignee='Continental Reifen GmbH, Hanovre', notify='Continental Reifen GmbH — logistics', phyto=True)
+            consignee='Continental Reifen GmbH, Hanovre', notify='Continental Reifen GmbH — logistics', phyto=True,
+            taux_change=cours_demo(contrat.devise))
         LigneSousContrat.objects.create(sous_contrat=sc, contrat=contrat, quantite=20160)
         vs.soumettre_sous_contrat(sc, admin)
         vs.valider_sous_contrat(sc, admin)
@@ -1309,9 +1330,10 @@ class Command(BaseCommand):
         def note(collaborateur, objet, n, depenses, saisie_par=None, justifiee=True, **champs):
             note = NoteFrais.objects.create(collaborateur=collaborateur, date=jour(n), objet=objet,
                                             saisie_par=saisie_par or collaborateur.utilisateur, **champs)
-            for i, (code, libelle, montant) in enumerate(depenses, start=1):
+            for i, (code, libelle, montant, *devise) in enumerate(depenses, start=1):     # devise : (code, cours)
                 DepenseFrais.objects.create(note=note, date=jour(n), categorie=CategorieFrais.objects.get(code=code),
-                                            libelle=libelle, montant=montant, justificatif=f'Reçu n° {i}' if justifiee else '')
+                                            libelle=libelle, montant_devise=montant, justificatif=f'Reçu n° {i}' if justifiee else '',
+                                            **(dict(zip(('devise', 'taux_change'), devise[0])) if devise else {}))
             if justifiee:
                 PieceJointe.objects.create(objet_type=note._meta.label, objet_id=note.pk, fichier=recu,
                                            libelle='Reçus de la note', auteur=note.saisie_par)
@@ -1329,10 +1351,13 @@ class Command(BaseCommand):
                                                      compte_tresorerie=CompteTresorerie.objects.get(code='MOMO'))
         fs.rattacher_notes(paiement)
         fs.valider_remboursement(paiement, admin)
-        # Comptabilisée, à rembourser : une mission au port, avec la TVA récupérable de l'hôtel.
+        # Comptabilisée, à rembourser : une mission au port, avec la TVA récupérable de l'hôtel, et l'envoi des
+        # documents au client payé en euros, converti au cours du jour (§ 5.6.1).
         mission = note(serge, 'Mission au port d\'Abidjan — embarquement', 6,
                        [('HEBERGEMENT', 'Hôtel — une nuit', 59000), ('RESTAURATION', 'Repas', 15000),
-                        ('TRANSPORT', 'Taxis port — hôtel', 8000)], centre_cout=centre('EXPORT'))
+                        ('TRANSPORT', 'Taxis port — hôtel', 8000),
+                        ('TRANSPORT', 'Envoi express des documents d\'embarquement au client', D('45.73'),
+                         ('EUR', cours_demo('EUR')))], centre_cout=centre('EXPORT'))
         fs.soumettre(mission, serge.utilisateur)
         fs.approuver(mission, directeur.utilisateur)
         fs.comptabiliser(mission, admin)
@@ -1522,7 +1547,7 @@ class Command(BaseCommand):
         mois_dernier, avant_dernier = ajouter_mois(ce_mois, -1), ajouter_mois(ce_mois, -2)
         directeur, awa, serge, nadia, ibrahim, adjoua, lassina = (Tiers.objects.get(type='SALARIE', nom=n) for n in (
             'Désiré N\'Guessan', 'Awa Koné', 'Serge Aka', 'Nadia Coulibaly', 'Ibrahim Sanogo', 'Adjoua Kouadio', 'Lassina Ouattara'))
-        banque, caisse = (CompteTresorerie.objects.get(code=code) for code in ('BQ-XOF', 'CAISSE'))
+        banque, caisse = CompteTresorerie.objects.get(compte__numero='521'), CompteTresorerie.objects.get(code='CAISSE')
         centre = lambda code: CentreCout.objects.get(code=code)                         # noqa: E731
         aboisso = ZoneCollecte.objects.get(code='ABOISSO')
 
@@ -1792,8 +1817,8 @@ class Command(BaseCommand):
 
         def fournisseur(nom, localite, **kw):
             return Tiers.objects.create(type='FRAIS_GENERAUX', nom=nom, localite=localite, **kw)
-        cfao = fournisseur('CFAO Équipement', 'Abidjan', devise='XOF')
-        techni = fournisseur('Technibat Industrie', 'Abidjan', devise='XOF')
+        cfao = fournisseur('CFAO Équipement', 'Abidjan', devise=code_devise_societe())
+        techni = fournisseur('Technibat Industrie', 'Abidjan', devise=code_devise_societe())
         siat = fournisseur('Rubber Machinery Sdn Bhd', 'Kuala Lumpur, Malaisie', devise='USD',
                            position_fiscale=PositionFiscale.objects.get(code='ETRANGER'))
 
@@ -1838,7 +1863,7 @@ class Command(BaseCommand):
         acs.soumettre_demande(da2)
         # Import : commande sur fournisseur étranger, dossier ouvert avec ses frais d'approche, à valider.
         imp = CommandeAchat.objects.create(fournisseur=siat, date=auj - timedelta(days=3), entrepot=magasin, devise='USD',
-                                           taux_change=D('605'), conditions='Lettre de crédit')
+                                           taux_change=cours_demo('USD'), conditions='Lettre de crédit')
         LigneCommande.objects.create(commande=imp, article=couteau, quantite=40, prix_unitaire=D('85'))
         LigneCommande.objects.create(commande=imp, article=tamis, quantite=6, prix_unitaire=D('420'))
         acs.soumettre_commande(imp)
@@ -1856,7 +1881,7 @@ class Command(BaseCommand):
         from compta import services as cs
         from compta.models import EcheanceTresorerie, PlanPeriodique
         from core.models import CompteTresorerie, MouvementTresorerie
-        CompteTresorerie.objects.filter(code='BQ-XOF').update(solde_initial=42000000)
+        CompteTresorerie.objects.filter(compte__numero='521').update(solde_initial=42000000)
         CompteTresorerie.objects.filter(code='CAISSE').update(solde_initial=1500000)
         CompteTresorerie.objects.filter(code='MOMO').update(solde_initial=3000000)
         # Facture sur réception : la livraison partielle de CFAO, avec un léger écart de prix dans la tolérance.
@@ -1876,14 +1901,14 @@ class Command(BaseCommand):
             EcheanceTresorerie.objects.create(rubrique=rubrique, nature=nature, date=auj + timedelta(days=jours), montant=montant)
         # Relevé bancaire d'exemple : l'avance versée s'y retrouve, les frais bancaires resteront en suspens.
         lignes = ['Date;Libellé;Référence;Montant']
-        for m in MouvementTresorerie.objects.filter(compte_tresorerie__code='BQ-XOF'):
-            lignes.append(f'{m.date + timedelta(days=1):%d/%m/%Y};VIREMENT EMIS {m.reference};{m.reference};{m.montant:.0f}')
+        for m in MouvementTresorerie.objects.filter(compte_tresorerie__compte__numero='521'):
+            lignes.append(f'{m.date + timedelta(days=1):%d/%m/%Y};VIREMENT EMIS {m.reference};{m.reference};{arrondi(m.montant)}')
         lignes.append(f'{auj:%d/%m/%Y};FRAIS DE TENUE DE COMPTE;;-18500')
         (exemples / 'releve_bancaire.csv').write_text('\ufeff' + '\n'.join(lignes) + '\n', encoding='utf-8')
         # Le même relevé présenté en colonnes débit et crédit, pour essayer un autre format de banque.
         lignes = ['Date;Libellé;Référence;Débit;Crédit']
-        for m in MouvementTresorerie.objects.filter(compte_tresorerie__code='BQ-XOF'):
-            debit, credit = (f'{-m.montant:.0f}', '') if m.montant < 0 else ('', f'{m.montant:.0f}')
+        for m in MouvementTresorerie.objects.filter(compte_tresorerie__compte__numero='521'):
+            debit, credit = (f'{arrondi(-m.montant)}', '') if m.montant < 0 else ('', f'{arrondi(m.montant)}')
             lignes.append(f'{m.date + timedelta(days=1):%d/%m/%Y};VIREMENT {m.reference};{m.reference};{debit};{credit}')
         lignes.append(f'{auj:%d/%m/%Y};FRAIS DE TENUE DE COMPTE;;18500;')
         (exemples / 'releve_bancaire_debit_credit.csv').write_text('\ufeff' + '\n'.join(lignes) + '\n', encoding='utf-8')
@@ -1993,7 +2018,7 @@ class Command(BaseCommand):
             charge(milieu, piece, 'entretien des séchoirs et de la zone humide', '624', entretien, maint)
             charge(fin, piece, 'transit et acheminement au port', '6181', produit * 33, [
                 {'part': kg, 'grade': g, 'centre_cout': centre('EXPORT'), 'usine': u1} for g, kg, _ in grades])
-            charge(fin, piece, 'frais bancaires export', '6311', (ventes * D('0.007')).quantize(D('1')), {'centre_cout': centre('COMMERCIAL')})
+            charge(fin, piece, 'frais bancaires export', '6311', arrondi(ventes * D('0.007')), {'centre_cout': centre('COMMERCIAL')})
             charge(fin, piece, 'salaires du siège', '661', 5200000, {'centre_cout': centre('ADMIN')})
             charge(fin, piece, 'assurances', '625', 900000)
             # Le camion : ses charges attendent la répartition mensuelle selon les kilomètres parcourus.
@@ -2021,7 +2046,7 @@ class Command(BaseCommand):
 
         # Budget de l'exercice : maquette des réalisés précédents + 6 %, un investissement, puis le circuit de validation.
         budget = Budget.objects.create(annee=an, libelle=f'Budget {an}', note_cadrage=(
-            f'Objectifs {an} : + 6 % de tonnage usiné à effectif constant.\nHypothèses : fond de tasse à 340 F le kilo, '
+            f'Objectifs {an} : + 6 % de tonnage usiné à effectif constant.\nHypothèses : fond de tasse à 340 {devise_societe().symbole} le kilo, '
             'rendement de 60 %, TSR10 à 1 720 EUR la tonne FOB.\nCalendrier : propositions des services en octobre, '
             'consolidation en novembre, comité de direction puis conseil d\'administration en décembre.\n'
             'Suivi : revue mensuelle des écarts par activité, alerte au-delà de 2 %.'))
@@ -2043,7 +2068,7 @@ class Command(BaseCommand):
         (exemples / 'budget_a_importer.xlsx').write_bytes(gs.exporter_budget(budget))
 
         plan = BusinessPlan.objects.create(
-            libelle=f'Plan {an + 1}-{an + 3}', devise='EUR', taux_change=D('655.957'), indexation_fdt=60, marge_cible=25,
+            libelle=f'Plan {an + 1}-{an + 3}', devise='EUR', taux_change=cours_demo('EUR'), indexation_fdt=60, marge_cible=25,
             commentaire='Montée en charge de l\'usine 1 avec le second séchoir ; mix stable à 80 % de TSR10.')
         for i, (tonnage, investissement) in enumerate(((4600000, 45000000), (5100000, 120000000), (5700000, 20000000)), start=1):
             annee = AnneePlan.objects.create(

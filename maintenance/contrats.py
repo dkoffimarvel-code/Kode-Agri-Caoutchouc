@@ -11,9 +11,9 @@ from django.db.models import Q
 
 from core.crud import a_role
 from core.ecrans import ACHATS, ADMIN, COMPTA, DG
-from core.models import ZERO, Article, ErreurMetier, Tiers, journaliser, param
+from core.models import ZERO, Article, ErreurMetier, Tiers, en_devise_societe, journaliser, montant_affiche, param
 from . import services as s
-from .models import ContratMaintenance, OrdreTravail, TypeMaintenance, quantite
+from .models import ContratMaintenance, OrdreTravail, TypeMaintenance
 
 DIRECTION = [DG, ADMIN]
 SIGNATAIRES = DIRECTION
@@ -24,10 +24,6 @@ EN_ATTENTE = ('BROUILLON', 'SOUMISE')                  # commande émise, pas en
 
 def _exiger_role(user, roles, message):
     s._exiger(user is None or a_role(user, roles), message)
-
-
-def _montant(valeur):
-    return f'{quantite(valeur)} FCFA'
 
 
 # ---------------------------------------------------------------- Le contrat
@@ -93,7 +89,7 @@ def externaliser(ot, user=None, data=None):
         offre.lignes.update(prix_unitaire=contrat.prix_intervention)
         journaliser(user, ot, 'Externalisation', f'Contrat {contrat.numero} — demande d\'achat {da.numero}')
         return (f'{ot.numero} confié à {contrat.prestataire.nom} sous le contrat {contrat.numero} : demande d\'achat {da.numero} '
-                f'pré-remplie au tarif du contrat ({_montant(contrat.prix_intervention)}), soumise à approbation.')
+                f'pré-remplie au tarif du contrat ({montant_affiche(contrat.prix_intervention)}), soumise à approbation.')
     article = _choisi(Article, data.get('article'), type_achat='SERVICE')
     s._exiger(article is not None, 'Sans contrat, indiquez la prestation à acheter (un article de service).')
     prestataire = _choisi(Tiers, data.get('prestataire'), type='FRAIS_GENERAUX', actif=True)
@@ -267,7 +263,7 @@ def suivi_factures(debut, fin):
         lignes = list(LigneFacture.objects.filter(ligne_reception__reception__commande=ot.commande).select_related('facture'))
         factures = sorted({l.facture for l in lignes}, key=lambda f: f.pk)
         engage = ot.commande.total_fcfa()
-        facture_ht = sum(((l.montant() * l.facture.taux_change).quantize(ZERO) for l in lignes), ZERO)
+        facture_ht = sum((en_devise_societe(l.montant(), l.facture.taux_change) for l in lignes), ZERO)
         interventions.append({'ot': ot, 'commande': ot.commande, 'engage': engage, 'factures': factures, 'facture_ht': facture_ht, 'ecart': facture_ht - engage if factures else None,
                               'bloquee': any(f.statut == 'EN_CONTROLE' for f in factures),
                               'etape': _etape(ot, factures)})

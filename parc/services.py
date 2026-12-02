@@ -8,7 +8,7 @@ from django.db import transaction
 
 from core.crud import a_role
 from core.ecrans import ADMIN, COMPTA, PARC
-from core.models import ErreurMetier, journaliser
+from core.models import ErreurMetier, arrondi, journaliser, montant_affiche
 from maintenance import services as ms
 from maintenance.models import quantite
 from .models import LigneReleve, Plein, normaliser
@@ -26,10 +26,6 @@ def _exiger(condition, message):
 
 def _exiger_role(user, roles, message):
     _exiger(user is None or a_role(user, roles), message)
-
-
-def _fcfa(valeur):
-    return quantite(Decimal(valeur).quantize(Decimal('1')))
 
 
 # ---------------------------------------------------------------- Compteurs (§ 11.1, RG-11.1)
@@ -78,11 +74,11 @@ def valider_plein(plein, user=None, data=None):
         plein.sortie, plein.montant = bon, bon.lignes.get().valeur
         plein.prix_unitaire = (plein.montant / Decimal(plein.quantite)).quantize(Decimal('0.01'))
     else:
-        plein.montant = (Decimal(plein.quantite) * Decimal(plein.prix_unitaire)).quantize(Decimal('1'))
+        plein.montant = arrondi(Decimal(plein.quantite) * Decimal(plein.prix_unitaire))
     plein.statut, plein.saisi_par = 'VALIDE', ms._auteur(user)
     plein.save()
-    journaliser(user, plein, 'Validation', f'{quantite(plein.quantite)} L — {_fcfa(plein.montant)} FCFA')
-    message = f'Plein {plein.numero} validé : {quantite(plein.quantite)} L, {_fcfa(plein.montant)} FCFA.'
+    journaliser(user, plein, 'Validation', f'{quantite(plein.quantite)} L — {montant_affiche(plein.montant)}')
+    message = f'Plein {plein.numero} validé : {quantite(plein.quantite)} L, {montant_affiche(plein.montant)}.'
     conso = ind.consommation(plein)
     if conso is not None:
         message += f' Consommation : {quantite(conso)} {ind.unite_conso(v)}'

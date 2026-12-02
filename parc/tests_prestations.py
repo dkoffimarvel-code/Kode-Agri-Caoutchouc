@@ -78,7 +78,7 @@ class Garages(Prestations):
         message = self.ponctuel(ot)
         da = DemandeAchat.objects.get(ordre_travail=ot)
         self.assertEqual(message, f'{ot.numero} confié à un garage : demande d\'achat {da.numero} approuvée d\'office (RG-11.2), avec la '
-                                  'cotation initiale de Garage Moderne de Treichville (450 000 FCFA) que les achats mettent en concurrence.')
+                                  'cotation initiale de Garage Moderne de Treichville (450\u202f000 FCFA) que les achats mettent en concurrence.')
         ot.refresh_from_db()
         self.assertEqual((ot.externe, ot.prestataire, ot.contrat, ot.commande), (True, self.garage, None, None))
         self.assertEqual((da.statut, [(l.article, l.quantite, l.centre_cout) for l in da.lignes.all()]),
@@ -134,7 +134,7 @@ class Garages(Prestations):
         ot.refresh_from_db()
         commande = ot.commande
         self.assertEqual(message, f'{ot.numero} confié à Garage Moderne de Treichville sous le contrat-cadre {contrat.numero} : commande '
-                                  f'{commande.numero} de 150 000 FCFA, approuvée par la signature du contrat.')
+                                  f'{commande.numero} de 150\u202f000 FCFA, approuvée par la signature du contrat.')
         self.assertEqual((ot.contrat, ot.prestataire, DemandeAchat.objects.count()), (contrat, self.garage, 0))   # ni demande ni appel d'offres
         self.assertEqual((commande.statut, commande.contrat_maintenance, commande.fournisseur,
                           [(l.article, l.prix_unitaire, l.centre_cout) for l in commande.lignes.all()]),
@@ -285,7 +285,7 @@ class Tournees(Prestations):
         message = pp.commander(aff, self.parc)
         da = DemandeAchat.objects.get(affectation=aff)
         self.assertEqual(message, f'Tournée {aff.numero} : demande d\'achat {da.numero} approuvée d\'office (RG-11.2), avec la cotation '
-                                  'initiale de Transports Konan (250 000 FCFA) que les achats mettent en concurrence.')
+                                  'initiale de Transports Konan (250\u202f000 FCFA) que les achats mettent en concurrence.')
         self.assertEqual((da.statut, [(l.article, l.centre_cout) for l in da.lignes.all()], da.offres.get().fournisseur),
                          ('APPROUVEE', [(self.transport, self.col_aboisso)], self.konan))
         with self.assertRaisesMessage(ErreurMetier, 'déjà commandée'):

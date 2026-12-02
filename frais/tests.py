@@ -516,7 +516,7 @@ class Remboursement(Base):
     def test_controles_du_remboursement(self):
         self.comptabilisee()
         devises = self.remboursement(compte_tresorerie=CompteTresorerie.objects.get(code='BQ-USD'))
-        with self.assertRaisesMessage(ErreurMetier, 'FCFA'):
+        with self.assertRaisesMessage(ErreurMetier, 'en XOF'):
             s.valider_remboursement(devises)
         devises.delete()                                                 # la note redevient à rembourser
         r = self.remboursement()
@@ -564,6 +564,80 @@ class Remboursement(Base):
 
 
 @override_settings(MEDIA_ROOT='/tmp/kode-test-media')
+class DepensesEnDevises(Base):
+    """§ 5.6.1 — une dépense se saisit dans sa devise, au cours du jour ; la note, sa comptabilisation et son
+    remboursement restent dans la devise de la société (ici le franc CFA)."""
+    EUROS = {'devise': 'EUR', 'montant_devise': D('45.73'), 'taux_change': D('655.957')}
+
+    def depense(self, **champs):
+        """Une dépense seule sur sa note, à l'hébergement : sa TVA est récupérable dans la devise de la société."""
+        n = NoteFrais.objects.create(collaborateur=self.koffi, date=J, objet='Mission à Paris')
+        return DepenseFrais(note=n, **{'date': J, 'libelle': 'Hôtel', 'categorie': self.hebergement, **champs})
+
+    def enregistree(self, depense):
+        depense.full_clean()
+        depense.save()
+        depense.refresh_from_db()
+        return depense
+
+    def test_depense_dans_la_devise_de_la_societe(self):
+        d = self.enregistree(self.depense(categorie=self.carburant, montant_devise=30000))
+        self.assertEqual((d.devise, d.taux_change, d.montant), ('XOF', 1, 30000))
+
+    def test_depense_creee_par_son_seul_montant(self):
+        d = self.depense(categorie=self.carburant, montant=30000)
+        d.save()
+        d.refresh_from_db()
+        self.assertEqual((d.montant_devise, d.devise, d.taux_change, d.montant), (30000, 'XOF', 1, 30000))
+
+    def test_depense_en_euros_convertie_au_franc(self):
+        d = self.enregistree(self.depense(**self.EUROS))
+        self.assertEqual((d.montant, d.tva_deductible()), (29997, 0))             # 45,73 × 655,957 = 29 996,91
+
+    def test_cours_obligatoire_hors_devise_de_la_societe(self):
+        for cours in (None, 0):
+            with self.assertRaises(ValidationError) as cm:
+                self.depense(**{**self.EUROS, 'taux_change': cours}).full_clean()
+            self.assertEqual(cm.exception.message_dict.get('taux_change'), ['Indiquez le cours : unités de XOF pour 1 EUR.'])
+
+    def test_pas_de_tva_hors_devise_de_la_societe(self):
+        with self.assertRaises(ValidationError) as cm:
+            self.depense(**self.EUROS, tva=10).full_clean()
+        self.assertEqual(cm.exception.message_dict.get('tva'),
+                         ['La TVA ne se récupère que sur une dépense en XOF : laissez ce champ vide.'])
+
+    def test_la_note_se_comptabilise_sur_le_montant_converti(self):
+        n = self.comptabilisee({'categorie': self.hebergement, 'libelle': 'Hôtel à Paris', **self.EUROS})
+        self.assertEqual((n.total(), solde('6384'), solde('4286', tiers=self.koffi), solde('4452')), (29997, 29997, -29997, 0))
+
+    def test_tableau_des_depenses(self):
+        n = self.note({'categorie': self.hebergement, 'libelle': 'Hôtel à Paris', **self.EUROS})
+        self.client.force_login(self.koffi.utilisateur)
+        reponse = self.client.get(f'/e/notes-frais/{n.pk}/')
+        for texte in ('45,73', 'EUR', '655,957', '29\u202f997'):
+            self.assertContains(reponse, texte)
+
+    def test_saisie_a_l_ecran(self):
+        n = self.note()
+        self.client.force_login(self.koffi.utilisateur)
+        url = f'/e/notes-frais/{n.pk}/lignes/depenses/ajouter/'
+        ligne = {'depenses-date': '2026-03-10', 'depenses-categorie': self.hebergement.pk, 'depenses-libelle': 'Hôtel à Paris',
+                 'depenses-devise': 'EUR', 'depenses-montant_devise': '45.73'}
+        self.assertContains(self.client.post(url, ligne, follow=True), 'Indiquez le cours : unités de XOF pour 1 EUR.')
+        self.assertFalse(n.depenses.filter(libelle='Hôtel à Paris').exists())
+        self.client.post(url, {**ligne, 'depenses-taux_change': '655.957'})
+        self.assertEqual(n.depenses.get(libelle='Hôtel à Paris').montant, 29997)
+
+    def test_remboursement_dans_la_devise_de_la_societe(self):
+        self.comptabilisee()
+        r = RemboursementFrais.objects.create(collaborateur=self.koffi, date=date(2026, 3, 20), mode='VIREMENT',
+                                              compte_tresorerie=CompteTresorerie.objects.get(code='BQ-USD'))
+        s.rattacher_notes(r)
+        with self.assertRaisesMessage(ErreurMetier, 'Les notes de frais se remboursent en XOF : choisissez une caisse ou un '
+                                                    'compte en XOF.'):
+            s.valider_remboursement(r)
+
+
 class Ecrans(TestCase):
     """Les écrans du module sur le jeu de démonstration : saisie, approbation, comptabilisation, remboursement, droits.
 
@@ -591,7 +665,8 @@ class Ecrans(TestCase):
         self.assertEqual((n.saisie_par.username, n.statut), ('logistique', 'BROUILLON'))
         transport = CategorieFrais.objects.get(code='TRANSPORT')
         self.client.post(f'/e/notes-frais/{n.pk}/lignes/depenses/ajouter/', {
-            'depenses-date': jour, 'depenses-categorie': transport.pk, 'depenses-libelle': 'Taxi', 'depenses-montant': '8000'})
+            'depenses-date': jour, 'depenses-categorie': transport.pk, 'depenses-libelle': 'Taxi', 'depenses-devise': 'XOF',
+            'depenses-montant_devise': '8000'})
         reponse = self.client.post(f'/e/notes-frais/{n.pk}/action/soumettre/', follow=True)
         self.assertContains(reponse, 'justificatif')                                         # refusée sans reçu
         self.client.post(f'/e/notes-frais/{n.pk}/pieces/ajouter/', {'fichier': SimpleUploadedFile('recu.pdf', b'x')})
@@ -681,7 +756,7 @@ class Ecrans(TestCase):
         fiches = {nom: self.client.get(f'/e/collaborateurs/{Tiers.objects.get(nom=nom).pk}/').context
                   for nom in ('Serge Aka', 'Awa Koné')}
         self.assertEqual({nom: (c['du'], len(frais(c)), all(l.lettrage for l in frais(c))) for nom, c in fiches.items()},
-                         {'Serge Aka': (82000, 1, False), 'Awa Koné': (0, 4, True)})
+                         {'Serge Aka': (111997, 1, False), 'Awa Koné': (0, 4, True)})
         # Le même compte réunit salaires, avances de mission et acomptes : celui d'Awa porte l'avance de sa tournée en cours.
         en_cours = [l for l in fiches['Awa Koné']['ecritures'] if not l.lettrage]
         self.assertEqual([(l.compte.numero, l.debit) for l in en_cours], [('4211', 80000)])
@@ -696,6 +771,11 @@ class Ecrans(TestCase):
         self.assertEqual((analytique.centre_cout, analytique.activite), (admin, 'ADMINISTRATIF'))
         # Le brouillon d'un autre ne lui est pas visible, et il ne saisit pas de note sans fiche de salarié.
         self.assertEqual(self.client.get('/e/notes-frais/nouveau/').status_code, 403)
+
+    def test_la_demonstration_porte_une_depense_en_euros(self):
+        d = DepenseFrais.objects.select_related('note').get(devise='EUR')
+        self.assertEqual((d.note.objet, d.note.statut, d.montant_devise, d.taux_change, d.montant),
+                         ('Mission au port d\'Abidjan — embarquement', 'COMPTABILISEE', D('45.73'), D('655.957'), 29997))
 
     def test_l_accueil_rappelle_a_chacun_ses_notes_a_traiter(self):
         def taches(nom):

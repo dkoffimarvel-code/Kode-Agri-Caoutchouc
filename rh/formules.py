@@ -11,7 +11,11 @@ class ErreurFormule(ValueError):
     pass
 
 
-def _arrondi(valeur, decimales=0):
+def _arrondi(valeur, decimales=None):
+    """arrondi(x) : aux décimales de la devise de tenue (le franc en XOF, le centime en EUR) ; arrondi(x, n) : à n."""
+    if decimales is None:
+        from core.models import devise_societe          # le module reste sans base de données à l'import
+        decimales = devise_societe().decimales
     return Decimal(valeur).quantize(Decimal(1).scaleb(-int(decimales)), ROUND_HALF_UP)
 
 

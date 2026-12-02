@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% load kode %}{% block titre %}Planning de trésorerie{% endblock %}
 {% block contenu %}
-<div class="entete"><div><h1>Planning de trésorerie</h1><p class="sous-titre">Solde prévisionnel projeté à partir des échéances engagées. Seuil d'alerte : {{ seuil|num }} FCFA.</p></div>
+<div class="entete"><div><h1>Planning de trésorerie</h1><p class="sous-titre">Solde prévisionnel projeté à partir des échéances engagées. Seuil d'alerte : {{ seuil|num }} {{ devise_societe.symbole }}.</p></div>
 <div class="actions"><a class="btn {% if vue == 'mois' %}primaire{% endif %}" href="?vue=mois">Vue mensuelle</a><a class="btn {% if vue == 'semaine' %}primaire{% endif %}" href="?vue=semaine">Vue hebdomadaire</a></div></div>
 {% if alerte %}<ul class="messages"><li class="error">Alerte : le solde prévisionnel passe sous le seuil sur au moins une période.</li></ul>{% endif %}
 <div class="kpis">{% for c in comptes %}<div class="kpi"><div class="v">{{ c.solde|num }} <small style="font-size:13px">{{ c.devise }}</small></div><div class="l">{{ c.libelle }}</div></div>{% endfor %}</div>

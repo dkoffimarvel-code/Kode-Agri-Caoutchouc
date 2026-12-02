@@ -11,21 +11,21 @@
 {% if bilan.alertes %}<div class="carte"><h2>Alertes</h2><table>{% for n, motif in bilan.alertes %}<tr><td style="width:90px">Ligne {{ n }}</td><td>{{ motif }}</td></tr>{% endfor %}</table></div>{% endif %}{% endif %}
 <h2>Couche consolidée — un clic sur un montant ouvre les écritures de détail</h2>
 <div class="tableau"><table class="serre"><thead><tr><th>Compte général</th><th>Centre</th><th>Axes</th>{% for m in mois %}<th class="num">{{ m }}</th>{% endfor %}<th class="num">Total</th><th class="num">Quantité</th></tr></thead>
-{% for g in groupes %}<tr class="groupe"><td colspan="3">{{ g.libelle }}</td>{% for v in g.mois %}<td class="num">{{ v|fcfa }}</td>{% endfor %}<td class="num">{{ g.total|fcfa }}</td><td></td></tr>
+{% for g in groupes %}<tr class="groupe"><td colspan="3">{{ g.libelle }}</td>{% for v in g.mois %}<td class="num">{{ v|montant }}</td>{% endfor %}<td class="num">{{ g.total|montant }}</td><td></td></tr>
 {% for c in g.lignes %}<tr><td>{{ c.ligne.compte }}</td><td>{{ c.ligne.centre_cout.code|default:'—' }}</td><td>{{ c.ligne.grade.code|default:'' }} {{ c.ligne.usine.code|default:'' }} {{ c.ligne.zone|default:'' }}</td>
-{% for l in c.mois %}<td class="num">{% if l %}<a href="{% url 'liste' 'budget-details' %}?cle=1&budget={{ budget.pk|id }}&compte={{ l.compte_id|id }}&centre_cout={{ l.centre_cout_id|id }}&grade={{ l.grade_id|id }}&usine={{ l.usine_id|id }}&zone={{ l.zone_id|id }}&mois={{ l.mois }}">{{ l.montant|fcfa }}</a>{% endif %}</td>{% endfor %}
-<td class="num"><b>{{ c.total|fcfa }}</b></td><td class="num">{% if c.quantite %}{{ c.quantite|fcfa }}{% endif %}</td></tr>{% endfor %}
+{% for l in c.mois %}<td class="num">{% if l %}<a href="{% url 'liste' 'budget-details' %}?cle=1&budget={{ budget.pk|id }}&compte={{ l.compte_id|id }}&centre_cout={{ l.centre_cout_id|id }}&grade={{ l.grade_id|id }}&usine={{ l.usine_id|id }}&zone={{ l.zone_id|id }}&mois={{ l.mois }}">{{ l.montant|montant }}</a>{% endif %}</td>{% endfor %}
+<td class="num"><b>{{ c.total|montant }}</b></td><td class="num">{% if c.quantite %}{{ c.quantite|montant }}{% endif %}</td></tr>{% endfor %}
 {% empty %}<tr><td colspan="17" class="vide">Budget vide : générez la maquette depuis les réalisés, importez un classeur Excel ou ajoutez des lignes depuis la fiche du budget.</td></tr>{% endfor %}</table></div>
 <h2>Compte de résultat prévisionnel</h2>
 <div class="tableau"><table class="serre"><thead><tr><th>Rubrique</th>{% for m in mois %}<th class="num">{{ m }}</th>{% endfor %}<th class="num">Exercice</th></tr></thead>
-{% for l in etats.resultat %}<tr class="{% if l.sous_total %}total{% endif %}"><td>{{ l.libelle }}</td>{% for v in l.mois %}<td class="num">{{ v|fcfa }}</td>{% endfor %}<td class="num">{{ l.total|fcfa }}</td></tr>{% endfor %}
-<tr><td>Investissements prévisionnels</td>{% for v in etats.investissements %}<td class="num">{{ v|fcfa }}</td>{% endfor %}<td class="num">{{ etats.total_investissements|fcfa }}</td></tr>
-<tr><td>Flux de trésorerie prévisionnel</td>{% for v in etats.flux %}<td class="num">{{ v|fcfa }}</td>{% endfor %}<td class="num"></td></tr>
-<tr class="total"><td>Flux de trésorerie cumulé</td>{% for v in etats.flux_cumule %}<td class="num">{{ v|fcfa }}</td>{% endfor %}<td class="num"></td></tr></table></div>
+{% for l in etats.resultat %}<tr class="{% if l.sous_total %}total{% endif %}"><td>{{ l.libelle }}</td>{% for v in l.mois %}<td class="num">{{ v|montant }}</td>{% endfor %}<td class="num">{{ l.total|montant }}</td></tr>{% endfor %}
+<tr><td>Investissements prévisionnels</td>{% for v in etats.investissements %}<td class="num">{{ v|montant }}</td>{% endfor %}<td class="num">{{ etats.total_investissements|montant }}</td></tr>
+<tr><td>Flux de trésorerie prévisionnel</td>{% for v in etats.flux %}<td class="num">{{ v|montant }}</td>{% endfor %}<td class="num"></td></tr>
+<tr class="total"><td>Flux de trésorerie cumulé</td>{% for v in etats.flux_cumule %}<td class="num">{{ v|montant }}</td>{% endfor %}<td class="num"></td></tr></table></div>
 <p class="note">Flux de trésorerie simplifié : produits − charges − investissements, hors comptes sans décaissement (dotations, production stockée — voir le paramètre « Budget — comptes sans flux de trésorerie »). La consommation de fond de tasse y tient lieu d'achats.</p>
 <h2>Coûts opérationnels et indicateurs prévisionnels</h2>
-<div class="tableau"><table><thead><tr><th>Activité</th><th class="num">Budget de l'exercice</th><th class="num">F par kilo vendu</th></tr></thead>
-{% for c in etats.couts %}<tr><td>{{ c.libelle }}</td><td class="num">{{ c.montant|fcfa }}</td><td class="num">{{ c.par_kg|num }}</td></tr>{% endfor %}
-<tfoot><tr><td>Coût complet par kilo vendu — prix de vente moyen {{ etats.prix_vente|num }} F/kg sur {{ etats.kg_vendus|fcfa }} kg budgétés</td><td class="num"></td><td class="num">{{ etats.cout_complet|num }}</td></tr>
+<div class="tableau"><table><thead><tr><th>Activité</th><th class="num">Budget de l'exercice</th><th class="num">{{ devise_societe.symbole }} par kilo vendu</th></tr></thead>
+{% for c in etats.couts %}<tr><td>{{ c.libelle }}</td><td class="num">{{ c.montant|montant }}</td><td class="num">{{ c.par_kg|num }}</td></tr>{% endfor %}
+<tfoot><tr><td>Coût complet par kilo vendu — prix de vente moyen {{ etats.prix_vente|num }} {{ devise_societe.symbole }}/kg sur {{ etats.kg_vendus|montant }} kg budgétés</td><td class="num"></td><td class="num">{{ etats.cout_complet|num }}</td></tr>
 <tr><td>Résultat prévisionnel / chiffre d'affaires</td><td class="num"></td><td class="num">{{ etats.taux_resultat|num }} %</td></tr></tfoot></table></div>
 {% endblock %}

@@ -17,7 +17,7 @@ from achats.models import DemandeAchat
 from core.models import Article, CentreCout, Tiers, Usine
 from maintenance import indicateurs as ind
 from compta.models import FactureFournisseur
-from core.templatetags.kode import fcfa
+from core.templatetags.kode import montant
 from maintenance.models import (ContratMaintenance, DemandeIntervention, Equipement, OrdreTravail, PieceCritique, PlanPreventif, Releve,
                                 Technicien, TempsPasse, TypeMaintenance)
 
@@ -258,7 +258,7 @@ class SousTraitance(Demo):
             'equipement': ligne.pk, 'date_debut': f'{self.aujourd_hui:%Y-%m-%d}', 'date_fin': f'{self.aujourd_hui + timedelta(days=365):%Y-%m-%d}',
             'type': 'INTERVENTION', 'article': Article.objects.get(code='PREST-SECH').pk, 'prix_intervention': '380000'})
         contrat = ContratMaintenance.objects.get(equipement=ligne)
-        self.assertEqual((contrat.statut, contrat.tarif()), ('BROUILLON', '380 000 FCFA par intervention'))
+        self.assertEqual((contrat.statut, contrat.tarif()), ('BROUILLON', '380\u202f000 FCFA par intervention'))
         page = self.client.get(f'/e/contrats-maintenance/{contrat.pk}/')
         self.assertNotContains(page, '/action/signer/')                   # la signature revient à la direction
         self.assertEqual(self.client.post(f'/e/contrats-maintenance/{contrat.pk}/action/signer/').status_code, 403)
@@ -342,7 +342,7 @@ class SousTraitance(Demo):
         self.assertNotContains(page, '/e/factures-fournisseurs/')          # il ne les ouvre pas : le détail est ici
         self.assertNotContains(page, '/e/commandes-achat/')
         self.assertContains(page, 'Intervention de maintenance sur séchoir')
-        self.assertContains(page, f'Attendu : {fcfa(450000)}')            # la ligne : commandé × reçu, face au facturé
+        self.assertContains(page, f'Attendu : {montant(450000)}')            # la ligne : commandé × reçu, face au facturé
         ligne = next(l for l in page.context['s']['interventions'] if l['ot'].equipement.code == 'SECH-02')
         self.assertEqual((ligne['engage'], ligne['facture_ht'], ligne['ecart'], ligne['etape']),
                          (450000, 495000, 45000, 'Facture bloquée : écart à valider'))

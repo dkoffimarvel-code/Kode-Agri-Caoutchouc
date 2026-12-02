@@ -11,8 +11,8 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 
-from core.crud import a_role, nombre, role_requis
-from core.models import ErreurMetier, Usine
+from core.crud import a_role, role_requis
+from core.models import ErreurMetier, Usine, montant_affiche
 from . import importation, services as s
 from .ecrans import EQUIPE, LECTURE
 from .models import CategorieImmobilisation, Immobilisation, ImportParc, InventaireImmobilisations
@@ -67,7 +67,7 @@ def dotations(request):
                 messages.error(request, message)
         else:
             if bilan['pieces']:
-                messages.success(request, f'{len(bilan["pieces"])} pièce(s) comptabilisée(s) : {nombre(bilan["montant"])} FCFA de '
+                messages.success(request, f'{len(bilan["pieces"])} pièce(s) comptabilisée(s) : {montant_affiche(bilan["montant"])} de '
                                           f'dotations pour {bilan["immobilisations"]} immobilisation(s).')
             else:
                 messages.success(request, 'Aucune dotation à comptabiliser jusqu\'à ce mois.')

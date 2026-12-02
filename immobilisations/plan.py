@@ -1,14 +1,30 @@
-"""Tableau d'amortissement (§ 3.2) : échéancier mensuel des dotations. Calcul pur, sans base de données.
+"""Tableau d'amortissement (§ 3.2) : échéancier mensuel des dotations. Calcul pur : la seule lecture en base est la
+devise de tenue, une fois par échéancier, quand l'appelant ne la passe pas.
 
 Linéaire : au prorata des jours depuis la mise en service, sur une année de 360 jours (mois de 30 jours).
 Dégressif : par exercice civil, taux linéaire × coefficient appliqué à la valeur nette ; le mois d'acquisition compte
-en entier, et le linéaire sur les années restantes prend le relais dès qu'il est plus fort. Les dotations sont au franc.
+en entier, et le linéaire sur les années restantes prend le relais dès qu'il est plus fort. Les dotations sont à
+l'arrondi de la devise de tenue : au franc en XOF, au centime en euros.
 Sortie du parc : le plan s'arrête à la date de sortie, le dernier jour d'un mois valant le mois entier.
 """
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 UN = Decimal(1)
+
+
+def devise_du_calcul(devise=None):
+    """La devise dont un calcul prend l'arrondi : celle que l'appelant passe (un Devise), sinon la devise de tenue, lue
+    une fois."""
+    if devise is not None:
+        return devise
+    from core.models import devise_societe              # le module reste sans base de données à l'import
+    return devise_societe()
+
+
+def _arrondi(montant, devise):
+    from core.models import arrondi
+    return arrondi(montant, devise)
 
 
 def fin_de_mois(annee, mois):
@@ -35,11 +51,12 @@ def _quantieme(d):
     return 30 if d == fin_de_mois(d.year, d.month) else min(d.day, 30)
 
 
-def prorata(montant, sortie, debut=None):
-    """Part d'une dotation mensuelle courue jusqu'à la date de sortie, en mois de 30 jours. `debut`, s'il tombe dans le
-    mois de la sortie, est le premier jour que la dotation couvre (mise en service ou reprise en linéaire)."""
+def prorata(montant, sortie, debut=None, devise=None):
+    """Part d'une dotation mensuelle courue jusqu'à la date de sortie, en mois de 30 jours, à l'arrondi de la devise.
+    `debut`, s'il tombe dans le mois de la sortie, est le premier jour que la dotation couvre (mise en service ou
+    reprise en linéaire)."""
     premier = min(debut.day, 30) if debut and (debut.year, debut.month) == (sortie.year, sortie.month) else 1
-    return (Decimal(montant) * (_quantieme(sortie) - premier + 1) / (31 - premier)).quantize(UN, rounding=ROUND_HALF_UP)
+    return _arrondi(Decimal(montant) * (_quantieme(sortie) - premier + 1) / (31 - premier), devise_du_calcul(devise))
 
 
 def _lineaire(reste, jours, debut, arret=None):
@@ -57,7 +74,7 @@ def _lineaire(reste, jours, debut, arret=None):
         annee, mois = annee + mois // 12, mois % 12 + 1
 
 
-def _degressif(reste, duree, taux, mise_en_service, debut, arret=None):
+def _degressif(reste, duree, taux, mise_en_service, debut, devise, arret=None):
     """Cumuls de fin de mois : une annuité par exercice civil, répartie sur les mois de l'exercice."""
     cibles, cumul = [], Decimal(0)
     annee, premier_mois = debut.year, debut.month
@@ -71,7 +88,7 @@ def _degressif(reste, duree, taux, mise_en_service, debut, arret=None):
         if restantes <= 1:
             annuite = reste                                          # dernier exercice : tout le reste
         else:
-            annuite = (reste * max(taux, UN / restantes) * mois / 12).quantize(UN, rounding=ROUND_HALF_UP)
+            annuite = _arrondi(reste * max(taux, UN / restantes) * mois / 12, devise)
         for rang in range(1, mois + 1):
             courant = premier_mois + rang - 1
             if arret is not None and (annee, courant) == (arret.year, arret.month):          # mois de la sortie, au prorata
@@ -83,8 +100,10 @@ def _degressif(reste, duree, taux, mise_en_service, debut, arret=None):
     return cibles
 
 
-def echeancier(valeur, duree, methode, mise_en_service, coefficient=None, anterieurs=0, reprise=None, arret=None):
-    """Échéances [(fin de mois, dotation)] jusqu'à l'amortissement complet.
+def echeancier(valeur, duree, methode, mise_en_service, coefficient=None, anterieurs=0, reprise=None, arret=None,
+               devise=None):
+    """Échéances [(fin de mois, dotation)] jusqu'à l'amortissement complet, à l'arrondi de `devise` (un Devise ; la
+    devise de tenue par défaut).
 
     Pour une immobilisation existante reprise en cours de vie, `anterieurs` est le cumul déjà amorti à la date de
     `reprise` : le reste s'amortit sur la durée d'utilité qui reste à courir. `arret` est la date d'une sortie du parc :
@@ -93,17 +112,17 @@ def echeancier(valeur, duree, methode, mise_en_service, coefficient=None, anteri
     reste = Decimal(valeur) - Decimal(anterieurs or 0)
     if reste <= 0 or duree <= 0:
         return []
-    debut = reprise or mise_en_service
+    devise, debut = devise_du_calcul(devise), reprise or mise_en_service
     if methode == 'DEGRESSIF':
         taux = Decimal(coefficient or coefficient_degressif(duree)) / duree
-        cibles = _degressif(reste, duree, taux, mise_en_service, debut, arret)
+        cibles = _degressif(reste, duree, taux, mise_en_service, debut, devise, arret)
     else:
         cibles = _lineaire(reste, duree * 360 - (_jour(debut) - _jour(mise_en_service)), debut, arret)
     plan, deja = [], Decimal(0)
     for jour, cumul in cibles:                       # chaque échéance arrondit le cumul : rien ne se perd
         # La dernière solde le reste au centime près (valeur convertie d'une devise) ; aucune ne le dépasse.
-        arrondi = reste if cumul >= reste else min(cumul.quantize(UN, rounding=ROUND_HALF_UP), reste)
-        if arrondi > deja:
-            plan.append((jour, arrondi - deja))
-            deja = arrondi
+        atteint = reste if cumul >= reste else min(_arrondi(cumul, devise), reste)
+        if atteint > deja:
+            plan.append((jour, atteint - deja))
+            deja = atteint
     return plan

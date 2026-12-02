@@ -6,9 +6,9 @@
 <form class="filtres" method="get"><label class="plage">Date <input type="date" name="date" value="{{ d|date:'Y-m-d' }}" onchange="this.form.submit()"></label><button class="btn">Afficher</button></form>
 <div class="tableau"><table><thead><tr><th>Famille</th><th>Mode</th><th>Compte de stock</th><th>Compte de variation</th><th class="num">Valeur de référence</th><th class="num">Solde comptable</th><th class="num">Écart</th><th>État</th></tr></thead>
 {% for l in lignes %}<tr><td>{{ l.libelle }}</td><td>{{ l.mode|lower|capfirst }}</td><td>{{ l.compte_stock|default:'—' }}</td><td>{{ l.compte_variation|default:'—' }}</td>
-<td class="num">{{ l.reference|fcfa }}</td><td class="num">{{ l.solde|fcfa }}</td><td class="num">{{ l.ecart|fcfa }}</td>
+<td class="num">{{ l.reference|montant }}</td><td class="num">{{ l.solde|montant }}</td><td class="num">{{ l.ecart|montant }}</td>
 <td>{% if l.etat == 'aligné' %}<span class="badge ok">Aligné</span>{% elif l.etat == 'à régulariser' %}<span class="badge attente">À régulariser</span>{% else %}<span class="badge ko">{{ l.etat|capfirst }}</span>{% endif %}{% if l.motif and l.ecart %}<div class="note">{{ l.motif }}</div>{% endif %}</td></tr>
-{% for c, v in l.categories %}<tr class="note"><td colspan="4">— {{ c.code }} · {{ c.libelle }}</td><td class="num">{{ v|fcfa }}</td><td colspan="3"></td></tr>{% endfor %}
+{% for c, v in l.categories %}<tr class="note"><td colspan="4">— {{ c.code }} · {{ c.libelle }}</td><td class="num">{{ v|montant }}</td><td colspan="3"></td></tr>{% endfor %}
 {% endfor %}</table></div>
 {% if a_regulariser %}<p class="note">Régulariser passe l'écart de chaque ligne « à régulariser » ; une ligne en inventaire permanent s'analyse sans se régulariser.</p>{% endif %}
 <h2>Mode d'inventaire par famille</h2>

@@ -1,31 +1,31 @@
 {% extends 'base.html' %}{% load kode %}{% block titre %}Reporting des coûts{% endblock %}
 {% block contenu %}
-<div class="entete"><div><h1>Reporting des coûts</h1><p class="sous-titre">Coût de revient FOB et coût complet de {{ f.libelle_periode }}, en F par kilo.</p></div>
+<div class="entete"><div><h1>Reporting des coûts</h1><p class="sous-titre">Coût de revient FOB et coût complet de {{ f.libelle_periode }}, en {{ devise_societe.symbole }} par kilo.</p></div>
 <div class="actions"><a class="btn" href="{% url 'liste' 'couts-standards' %}">Coûts standards</a></div></div>
 {% include 'gestion/_filtres.html' with sans_grade=True %}
 <h2>Cascade du coût de revient par grade</h2>
-<div class="tableau"><table><thead><tr><th>F par kilo</th>{% for c in colonnes %}<th class="num">{{ c }}</th>{% endfor %}</tr></thead>
+<div class="tableau"><table><thead><tr><th>{{ devise_societe.symbole }} par kilo</th>{% for c in colonnes %}<th class="num">{{ c }}</th>{% endfor %}</tr></thead>
 {% for libelle, cle, style, valeurs in lignes %}<tr class="{{ style }}"><td>{{ libelle }}</td>{% for v in valeurs %}<td class="num">{{ v|num }}</td>{% endfor %}</tr>{% endfor %}</table></div>
 <p class="note">Matière et usinage sont des coûts conjoints, rapportés aux kilos produits : même coût au kilo pour tous les grades. Les frais en aval sont rapportés aux kilos vendus ; ceux qui portent un grade lui sont propres, les autres se partagent au prorata des kilos vendus.</p>
 <h2>Écarts entre coût standard et coût réel{% if standard %} — {{ standard.campagne }}{% endif %}</h2>
-{% if standard %}<div class="tableau"><table><thead><tr><th>Activité</th><th class="num">Standard (F/kg)</th><th class="num">Réel (F/kg)</th><th class="num">Écart (F/kg)</th><th class="num">Volume (kg)</th><th class="num">Écart total</th><th class="num">dont prix</th><th class="num">dont quantité</th></tr></thead>
+{% if standard %}<div class="tableau"><table><thead><tr><th>Activité</th><th class="num">Standard ({{ devise_societe.symbole }}/kg)</th><th class="num">Réel ({{ devise_societe.symbole }}/kg)</th><th class="num">Écart ({{ devise_societe.symbole }}/kg)</th><th class="num">Volume (kg)</th><th class="num">Écart total</th><th class="num">dont prix</th><th class="num">dont quantité</th></tr></thead>
 {% for l in standards %}<tr class="{% if l.total %}total{% endif %}"><td>{{ l.libelle }}</td><td class="num">{{ l.standard|num }}</td><td class="num">{{ l.reel|num }}</td>
 <td class="num {% if l.favorable == False %}defavorable{% elif l.favorable and l.ecart_unitaire %}favorable{% endif %}">{{ l.ecart_unitaire|num }}</td><td class="num">{{ l.volume|num }}</td><td class="num">{{ l.ecart|num }}</td>
 <td class="num">{{ l.ecart_prix|num }}</td><td class="num">{{ l.ecart_quantite|num }}</td></tr>{% endfor %}</table></div>
 <p class="note">Matière : l'écart sur prix vient du prix d'achat du fond de tasse, l'écart sur quantité du rendement d'usinage.</p>
 {% else %}<p class="note">Aucun coût standard n'est défini pour la campagne de cette période : <a href="{% url 'creer' 'couts-standards' %}">définir les standards</a>.</p>{% endif %}
 {% if ofs %}<h2>Écart matière par ordre de fabrication clôturé</h2>
-<div class="tableau"><table><thead><tr><th>OF</th><th class="num">FDT consommé (kg)</th><th class="num">Produit (kg)</th><th class="num">Rendement (%)</th><th class="num">Prix FDT (F/kg)</th><th class="num">Matière</th><th class="num">Écart sur prix</th><th class="num">Écart sur rendement</th><th class="num">Écart total</th></tr></thead>
+<div class="tableau"><table><thead><tr><th>OF</th><th class="num">FDT consommé (kg)</th><th class="num">Produit (kg)</th><th class="num">Rendement (%)</th><th class="num">Prix FDT ({{ devise_societe.symbole }}/kg)</th><th class="num">Matière</th><th class="num">Écart sur prix</th><th class="num">Écart sur rendement</th><th class="num">Écart total</th></tr></thead>
 {% for o in ofs %}<tr><td>{% lien o.of %}</td><td class="num">{{ o.kg_fdt|num }}</td><td class="num">{{ o.kg_produits|num }}</td><td class="num">{{ o.rendement|num }}</td><td class="num">{{ o.prix_fdt|num }}</td><td class="num">{{ o.matiere|num }}</td>
 <td class="num">{{ o.ecart_prix|num }}</td><td class="num">{{ o.ecart_quantite|num }}</td><td class="num {% if o.ecart > 0 %}defavorable{% elif o.ecart < 0 %}favorable{% endif %}">{{ o.ecart|num }}</td></tr>{% endfor %}</table></div>{% endif %}
 <h2>Évolution mensuelle des coûts unitaires — {{ f.annee|id }}</h2>
-<div class="tableau"><table class="serre"><thead><tr><th>F par kilo</th>{% for m in mois %}<th class="num">{{ m }}</th>{% endfor %}</tr></thead>
+<div class="tableau"><table class="serre"><thead><tr><th>{{ devise_societe.symbole }} par kilo</th>{% for m in mois %}<th class="num">{{ m }}</th>{% endfor %}</tr></thead>
 {% for libelle, valeurs in evolution %}<tr><td>{{ libelle }}</td>{% for v in valeurs %}<td class="num">{{ v|num }}</td>{% endfor %}</tr>{% endfor %}</table></div>
 <h2>Contribution de chaque site</h2>
-<div class="tableau"><table><thead><tr><th>Site</th><th class="num">FDT traité (kg)</th><th class="num">Produit (kg)</th><th class="num">Rendement (%)</th><th class="num">Matière (F/kg)</th><th class="num">Usinage (F/kg)</th><th class="num">Coût de production (F/kg)</th><th class="num">Marge sur coût de production</th></tr></thead>
+<div class="tableau"><table><thead><tr><th>Site</th><th class="num">FDT traité (kg)</th><th class="num">Produit (kg)</th><th class="num">Rendement (%)</th><th class="num">Matière ({{ devise_societe.symbole }}/kg)</th><th class="num">Usinage ({{ devise_societe.symbole }}/kg)</th><th class="num">Coût de production ({{ devise_societe.symbole }}/kg)</th><th class="num">Marge sur coût de production</th></tr></thead>
 {% for x in sites %}<tr><td>{{ x.usine }}</td><td class="num">{{ x.kg_fdt|num }}</td><td class="num">{{ x.kg_produits|num }}</td><td class="num">{{ x.rendement|num }}</td><td class="num">{{ x.matiere|num }}</td><td class="num">{{ x.usinage|num }}</td><td class="num">{{ x.cout_production|num }}</td><td class="num">{{ x.marge_production|num }}</td></tr>{% endfor %}</table></div>
 <h2>Coût d'achat du fond de tasse par zone de collecte</h2>
-<div class="tableau"><table><thead><tr><th>Zone</th><th class="num">Reçu (kg)</th><th class="num">Achats</th><th class="num">Prix d'achat (F/kg)</th><th class="num">Frais amont</th><th class="num">Coût rendu usine (F/kg)</th></tr></thead>
+<div class="tableau"><table><thead><tr><th>Zone</th><th class="num">Reçu (kg)</th><th class="num">Achats</th><th class="num">Prix d'achat ({{ devise_societe.symbole }}/kg)</th><th class="num">Frais amont</th><th class="num">Coût rendu usine ({{ devise_societe.symbole }}/kg)</th></tr></thead>
 {% for z in zones %}<tr><td>{{ z.zone }}</td><td class="num">{{ z.kg|num }}</td><td class="num">{{ z.achats|num }}</td><td class="num">{{ z.prix_kg|num }}</td><td class="num">{{ z.frais|num }}</td><td class="num">{{ z.cout_kg|num }}</td></tr>
 {% empty %}<tr><td colspan="6" class="vide">Aucun achat rattaché à une zone sur la période : renseignez la zone de collecte des apporteurs.</td></tr>{% endfor %}</table></div>
 {% endblock %}

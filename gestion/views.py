@@ -10,7 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.crud import role_requis
-from core.models import ACTIVITES, RUBRIQUES, Campagne, EcritureAnalytique, Usine, ZoneCollecte
+from core.models import ACTIVITES, RUBRIQUES, Campagne, EcritureAnalytique, Usine, ZoneCollecte, devise_societe, montant_affiche
 from . import services as s
 from .ecrans import CONTROLE, LECTURE
 from .models import MOIS, MOIS_COURTS, AnalyseEcart, Budget, BusinessPlan, UniteOeuvre, fin_de_mois
@@ -137,7 +137,7 @@ def repartition(request):
                                           'Lancez la répartition pour ventiler les charges.')
             else:
                 montant = s.repartir(mois, request.user)
-                messages.success(request, f'{montant:,.0f} FCFA répartis sur les centres consommateurs.'.replace(',', ' '))
+                messages.success(request, f'{montant_affiche(montant)} répartis sur les centres consommateurs.')
         except ValidationError as e:
             _erreurs(request, e)
         return redirect(f'{reverse("gestion-repartition")}?mois={mois:%Y-%m}')
@@ -248,15 +248,16 @@ def business_plan(request):
         except ValidationError as e:
             _erreurs(request, e)
         else:
+            symbole = devise_societe().symbole
             ctx.update(scenario=scenario, simulation=any(scenario.values()), annees=list(zip(base, simule)),
                        unitaires=('cout_fob_kg', 'cout_complet_kg', 'taux_marge'), lignes=[
                 (libelle, cle, style, [(b[cle], sim[cle]) for b, sim in zip(base, simule)]) for libelle, cle, style in (
                     ('Fond de tasse collecté (kg)', 'fdt', ''), ('Production (kg)', 'production', ''),
                     ('Chiffre d\'affaires FOB', 'chiffre_affaires', 'fort'), ('Coût d\'achat FDT', 'matiere', ''),
                     ('Coût d\'usinage', 'usinage', ''), ('Frais de mise à FOB', 'mise_a_fob', ''),
-                    ('Coût de revient FOB', 'cout_fob', 'total'), ('Coût de revient FOB (F/kg)', 'cout_fob_kg', 'fort'),
+                    ('Coût de revient FOB', 'cout_fob', 'total'), (f'Coût de revient FOB ({symbole}/kg)', 'cout_fob_kg', 'fort'),
                     ('Autres frais sur vente', 'frais_vente', ''), ('Frais administratifs', 'administratif', ''),
-                    ('Coût complet', 'cout_complet', 'total'), ('Coût complet (F/kg)', 'cout_complet_kg', ''),
+                    ('Coût complet', 'cout_complet', 'total'), (f'Coût complet ({symbole}/kg)', 'cout_complet_kg', ''),
                     ('Marge nette', 'marge', 'fort'), ('Marge nette (%)', 'taux_marge', 'fort'),
                     ('Investissements', 'investissements', ''), ('Flux après investissements', 'flux', ''),
                     ('Financement de campagne', 'financement', ''))])

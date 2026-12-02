@@ -9,8 +9,8 @@ from core.crud import a_role
 from core.ecrans import CDG, COMPTA
 from core.hierarchie import approbateurs, approuve_pour, fiche, gestionnaire, hierarchie, perimetre  # noqa: F401
 from core.models import (ZERO, Campagne, CentreCout, EcritureAnalytique, ErreurMetier, PieceJointe, ZoneCollecte,
-                         compte_regle, corriger_imputation, date_saisie, ecrire, journal_regle, journaliser, lettrer,
-                         mouvement_tresorerie, param)
+                         code_devise_societe, compte_regle, corriger_imputation, date_saisie, ecrire, journal_regle,
+                         journaliser, lettrer, montant_affiche, mouvement_tresorerie, param)
 from core.models import comptabiliser as ecrire_selon_regle
 from .models import CategorieFrais, NoteFrais, position_locale
 
@@ -90,7 +90,7 @@ def soumettre(note, user=None, data=None):
             f'Joignez au moins {exigees} justificatif(s) à la note avant de la soumettre.')
     note.statut, note.motif_refus = 'SOUMISE', ''
     note.save()
-    journaliser(user, note, 'Soumission', f'{note.total():.0f} FCFA')
+    journaliser(user, note, 'Soumission', montant_affiche(note.total()))
     return f'Note {note.numero} soumise à l\'approbation.'
 
 
@@ -190,7 +190,7 @@ def comptabiliser(note, user=None, data=None):
     note.statut, note.date_comptable, note.ecriture = 'COMPTABILISEE', jour, piece
     note.save()
     journaliser(user, note, 'Comptabilisation', f'Pièce {piece.numero}')
-    return (f'Note {note.numero} comptabilisée (pièce {piece.numero}) : {note.total():.0f} FCFA sont dus à '
+    return (f'Note {note.numero} comptabilisée (pièce {piece.numero}) : {montant_affiche(note.total())} sont dus à '
             f'{collaborateur.nom}.')
 
 
@@ -241,8 +241,9 @@ def requalifier_depense(depense, user=None, data=None):
         raise ErreurMetier(' '.join(e.messages))
     depense.save()
     journaliser(user, note, 'Requalification d\'une dépense',
-                f'{depense.libelle} — {avant[0]} (TVA {avant[1]:.0f}) → {depense.categorie} (TVA {depense.tva_deductible():.0f})'[:250])
-    return f'« {depense.libelle} » : {depense.categorie}, TVA récupérable {depense.tva_deductible():.0f} FCFA.'
+                f'{depense.libelle} — {avant[0]} (TVA {montant_affiche(avant[1])}) → {depense.categorie} '
+                f'(TVA {montant_affiche(depense.tva_deductible())})'[:250])
+    return f'« {depense.libelle} » : {depense.categorie}, TVA récupérable {montant_affiche(depense.tva_deductible())}.'
 
 
 # ---------------------------------------------------------------- Remboursement (écran 6.4, § 8.5.2)
@@ -301,8 +302,9 @@ def valider_remboursement(remboursement, user=None, data=None):
     tresorerie, collaborateur = remboursement.compte_tresorerie, remboursement.collaborateur
     _exiger(all(n.collaborateur_id == collaborateur.pk for n in notes),
             'Ce remboursement porte les notes d\'un autre collaborateur : reprenez les notes dues.')
-    _exiger(tresorerie.devise == 'XOF', 'Les notes de frais se remboursent en FCFA : choisissez une caisse ou un compte '
-                                         'en FCFA.')
+    code = code_devise_societe()
+    _exiger(tresorerie.devise == code, f'Les notes de frais se remboursent en {code} : choisissez une caisse ou un compte '
+                                       f'en {code}.')
     libelle, total = f'Remboursement de frais {remboursement.numero} — {collaborateur.nom}', ZERO
     for note in notes:
         # La dette se solde sur le compte qui la porte réellement, même si la règle a changé depuis.
@@ -317,5 +319,5 @@ def valider_remboursement(remboursement, user=None, data=None):
                          nature='FOURNISSEURS')
     remboursement.statut = 'VALIDE'
     remboursement.save()
-    journaliser(user, remboursement, 'Validation', f'{len(notes)} note(s), {total:.0f} FCFA')
-    return f'{total:.0f} FCFA remboursés à {collaborateur.nom} pour {len(notes)} note(s).'
+    journaliser(user, remboursement, 'Validation', f'{len(notes)} note(s), {montant_affiche(total)}')
+    return f'{montant_affiche(total)} remboursés à {collaborateur.nom} pour {len(notes)} note(s).'

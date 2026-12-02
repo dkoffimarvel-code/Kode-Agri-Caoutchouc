@@ -3,13 +3,13 @@ from collections import namedtuple
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date as date_type
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import FileExtensionValidator
+from django.core.validators import FileExtensionValidator, MaxValueValidator, RegexValidator
 from django.db import models, transaction
-from django.db.models import Sum
+from django.db.models import Min, Sum
 from django.dispatch import Signal
 from django.utils import timezone
 
@@ -56,8 +56,8 @@ PARAMS_DEFAUT = {
     'POIDS_GODET': ('Poids d\'un godet de fond de tasse (kg)', '1000'),
     'CAPACITE_PALETTE': ('Colis par conteneur — palettisé', '16'),
     'CAPACITE_VRAC': ('Colis par conteneur — vrac', '17'),
-    'PARAFISCALITE_KG': ('Parafiscalité (FCFA par kg)', '22'),
-    'TS_DOUANE': ('TS douane par dossier (FCFA)', '20000'),
+    'PARAFISCALITE_KG': ('Parafiscalité (par kg)', '22'),
+    'TS_DOUANE': ('TS douane par dossier', '20000'),
     'TAUX_AGIOS_TRESOR': ('Agios trésor (% des droits et taxes)', '0.2'),
     'TAUX_GESTION_CREDIT': ('Gestion crédit (% des droits et taxes)', '0.4'),
     'TAUX_DUS': ('Taux du DUS (% du prix de référence CAF du mois)', '1.5'),
@@ -68,9 +68,9 @@ PARAMS_DEFAUT = {
     'FOURNISSEUR_DEMANDE_ACHAT': ('Fournisseur générique des demandes d\'achat (code du fournisseur)', ''),
     'PIECES_IMPORT_OBLIGATOIRES': ('Pièces jointes exigées pour valider un dossier d\'import', '1'),
     'TOLERANCE_FACTURE': ('Tolérance d\'écart facture / réception (%)', '2'),
-    'TOLERANCE_RAPPROCHEMENT': ('Tolérance de montant au rapprochement bancaire (FCFA)', '0'),
+    'TOLERANCE_RAPPROCHEMENT': ('Tolérance de montant au rapprochement bancaire (devise de la société)', '0'),
     'JOURS_RAPPROCHEMENT': ('Écart de date toléré au rapprochement bancaire (jours)', '5'),
-    'SEUIL_TRESORERIE': ('Seuil d\'alerte du solde prévisionnel de trésorerie (FCFA)', '5000000'),
+    'SEUIL_TRESORERIE': ('Seuil d\'alerte du solde prévisionnel de trésorerie (devise de la société)', '5000000'),
     'DELAI_PAIEMENT': ('Délai de paiement par défaut (jours)', '30'),
     'HEURE_RECAPITULATIF': ('Heure d\'envoi du récapitulatif quotidien des tâches par courriel (0 à 23)', '7'),
     'DATE_VERROU': ('Période verrouillée jusqu\'au (AAAA-MM-JJ, vide : aucune)', ''),
@@ -92,7 +92,7 @@ PARAMS_DEFAUT = {
     'ITS_PARTS_MARIE': ('ITS — parts d\'un couple marié', '2'),
     'ITS_PART_ENFANT': ('ITS — part par enfant à charge', '0.5'),
     'ITS_PARTS_MAX': ('ITS — nombre de parts maximal', '5'),
-    'RECRUTEMENT_SEUIL_DIRECTION': ('Recrutement — masse salariale annuelle à partir de laquelle la direction valide (FCFA)',
+    'RECRUTEMENT_SEUIL_DIRECTION': ('Recrutement — masse salariale annuelle à partir de laquelle la direction valide (devise de la société)',
                                     '6000000'),
     'RECRUTEMENT_DELAI_CNPS': ('Recrutement — délai de déclaration de l\'embauche à la CNPS (jours)', '8'),
     'RECRUTEMENT_ALERTE_ESSAI': ('Recrutement — alerte avant la fin de la période d\'essai sans visite médicale (jours)', '7'),
@@ -575,6 +575,169 @@ class Article(models.Model):
     stock_total.short_description = 'Stock'
 
 
+# ---------------------------------------------------------------- Devises (M6-1)
+
+# Référentiel livré : code, libellé, symbole, décimales, unité et unités en toutes lettres, sous-unité et sous-unités,
+# liaison après un million exact (« un million de francs CFA », « un million d'euros »).
+CHAMPS_DEVISE = ('code', 'libelle', 'symbole', 'decimales', 'unite', 'unites', 'sous_unite', 'sous_unites', 'apres_million')
+DEVISES_COURANTES = [
+    ('XOF', 'Franc CFA (UEMOA)', 'FCFA', 0, 'franc CFA', 'francs CFA', '', '', 'de'),
+    ('XAF', 'Franc CFA (CEMAC)', 'FCFA', 0, 'franc CFA', 'francs CFA', '', '', 'de'),
+    ('EUR', 'Euro', '€', 2, 'euro', 'euros', 'centime', 'centimes', "d'"),
+    ('USD', 'Dollar des États-Unis', '$ US', 2, 'dollar US', 'dollars US', 'cent', 'cents', 'de'),
+    ('GBP', 'Livre sterling', '£', 2, 'livre sterling', 'livres sterling', 'penny', 'pence', 'de'),
+    ('CHF', 'Franc suisse', 'CHF', 2, 'franc suisse', 'francs suisses', 'centime', 'centimes', 'de'),
+    ('CAD', 'Dollar canadien', '$ CA', 2, 'dollar canadien', 'dollars canadiens', 'cent', 'cents', 'de'),
+    ('JPY', 'Yen', '¥', 0, 'yen', 'yens', '', '', 'de'),
+    ('CNY', 'Yuan renminbi', 'CNY', 2, 'yuan', 'yuans', 'fen', 'fens', 'de'),
+    ('GHS', 'Cedi', 'GH₵', 2, 'cedi', 'cedis', 'pesewa', 'pesewas', 'de'),
+    ('NGN', 'Naira', '₦', 2, 'naira', 'nairas', 'kobo', 'kobos', 'de'),
+    ('MAD', 'Dirham marocain', 'DH', 2, 'dirham', 'dirhams', 'centime', 'centimes', 'de'),
+    ('ZAR', 'Rand', 'R', 2, 'rand', 'rands', 'cent', 'cents', 'de'),
+]
+FRANCS_CFA = ('XOF', 'XAF')
+PARITE_EURO = Decimal('655.957')               # francs CFA pour 1 euro : parité fixe des deux zones
+
+
+class Devise(models.Model):
+    """Référentiel des devises : la devise de tenue de la société, celles des tiers, des documents et des comptes."""
+    APRES_MILLION = [('de', 'de — un million de francs'), ("d'", 'd\' — un million d\'euros')]
+    code = models.CharField('Code ISO', max_length=3, unique=True,
+                            validators=[RegexValidator(r'^[A-Z]{3}$', 'Trois lettres majuscules (code ISO).')])
+    libelle = models.CharField('Libellé', max_length=60)
+    symbole = models.CharField('Symbole d\'affichage', max_length=10, help_text='FCFA, €, $ US…')
+    decimales = models.PositiveSmallIntegerField('Décimales', default=2, validators=[MaxValueValidator(4)],
+                                                 help_text='0 pour le franc CFA et le yen, 2 pour la plupart des devises.')
+    unite = models.CharField('Unité en lettres (singulier)', max_length=40)
+    unites = models.CharField('Unité en lettres (pluriel)', max_length=40)
+    sous_unite = models.CharField('Sous-unité en lettres (singulier)', max_length=40, blank=True)
+    sous_unites = models.CharField('Sous-unité en lettres (pluriel)', max_length=40, blank=True)
+    apres_million = models.CharField('Après un million exact', max_length=2, choices=APRES_MILLION, default='de')
+
+    class Meta:
+        verbose_name = 'Devise'
+        verbose_name_plural = 'Référentiel des devises'
+        ordering = ['code']
+
+    def __str__(self):
+        return f'{self.code} — {self.libelle}'
+
+    def clean(self):
+        ancienne = Devise.objects.filter(pk=self.pk).values_list('decimales', flat=True).first()
+        if ancienne is not None and ancienne != self.decimales and self.code == code_devise_societe() \
+                and Ecriture.objects.exists():
+            raise ValidationError({'decimales': 'Les décimales de la devise de tenue ne se changent plus : la '
+                                                'comptabilité est ouverte.'})
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        vider_cache_parametres()
+
+    def delete(self, *args, **kwargs):
+        resultat = super().delete(*args, **kwargs)
+        vider_cache_parametres()
+        return resultat
+
+
+_CLE_DEVISE_SOCIETE = '__devise_societe__'
+
+
+def devise_societe():
+    """La devise de tenue de la comptabilité : celle de la fiche Identité, XOF tant que la fiche n'existe pas (sans la
+    créer). Lue une fois par requête, dans le cache des paramètres."""
+    cache = _CACHE_PARAMETRES.get()
+    if cache is not None and _CLE_DEVISE_SOCIETE in cache:
+        return cache[_CLE_DEVISE_SOCIETE]
+    societe = Societe.objects.select_related('devise').order_by('pk').first()
+    devise = societe.devise if societe else (Devise.objects.filter(code='XOF').first()
+                                             or Devise(**dict(zip(CHAMPS_DEVISE, DEVISES_COURANTES[0]))))
+    if cache is not None:
+        cache[_CLE_DEVISE_SOCIETE] = devise
+    return devise
+
+
+def code_devise_societe():
+    """Code de la devise de tenue : le défaut des champs « devise » des documents et des comptes locaux."""
+    return devise_societe().code
+
+
+def _devise(devise):
+    """Le Devise désigné par un Devise, un code ou None (la devise de tenue) ; None pour un code hors du référentiel."""
+    if devise is None:
+        return devise_societe()
+    if isinstance(devise, Devise):
+        return devise
+    societe = devise_societe()
+    if devise == societe.code:
+        return societe
+    cache, cle = _CACHE_PARAMETRES.get(), ('devise', devise)
+    if cache is not None and cle in cache:
+        return cache[cle]
+    trouvee = Devise.objects.filter(code=devise).first()
+    if cache is not None:
+        cache[cle] = trouvee
+    return trouvee
+
+
+def arrondi(montant, devise=None):
+    """Le montant arrondi au plus proche, la moitié vers le haut, aux décimales de la devise : la devise de tenue par
+    défaut, sinon un Devise ou un code ; un code hors du référentiel vaut deux décimales."""
+    d = _devise(devise)
+    return Decimal(montant).quantize(Decimal(1).scaleb(-(d.decimales if d is not None else 2)), rounding=ROUND_HALF_UP)
+
+
+def est_locale(code):
+    """Vrai si le code est celui de la devise de tenue."""
+    return code == devise_societe().code
+
+
+def en_devise_societe(montant, cours):
+    """La conversion dans la devise de tenue (montant × cours), arrondie à ses décimales."""
+    return arrondi(Decimal(montant) * Decimal(cours))
+
+
+def montant_affiche(valeur, devise=None):
+    """« 1 234 567 FCFA », « 1 234,50 € », « 45,73 EUR » : le montant arrondi à sa devise, suivi du symbole de la devise
+    de tenue, ou du code ISO d'une autre devise."""
+    from .crud import nombre
+    societe = devise_societe()
+    code = devise.code if isinstance(devise, Devise) else (devise or societe.code)
+    return f'{nombre(arrondi(valeur, _devise(devise) or code))} {societe.symbole if code == societe.code else code}'
+
+
+def valider_devise(code):
+    """Validateur des champs « devise » : le code doit figurer au référentiel."""
+    if code and not Devise.objects.filter(code=code).exists():
+        raise ValidationError(f'Devise inconnue : {code}. Ajoutez-la au référentiel des devises (Paramétrage).')
+
+
+def charger_devises():
+    """Crée les devises courantes absentes du référentiel, sans toucher aux autres ; rend le nombre de devises créées."""
+    return sum(Devise.objects.get_or_create(code=v[0], defaults=dict(zip(CHAMPS_DEVISE[1:], v[1:])))[1]
+               for v in DEVISES_COURANTES)
+
+
+def _modeles_a_devise():
+    """Les modèles qui portent un code de devise dans un champ texte « devise » (hors modèles mandataires)."""
+    from django.apps import apps
+    for modele in apps.get_models():
+        champ = next((f for f in modele._meta.concrete_fields if f.name == 'devise'), None)
+        if isinstance(champ, models.CharField) and not modele._meta.proxy:
+            yield modele
+
+
+def completer_referentiel():
+    """Ajoute au référentiel chaque code déjà employé par un champ texte « devise » d'un modèle (libellé, symbole et
+    unités égaux au code, deux décimales) ; rend les codes ajoutés, triés."""
+    employes = set()
+    for modele in _modeles_a_devise():
+        employes.update(modele._default_manager.order_by().values_list('devise', flat=True).distinct())
+    nouveaux = sorted(c for c in employes - set(Devise.objects.values_list('code', flat=True)) if c)
+    for code in nouveaux:
+        Devise.objects.create(code=code, libelle=code, symbole=code, decimales=2, unite=code, unites=code)
+    return nouveaux
+
+
 class Specifications(models.Model):
     """Les 7 tests qualité exigés (fiche client, contrat)."""
     p0_min = models.DecimalField('P0 mini', max_digits=6, decimal_places=2, null=True, blank=True)
@@ -646,7 +809,7 @@ class Tiers(Specifications):
                              help_text='Bassin de collecte de l\'apporteur : axe d\'analyse du coût d\'achat.')
     actif = models.BooleanField('Actif', default=True)
     # Clients
-    devise = models.CharField('Devise', max_length=3, blank=True, default='EUR')
+    devise = models.CharField('Devise', max_length=3, blank=True, default='EUR', validators=[valider_devise])
     incoterm = models.CharField('Incoterm', max_length=10, blank=True, default='FOB')
     conditions_paiement = models.CharField('Conditions de paiement', max_length=20, blank=True,
                                            choices=[('PREFINANCEMENT', 'Préfinancement'),
@@ -1586,7 +1749,7 @@ class CompteTresorerie(models.Model):
     libelle = models.CharField('Libellé', max_length=100)
     type = models.CharField('Type', max_length=8, choices=TYPES)
     compte = models.ForeignKey(Compte, on_delete=models.PROTECT, verbose_name='Compte général')
-    devise = models.CharField('Devise', max_length=3, default='XOF')
+    devise = models.CharField('Devise', max_length=3, default=code_devise_societe, validators=[valider_devise])
     solde_initial = models.DecimalField('Solde initial', max_digits=18, decimal_places=2, default=ZERO)
     mode_defaut = models.CharField('Compte par défaut pour le mode de règlement', max_length=10, choices=Tiers.MODES,
                                    blank=True)
@@ -1608,7 +1771,7 @@ class CompteTresorerie(models.Model):
     solde.short_description = 'Solde'
 
     def contre_valeur(self):
-        return self.solde_initial * (ZERO if self.devise != 'XOF' else 1) + \
+        return self.solde_initial * (1 if est_locale(self.devise) else ZERO) + \
             (self.mouvements.aggregate(t=Sum('contre_valeur'))['t'] or ZERO)
 
     def non_rapproche(self):
@@ -1637,7 +1800,7 @@ class MouvementTresorerie(models.Model):
     libelle = models.CharField('Libellé', max_length=150)
     reference = models.CharField('Référence de paiement', max_length=40)
     montant = models.DecimalField('Montant (devise du compte)', max_digits=18, decimal_places=2)
-    contre_valeur = models.DecimalField('Contre-valeur (FCFA)', max_digits=18, decimal_places=2)
+    contre_valeur = models.DecimalField('Contre-valeur (devise de la société)', max_digits=18, decimal_places=2)
 
     class Meta:
         verbose_name = 'Mouvement de trésorerie'
@@ -1836,7 +1999,8 @@ class Societe(models.Model):
     raison_sociale = models.CharField('Raison sociale', max_length=150)
     sigle = models.CharField('Sigle ou nom commercial', max_length=60, blank=True)
     forme_juridique = models.CharField('Forme juridique', max_length=60, blank=True, help_text='SA, SARL, SAS…')
-    capital = models.DecimalField('Capital social (FCFA)', max_digits=16, decimal_places=0, null=True, blank=True)
+    capital = models.DecimalField('Capital social (devise de la société)', max_digits=16, decimal_places=0, null=True,
+                                  blank=True)
     activite = models.CharField('Activité', max_length=150, blank=True)
     adresse = models.CharField('Siège social', max_length=200, blank=True)
     boite_postale = models.CharField('Boîte postale', max_length=60, blank=True)
@@ -1858,6 +2022,10 @@ class Societe(models.Model):
                             help_text='PNG, JPEG ou SVG ; imprimé en tête des documents.')
     pied_de_page = models.TextField('Mentions de pied de page', blank=True,
                                     help_text='Vide : composées à partir de l\'identité ci-dessus.')
+    devise = models.ForeignKey(Devise, on_delete=models.PROTECT, to_field='code', default='XOF',
+                               verbose_name='Devise de tenue de la comptabilité',
+                               help_text='Se choisit tant que la comptabilité n\'a aucune écriture et qu\'aucun '
+                                         'document n\'est saisi.')
 
     class Meta:
         verbose_name = 'Identité de l\'entreprise'
@@ -1869,6 +2037,52 @@ class Societe(models.Model):
     @classmethod
     def courante(cls):
         return cls.objects.order_by('pk').first() or cls.objects.create(raison_sociale='')
+
+    def _devise_enregistree(self):
+        return Societe.objects.filter(pk=self.pk).values_list('devise', flat=True).first() if self.pk else None
+
+    def verrou_devise(self):
+        """Le message du verrou de la devise de tenue si la comptabilité a déjà une écriture, sinon None."""
+        premiere = Ecriture.objects.aggregate(d=Min('date'))['d']
+        if premiere is None:
+            return None
+        code = self._devise_enregistree() or self.devise_id
+        return f'La comptabilité est tenue en {code} depuis {premiere:%d/%m/%Y} : la devise de tenue ne se change plus.'
+
+    def _controler_devise(self):
+        """La devise enregistrée ; un changement est refusé dès que la comptabilité a une écriture, et tant que des
+        documents sont saisis."""
+        ancienne = self._devise_enregistree()
+        if ancienne and ancienne != self.devise_id:
+            verrou = self.verrou_devise() or _documents_saisis(ancienne)
+            if verrou:
+                raise ValidationError({'devise': verrou})
+        return ancienne
+
+    def clean(self):
+        super().clean()
+        self._controler_devise()
+
+    def save(self, *args, **kwargs):
+        """Un changement libre de la devise de tenue fait suivre les comptes de trésorerie et les tiers de l'ancienne ;
+        `suivi` les nomme, pour l'historique et le message de l'écran : un aller-retour entre deux devises se voit."""
+        self.suivi = ''
+        with transaction.atomic():
+            ancienne = self._controler_devise()
+            super().save(*args, **kwargs)
+            if ancienne and ancienne != self.devise_id:
+                comptes = CompteTresorerie.objects.filter(devise=ancienne)
+                tiers = Tiers.objects.filter(devise=ancienne)
+                suivis = [f'{libelle} {_enumeration(noms)}' for libelle, noms in (
+                    ('comptes de trésorerie', comptes.order_by('code').values_list('code', flat=True)),
+                    ('tiers', tiers.order_by('nom').values_list('nom', flat=True))) if noms]
+                self.suivi = f'Devise de tenue passée de {ancienne} à {self.devise_id}. ' + (
+                    f'Passés en {self.devise_id} avec elle : {" ; ".join(suivis)}.' if suivis else
+                    f'Aucun compte de trésorerie ni tiers n\'était en {ancienne}.')
+                comptes.update(devise=self.devise_id)
+                tiers.update(devise=self.devise_id)
+                journaliser(None, self, 'Changement de devise', self.suivi)
+        vider_cache_parametres()
 
     def nom(self):
         return self.raison_sociale or 'ERP KODE'
@@ -1886,13 +2100,32 @@ class Societe(models.Model):
             return self.pied_de_page.strip()
         forme = self.forme_juridique
         if self.capital:
-            forme = f'{forme or "Société"} au capital de {self.capital:,.0f} FCFA'.replace(',', ' ')
+            forme = f'{forme or "Société"} au capital de {montant_affiche(self.capital)}'
         return ' — '.join(x for x in (self.raison_sociale, forme, f'Siège : {self.siege()}' if self.siege() else '',
                                       f'RCCM {self.rccm}' if self.rccm else '', f'NCC {self.ncc}' if self.ncc else '') if x)
 
     def logo_data_uri(self):
         """Le logo incorporé à la page imprimée : aucune configuration du serveur de fichiers n\'est nécessaire."""
         return _data_uri(self.logo)
+
+
+def _documents_saisis(ancienne):
+    """Le motif du refus d'un changement de devise de tenue tant que des documents sont saisis, quelle que soit leur
+    devise : cours, contre-valeurs et montants y sont évalués dans l'ancienne (un document dans l'ancienne passerait en
+    devise étrangère au cours 1). Les tiers et les comptes de trésorerie, eux, suivent la nouvelle devise."""
+    nombres = [f'{modele._meta.verbose_name_plural} ({n})' for modele in _modeles_a_devise()
+               if modele not in (Tiers, CompteTresorerie) and (n := modele._default_manager.count())]
+    if not nombres:
+        return ''
+    return (f'Des documents sont déjà saisis : {", ".join(nombres)}. Ils sont évalués en {ancienne} (cours, '
+            f'contre-valeurs, montants) : supprimez-les avant de changer la devise de tenue.')
+
+
+def _enumeration(noms, limite=10):
+    """Les noms séparés par des virgules ; au-delà de `limite`, le nombre des autres."""
+    noms = list(noms)
+    autres = len(noms) - limite
+    return ', '.join(noms[:limite]) + (f' et {autres} autre{"s" if autres > 1 else ""}' if autres > 0 else '')
 
 
 def _data_uri(fichier):
@@ -1928,7 +2161,7 @@ class ConfigurationFNE(models.Model):
     point_de_vente = models.CharField('Point de vente', max_length=100, blank=True,
                                       help_text='Tel que déclaré dans votre espace FNE.')
     montants_devise = models.BooleanField('Factures export : montants transmis dans la devise de la facture', default=False,
-                                          help_text='Sinon en FCFA, au cours de la facture. À confirmer lors des essais '
+                                          help_text='Sinon en XOF, au cours de la facture. À confirmer lors des essais '
                                                     'avec la DGI.')
     visuel = models.FileField('Visuel FNE', upload_to='fne/', blank=True,
                               validators=[FileExtensionValidator(['png', 'jpg', 'jpeg', 'svg'])],

@@ -7,9 +7,10 @@ from decimal import Decimal
 
 from django.db.models import F, Q, Sum
 
-from core.models import ZERO, ErreurMetier, compte_regle, date_saisie, ecrire, journal_regle, journaliser, param_texte
-from .models import (DepreciationImmobilisation, EcheanceAmortissement, Immobilisation, LigneInventaireImmobilisation,
-                     fcfa)
+from core.crud import nombre_exact
+from core.models import (ZERO, ErreurMetier, compte_regle, date_saisie, ecrire, journal_regle, journaliser, montant_affiche,
+                         param_texte)
+from .models import DepreciationImmobilisation, EcheanceAmortissement, Immobilisation, LigneInventaireImmobilisation
 from .plan import fin_de_mois, jours_360
 
 DIXIEME = Decimal('0.1')
@@ -64,11 +65,11 @@ def immobiliser_ligne(ligne, actif, valeur):
         # La valeur d'une fiche issue de factures ne se modifie pas à la main (`Immobilisation.save`) : mise à jour directe.
         Immobilisation.objects.filter(pk=immo.pk).update(valeur=F('valeur') + valeur,
                                                          compte_acquisition_id=immo.compte_acquisition_id or actif.pk)
-        journaliser(None, immo, 'Facture rattachée', f'{piece} — {fcfa(valeur)} FCFA ajoutés à la valeur d\'acquisition')
+        journaliser(None, immo, 'Facture rattachée', f'{piece} — {montant_affiche(valeur)} ajoutés à la valeur d\'acquisition')
     else:
         ComplementValeur.objects.create(immobilisation=immo, date=facture.date, montant=valeur, ligne_facture=ligne)
         suite = _suite_du_plan(immo, replanifier(immo, facture.date))
-        journaliser(None, immo, 'Complément de valeur', f'{piece} du {facture.date:%d/%m/%Y} — {fcfa(valeur)} FCFA ; {suite}')
+        journaliser(None, immo, 'Complément de valeur', f'{piece} du {facture.date:%d/%m/%Y} — {montant_affiche(valeur)} ; {suite}')
     ligne.immobilisation, ligne.valeur_immobilisee = immo, valeur
     ligne.save(update_fields=['immobilisation', 'valeur_immobilisee'])
     return immo
@@ -140,7 +141,7 @@ def mettre_en_service(immo, user=None, data=None):
     immo.save()
     n = generer_tableau(immo)
     if immo.methode == 'UNITES':
-        depart = f'{fcfa(immo.releve_depart)} {immo.compteur.unite()} au {immo.depart():%d/%m/%Y}'
+        depart = f'{nombre_exact(immo.releve_depart)} {immo.compteur.unite()} au {immo.depart():%d/%m/%Y}'
         journaliser(user, immo, 'Mise en service', f'{immo.date_mise_en_service:%d/%m/%Y} — unités d\'œuvre, relevé de '
                                                    f'départ {depart}')
         return (f'{immo.numero} en service : amortissement par unités d\'œuvre, les dotations suivront les relevés du '
@@ -166,8 +167,8 @@ def _releve_de_depart(immo, user=None):
                            'relevé.')
     suivant = immo.compteur.releves.filter(date__gt=depart).order_by('date', 'id').first()
     if suivant is not None and suivant.valeur < immo.releve_depart:
-        raise ErreurMetier(f'Le relevé de départ ({fcfa(immo.releve_depart)}) dépasse celui du {suivant.date:%d/%m/%Y} '
-                           f'({fcfa(suivant.valeur)}).')
+        raise ErreurMetier(f'Le relevé de départ ({nombre_exact(immo.releve_depart)}) dépasse celui du '
+                           f'{suivant.date:%d/%m/%Y} ({nombre_exact(suivant.valeur)}).')
     Releve.objects.create(compteur=immo.compteur, date=depart, valeur=immo.releve_depart,
                           saisi_par=user if getattr(user, 'is_authenticated', False) else None)
 
@@ -295,8 +296,9 @@ def valider_depreciation(dpi, user=None, data=None):
     dpi.statut = 'VALIDEE'
     dpi.save()
     suite = _suite_du_plan(immo, replanifier(immo, _mois_suivant(dpi.date)))
-    journaliser(user, immo, nature, f'{dpi.numero} du {dpi.date:%d/%m/%Y} — {fcfa(dpi.montant)} FCFA ; {suite}')
-    return f'{dpi.numero} validée : {fcfa(dpi.montant)} FCFA, valeur nette comptable {fcfa(immo.vnc())} FCFA ; {suite}.'
+    journaliser(user, immo, nature, f'{dpi.numero} du {dpi.date:%d/%m/%Y} — {montant_affiche(dpi.montant)} ; {suite}')
+    return (f'{dpi.numero} validée : {montant_affiche(dpi.montant)}, valeur nette comptable {montant_affiche(immo.vnc())} ; '
+            f'{suite}.')
 
 
 @transaction.atomic
@@ -322,9 +324,9 @@ def valider_reevaluation(rvi, user=None, data=None):
     rvi.save()
     suite = _suite_du_plan(immo, replanifier(immo, _mois_suivant(rvi.date)))
     journaliser(user, immo, 'Réévaluation', f'{rvi.numero} du {rvi.date:%d/%m/%Y} — valeur réévaluée '
-                                            f'{fcfa(rvi.valeur_reevaluee)} FCFA, écart {fcfa(ecart)} FCFA ; {suite}')
-    return (f'{rvi.numero} validée : amortissements éliminés {fcfa(elimines)} FCFA, écart de réévaluation {fcfa(ecart)} FCFA '
-            f'au 106 ; {suite}.')
+                                            f'{montant_affiche(rvi.valeur_reevaluee)}, écart {montant_affiche(ecart)} ; {suite}')
+    return (f'{rvi.numero} validée : amortissements éliminés {montant_affiche(elimines)}, écart de réévaluation '
+            f'{montant_affiche(ecart)} au 106 ; {suite}.')
 
 
 # ---------------------------------------------------------------- Dotations aux amortissements (§ 3.4, § 8.4.2)
@@ -445,9 +447,10 @@ def valider_sortie(sortie, user=None, data=None):
     immo.save()
     sortie.statut = 'VALIDEE'
     sortie.save()
-    journaliser(user, immo, sortie.get_type_display(), f'{sortie.numero} — valeur nette {sortie.vnc:.0f}, résultat {sortie.resultat:.0f}')
-    return (f'{immo.numero} sortie du parc : valeur nette comptable {sortie.vnc:,.0f} FCFA, '
-            f'{"plus" if sortie.resultat >= 0 else "moins"}-value {abs(sortie.resultat):,.0f} FCFA.').replace(',', '\u202f')
+    journaliser(user, immo, sortie.get_type_display(), f'{sortie.numero} — valeur nette {montant_affiche(sortie.vnc)}, '
+                                                       f'résultat {montant_affiche(sortie.resultat)}')
+    return (f'{immo.numero} sortie du parc : valeur nette comptable {montant_affiche(sortie.vnc)}, '
+            f'{"plus" if sortie.resultat >= 0 else "moins"}-value {montant_affiche(abs(sortie.resultat))}.')
 
 
 # ---------------------------------------------------------------- Parc et tableau d'amortissement (écrans 3.1d et 3.2)

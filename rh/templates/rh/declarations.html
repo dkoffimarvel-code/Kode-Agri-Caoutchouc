@@ -7,14 +7,14 @@
 {% if not validee %}<p class="note"><span class="badge attente">{{ periode.get_statut_display }}</span> Cette paie n'est pas encore validée : ses déclarations s'établiront sur les bulletins figés.</p>{% else %}
 <h2>Cotisations sociales et taxes sur les salaires</h2>
 <div class="tableau"><table><thead><tr><th>Cotisation ou taxe</th><th>Organisme</th><th class="num">Salariés</th><th class="num">Base</th><th class="num">Part salariale</th><th class="num">Part patronale</th><th class="num">À verser</th></tr></thead>
-{% for l in cotisations %}<tr><td>{{ l.rubrique.libelle }}</td><td>{{ l.organisme }}</td><td class="num">{{ l.salaries }}</td><td class="num">{{ l.base|fcfa }}</td><td class="num">{{ l.salariale|fcfa }}</td><td class="num">{{ l.patronale|fcfa }}</td><td class="num">{{ l.salariale|add:l.patronale|fcfa }}</td></tr>
+{% for l in cotisations %}<tr><td>{{ l.rubrique.libelle }}</td><td>{{ l.organisme }}</td><td class="num">{{ l.salaries }}</td><td class="num">{{ l.base|montant }}</td><td class="num">{{ l.salariale|montant }}</td><td class="num">{{ l.patronale|montant }}</td><td class="num">{{ l.salariale|add:l.patronale|montant }}</td></tr>
 {% empty %}<tr><td colspan="7" class="vide">Aucune cotisation sur cette paie.</td></tr>{% endfor %}
-<tfoot>{% for compte, total in organismes %}<tr><td colspan="6">À verser — {{ compte }}</td><td class="num">{{ total|fcfa }}</td></tr>{% endfor %}
-<tr><td colspan="6">Total des cotisations et des taxes</td><td class="num">{{ total_cotisations|fcfa }}</td></tr></tfoot></table></div>
+<tfoot>{% for compte, total in organismes %}<tr><td colspan="6">À verser — {{ compte }}</td><td class="num">{{ total|montant }}</td></tr>{% endfor %}
+<tr><td colspan="6">Total des cotisations et des taxes</td><td class="num">{{ total_cotisations|montant }}</td></tr></tfoot></table></div>
 <h2>État nominatif — cotisations et impôt sur les salaires</h2>
 <div class="tableau"><table><thead><tr><th>Matricule</th><th>Salarié</th><th>N° CNPS</th><th class="num">Salaire soumis à cotisations</th><th class="num">Part salariale</th><th class="num">Part patronale</th><th class="num">Brut imposable</th><th class="num">Net imposable</th><th class="num">ITS retenu</th></tr></thead>
-{% for l in impot %}<tr><td>{{ l.salarie.code }}</td><td>{{ l.salarie.nom }}</td><td>{{ l.salarie.numero_cnps|default:'—' }}</td><td class="num">{{ l.cotisable|fcfa }}</td><td class="num">{{ l.salariale|fcfa }}</td><td class="num">{{ l.patronale|fcfa }}</td><td class="num">{{ l.brut_imposable|fcfa }}</td><td class="num">{{ l.net_imposable|fcfa }}</td><td class="num">{{ l.impot|fcfa }}</td></tr>{% endfor %}
-<tfoot><tr><td colspan="3">Totaux</td><td class="num">{{ cotisable|fcfa }}</td><td class="num">{{ salariale|fcfa }}</td><td class="num">{{ patronale|fcfa }}</td><td colspan="2">Total à reverser au titre de l'ITS</td><td class="num">{{ total_impot|fcfa }}</td></tr></tfoot></table></div>
+{% for l in impot %}<tr><td>{{ l.salarie.code }}</td><td>{{ l.salarie.nom }}</td><td>{{ l.salarie.numero_cnps|default:'—' }}</td><td class="num">{{ l.cotisable|montant }}</td><td class="num">{{ l.salariale|montant }}</td><td class="num">{{ l.patronale|montant }}</td><td class="num">{{ l.brut_imposable|montant }}</td><td class="num">{{ l.net_imposable|montant }}</td><td class="num">{{ l.impot|montant }}</td></tr>{% endfor %}
+<tfoot><tr><td colspan="3">Totaux</td><td class="num">{{ cotisable|montant }}</td><td class="num">{{ salariale|montant }}</td><td class="num">{{ patronale|montant }}</td><td colspan="2">Total à reverser au titre de l'ITS</td><td class="num">{{ total_impot|montant }}</td></tr></tfoot></table></div>
 <p class="note">Taux, plafonds et barème sont ceux des rubriques et du barème en vigueur au début du mois ; ils se mettent à jour dans le paramétrage, par version datée.</p>
 {% endif %}{% endif %}
 {% endblock %}

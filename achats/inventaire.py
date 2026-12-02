@@ -9,11 +9,9 @@ from django.db import transaction
 from django.db.models import F, Max, Q, Sum
 from django.utils import timezone
 
-from core.crud import nombre
-
 from core.models import (FAMILLES_STOCK, MODES_INVENTAIRE, ZERO, CategorieArticle, CentreCout, ErreurMetier, LigneEcriture,
-                         MouvementStock, Parametre, comptabiliser, journaliser, mode_inventaire, param_texte, regle,
-                         verifier_periode)
+                         MouvementStock, Parametre, comptabiliser, journaliser, mode_inventaire, montant_affiche, param_texte,
+                         regle, verifier_periode)
 
 CATEGORIES_PF = ('PF', 'ENCOURS', 'DECLASSE')
 REGLES_FAMILLES = {'FDT': 'CONSO_FDT', 'PF': 'ENTREE_PF'}       # règle permanente qui porte stock et variation
@@ -144,10 +142,6 @@ def _designation(ligne):
     return f'{ligne["libelle"]} ({ligne["compte_stock"].numero if ligne["compte_stock"] else "sans compte"})'
 
 
-def _montant(v):
-    return f'{nombre(v)} FCFA'
-
-
 def _pas_apres_aujourdhui(d, quoi):
     """Une régularisation ou un changement de mode daté dans le futur bornerait la famille jusqu'à ce jour-là."""
     aujourdhui = timezone.localdate()
@@ -172,20 +166,20 @@ def regulariser_stocks(d, user=None):
                                'ne peut pas être antérieure.')
     for l in a_passer:
         ecriture = _aligner(l, d, f'Régularisation du stock — {l["libelle"]} au {d:%d/%m/%Y}')
-        journaliser(user, ecriture, 'Régularisation des stocks', f'{_designation(l)} : {_montant(l["ecart"])} au {d:%d/%m/%Y}')
+        journaliser(user, ecriture, 'Régularisation des stocks', f'{_designation(l)} : {montant_affiche(l["ecart"])} au {d:%d/%m/%Y}')
     if a_passer:
         message = f'Stocks régularisés au {d:%d/%m/%Y} (pièce {piece_regularisation(d)}) : ' + '; '.join(
-            f'{_designation(l)} {_montant(l["ecart"])}' for l in a_passer) + '.'
+            f'{_designation(l)} {montant_affiche(l["ecart"])}' for l in a_passer) + '.'
     else:
         message = f'Les stocks en inventaire intermittent sont alignés au {d:%d/%m/%Y} : aucune écriture.'
     analyser = [l for l in lignes if l['etat'] == 'écart à analyser']
     a_la_main = [l for l in lignes if l['etat'] == 'à régulariser à la main']
     if analyser:
         message += ' Écart à analyser en inventaire permanent : ' + '; '.join(
-            f'{_designation(l)} {_montant(l["ecart"])}' for l in analyser) + '.'
+            f'{_designation(l)} {montant_affiche(l["ecart"])}' for l in analyser) + '.'
     if a_la_main:
         message += ' À régulariser à la main : ' + '; '.join(
-            f'{_designation(l)} {_montant(l["ecart"])}' for l in a_la_main) + '.'
+            f'{_designation(l)} {montant_affiche(l["ecart"])}' for l in a_la_main) + '.'
     return message
 
 
@@ -218,7 +212,7 @@ def changer_mode(famille, mode, d, user=None):
     bloquants = [l for l in lignes if l['ecart'] and not l['regularisable']]
     if bloquants:
         raise ErreurMetier('Alignez d\'abord à la main : ' + '; '.join(
-            f'{_designation(l)} {_montant(l["ecart"])} — '
+            f'{_designation(l)} {montant_affiche(l["ecart"])} — '
             + (l['motif'] or 'écart d\'inventaire permanent : analysez-le et corrigez-le par une écriture d\'OD.')
             for l in bloquants))
     alignes = [l for l in lignes if l['ecart']]
@@ -232,5 +226,5 @@ def changer_mode(famille, mode, d, user=None):
     message = f'{libelle} en inventaire {mode.lower()} à compter du {d:%d/%m/%Y}. '
     if alignes:
         return message + 'Alignement passé (pièce ' + piece_regularisation(d) + ') : ' + '; '.join(
-            f'{_designation(l)} {_montant(l["ecart"])}' for l in alignes) + '.'
+            f'{_designation(l)} {montant_affiche(l["ecart"])}' for l in alignes) + '.'
     return message + 'Comptes de stock déjà alignés : aucune écriture.'

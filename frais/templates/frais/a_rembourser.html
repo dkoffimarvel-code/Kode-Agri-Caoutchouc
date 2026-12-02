@@ -2,13 +2,13 @@
 {% block contenu %}
 <div class="entete"><div><h1>Remboursements à effectuer</h1><p class="sous-titre">Notes de frais comptabilisées, dues aux collaborateurs : un paiement solde les notes de chacun.</p></div>
 <div class="actions"><a class="btn" href="{% url 'liste' 'remboursements-frais' %}">Remboursements passés</a></div></div>
-<div class="kpis"><div class="kpi"><div class="v">{{ total|fcfa }}</div><div class="l">Dû aux collaborateurs (FCFA)</div></div>
+<div class="kpis"><div class="kpi"><div class="v">{{ total|montant }}</div><div class="l">Dû aux collaborateurs ({{ devise_societe.symbole }})</div></div>
 <div class="kpi"><div class="v">{{ attente|length }}</div><div class="l">Collaborateur{{ attente|length|pluralize }} à rembourser</div></div></div>
-{% for a in attente %}<div class="carte"><div class="entete" style="margin-bottom:8px"><div><h2 style="margin:0">{{ a.collaborateur.nom }} — {{ a.total|fcfa }} FCFA</h2>
+{% for a in attente %}<div class="carte"><div class="entete" style="margin-bottom:8px"><div><h2 style="margin:0">{{ a.collaborateur.nom }} — {{ a.total|montant }} {{ devise_societe.symbole }}</h2>
 <p class="note" style="margin:4px 0 0">{{ a.collaborateur.get_mode_reglement_display }}{% if a.collaborateur.mode_reglement == 'MOBILE' and a.collaborateur.numero_mobile %} · {{ a.collaborateur.numero_mobile }}{% elif a.collaborateur.rib %} · {{ a.collaborateur.banque }} {{ a.collaborateur.rib }}{% endif %}</p></div>
 <div class="actions"><a class="btn primaire" href="{% url 'creer' 'remboursements-frais' %}?collaborateur={{ a.collaborateur.pk|id }}">Préparer le remboursement</a></div></div>
 <div class="tableau"><table class="serre"><thead><tr><th>Note</th><th>Date</th><th>Objet</th><th>Comptabilisée le</th><th>Remboursement</th><th class="num">Montant</th></tr></thead>
 {% for n in a.notes %}<tr><td><a href="{% url 'detail' 'notes-frais' n.pk %}">{{ n.numero }}</a></td><td>{{ n.date|date:'d/m/Y' }}</td><td>{{ n.objet }}</td><td>{{ n.date_comptable|date:'d/m/Y' }}</td>
-<td>{% if n.remboursement %}<a href="{% url 'detail' 'remboursements-frais' n.remboursement.pk %}">{{ n.remboursement.numero }}</a> en préparation{% else %}—{% endif %}</td><td class="num">{{ n.total|fcfa }}</td></tr>{% endfor %}</table></div></div>
+<td>{% if n.remboursement %}<a href="{% url 'detail' 'remboursements-frais' n.remboursement.pk %}">{{ n.remboursement.numero }}</a> en préparation{% else %}—{% endif %}</td><td class="num">{{ n.total|montant }}</td></tr>{% endfor %}</table></div></div>
 {% empty %}<p class="note">Aucune note de frais en attente de remboursement.</p>{% endfor %}
 {% endblock %}

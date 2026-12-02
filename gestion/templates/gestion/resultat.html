@@ -5,19 +5,19 @@
 <div class="tableau"><table class="serre"><thead><tr><th rowspan="2">Rubrique</th><th colspan="4" class="num">Mois</th><th colspan="4" class="num prevu">Cumul depuis janvier</th></tr>
 <tr><th class="num">Réalisé</th><th class="num">Budget</th><th class="num">Écart</th><th class="num">{{ annee_precedente }}</th><th class="num prevu">Réalisé</th><th class="num prevu">Budget</th><th class="num prevu">Écart</th><th class="num prevu">{{ annee_precedente }}</th></tr></thead>
 {% for l in lignes %}<tr class="{% if l.sous_total %}total{% endif %}"><td>{{ l.libelle }}</td>
-<td class="num">{% if l.zoom_mois %}<a href="{{ l.zoom_mois }}">{{ l.mois|fcfa }}</a>{% else %}{{ l.mois|fcfa }}{% endif %}</td><td class="num">{{ l.budget_mois|fcfa }}</td>
-<td class="num {% if l.ecart_mois < 0 %}defavorable{% elif l.ecart_mois > 0 %}favorable{% endif %}">{{ l.ecart_mois|fcfa }}</td><td class="num">{{ l.mois_n1|fcfa }}</td>
-<td class="num prevu">{% if l.zoom_cumul %}<a href="{{ l.zoom_cumul }}">{{ l.cumul|fcfa }}</a>{% else %}{{ l.cumul|fcfa }}{% endif %}</td><td class="num prevu">{{ l.budget_cumul|fcfa }}</td>
-<td class="num prevu {% if l.ecart_cumul < 0 %}defavorable{% elif l.ecart_cumul > 0 %}favorable{% endif %}">{{ l.ecart_cumul|fcfa }}</td><td class="num prevu">{{ l.cumul_n1|fcfa }}</td></tr>{% endfor %}</table></div>
+<td class="num">{% if l.zoom_mois %}<a href="{{ l.zoom_mois }}">{{ l.mois|montant }}</a>{% else %}{{ l.mois|montant }}{% endif %}</td><td class="num">{{ l.budget_mois|montant }}</td>
+<td class="num {% if l.ecart_mois < 0 %}defavorable{% elif l.ecart_mois > 0 %}favorable{% endif %}">{{ l.ecart_mois|montant }}</td><td class="num">{{ l.mois_n1|montant }}</td>
+<td class="num prevu">{% if l.zoom_cumul %}<a href="{{ l.zoom_cumul }}">{{ l.cumul|montant }}</a>{% else %}{{ l.cumul|montant }}{% endif %}</td><td class="num prevu">{{ l.budget_cumul|montant }}</td>
+<td class="num prevu {% if l.ecart_cumul < 0 %}defavorable{% elif l.ecart_cumul > 0 %}favorable{% endif %}">{{ l.ecart_cumul|montant }}</td><td class="num prevu">{{ l.cumul_n1|montant }}</td></tr>{% endfor %}</table></div>
 <p class="note">Chaque ligne est une contribution au résultat : produit en positif, charge en négatif. Un clic sur un montant réalisé ouvre les écritures analytiques qui le composent.
 {% if not budget %}Aucun budget validé ne fait référence pour {{ f.annee|id }}.{% endif %}</p>
 <h2>Réconciliation avec la comptabilité générale — cumul {{ f.annee|id }}</h2>
 <div class="tableau"><table>
-<tr><td>Résultat comptable (charges et produits de la comptabilité générale)</td><td class="num">{{ reconciliation.resultat_comptable|fcfa }}</td></tr>
-<tr><td>+ Charges indirectes en attente de répartition</td><td class="num">{{ reconciliation.a_repartir|fcfa }}</td></tr>
-<tr><td>+ Stocks en inventaire intermittent non régularisés</td><td class="num">{{ reconciliation.stockes|fcfa }}</td></tr>
-<tr><td>+ Écritures comptables non encore imputées</td><td class="num">{{ reconciliation.non_imputees|fcfa }}</td></tr>
-<tr class="total"><td>Résultat de gestion (tous axes confondus)</td><td class="num">{{ reconciliation.resultat_gestion|fcfa }}</td></tr>
-{% if reconciliation.ecart %}<tr><td>Écart inexpliqué</td><td class="num"><span class="badge ko">{{ reconciliation.ecart|fcfa }}</span></td></tr>{% endif %}</table></div>
+<tr><td>Résultat comptable (charges et produits de la comptabilité générale)</td><td class="num">{{ reconciliation.resultat_comptable|montant }}</td></tr>
+<tr><td>+ Charges indirectes en attente de répartition</td><td class="num">{{ reconciliation.a_repartir|montant }}</td></tr>
+<tr><td>+ Stocks en inventaire intermittent non régularisés</td><td class="num">{{ reconciliation.stockes|montant }}</td></tr>
+<tr><td>+ Écritures comptables non encore imputées</td><td class="num">{{ reconciliation.non_imputees|montant }}</td></tr>
+<tr class="total"><td>Résultat de gestion (tous axes confondus)</td><td class="num">{{ reconciliation.resultat_gestion|montant }}</td></tr>
+{% if reconciliation.ecart %}<tr><td>Écart inexpliqué</td><td class="num"><span class="badge ko">{{ reconciliation.ecart|montant }}</span></td></tr>{% endif %}</table></div>
 <p class="note"><a href="{% url 'gestion-reconciliation' %}?annee={{ f.annee|id }}&mois={{ f.mois }}&cumul=1">Clôture de gestion et routine d'import</a></p>
 {% endblock %}

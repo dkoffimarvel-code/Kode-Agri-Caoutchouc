@@ -14,7 +14,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
 
-from .models import Historique, PieceJointe, journaliser, param_texte
+from .models import Devise, Historique, PieceJointe, journaliser, param_texte
 
 REGISTRE = {}        # slug -> Ressource
 PAR_MODELE = {}      # modèle -> Ressource
@@ -328,6 +328,11 @@ def nombre(v):
     return texte[:-3] if texte.endswith(',00') else texte
 
 
+def nombre_exact(v):
+    """Un poids, un taux : sans zéros inutiles ni arrondi, milliers séparés comme nombre() — 1 000,5 ; 0,0335."""
+    return f'{Decimal(v).normalize():,f}'.replace(',', ' ').replace('.', ',')
+
+
 def formater(v):
     if v is None or v == '':
         return '—'
@@ -346,8 +351,25 @@ def formater(v):
 
 # ---------------------------------------------------------------- Formulaires
 
+class SelectDevise(forms.Select):
+    """Le choix d'une devise parmi celles du référentiel, lues au rendu du formulaire. Un code déjà enregistré qui n'y
+    figure pas reste proposé en tête : la fiche s'affiche telle quelle et son enregistrement le refuse."""
+
+    def __init__(self, attrs=None, vide=False):
+        super().__init__(attrs)
+        self.vide = vide
+
+    def optgroups(self, name, value, attrs=None):
+        devises = [(code, f'{code} — {libelle}') for code, libelle in Devise.objects.values_list('code', 'libelle')]
+        connus = {code for code, _ in devises}
+        self.choices = ([('', '—')] if self.vide else []) + [(v, v) for v in value if v and v not in connus] + devises
+        return super().optgroups(name, value, attrs)
+
+
 def _champ_formulaire(champ, **kwargs):
-    if isinstance(champ, models.DateTimeField):
+    if isinstance(champ, models.CharField) and champ.name == 'devise' and not champ.choices:
+        kwargs['widget'] = SelectDevise(vide=champ.blank)
+    elif isinstance(champ, models.DateTimeField):
         kwargs['widget'] = forms.DateTimeInput(attrs={'type': 'datetime-local'}, format='%Y-%m-%dT%H:%M')
     elif isinstance(champ, models.DateField):
         kwargs['widget'] = forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d')

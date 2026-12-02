@@ -9,8 +9,8 @@
 {% for p in f.primes.all %}<tr><td>Prime acquise — {{ p.type }} ({{ p.base_kg|num }} kg)</td><td class="num">+ {{ p.montant|num }}</td></tr>{% endfor %}
 {% for r in f.recuperations.all %}<tr><td>Avance récupérée — {{ r.avance.numero }} ({{ r.avance.type }})</td><td class="num">− {{ r.montant|num }}</td></tr>{% endfor %}
 {% for r in f.retenues.all %}<tr><td>Retenue — {{ r.nature }}</td><td class="num">− {{ r.montant|num }}</td></tr>{% endfor %}
-<tfoot><tr><td>Net à payer ({{ f.tiers.get_mode_reglement_display }})</td><td class="num">{{ f.net_a_payer|num }} FCFA</td></tr></tfoot></table>
-<p class="note">Solde d'avances restant dû après ce décompte : {{ solde_avances|num }} FCFA.</p>
+<tfoot><tr><td>Net à payer ({{ f.tiers.get_mode_reglement_display }})</td><td class="num">{{ f.net_a_payer|num }} {{ devise_societe.symbole }}</td></tr></tfoot></table>
+<p class="note">Solde d'avances restant dû après ce décompte : {{ solde_avances|num }} {{ devise_societe.symbole }}.</p>
 <div class="signatures"><span>Le service collecte</span><span>L'apporteur</span></div>
 {% include '_fne.html' with doc=f intitule='Bordereau d\'achat certifié (FNE)' %}
 {% endblock %}

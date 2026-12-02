@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.crud import a_role
-from core.models import ZERO, entrepot, stock
+from core.models import ZERO, en_devise_societe, entrepot, stock
 from . import services as s
 from .models import (DemandeIntervention, Equipement, OrdreTravail, PieceCritique, PlanPreventif, TempsPasse, ajouter_mois,
                      heures, montant_recu)
@@ -50,7 +50,7 @@ def _couts_directs(debut, fin):
         directs[ot.equipement_id]['sous_traitance'] += montant_recu(lr)
     for lf in (LigneFacture.objects.filter(contrat_maintenance__isnull=False, facture__date__range=(debut, fin))
                .exclude(facture__statut__in=('BROUILLON', 'EN_CONTROLE')).select_related('facture', 'contrat_maintenance')):
-        directs[lf.contrat_maintenance.equipement_id]['sous_traitance'] += (lf.montant() * lf.facture.taux_change).quantize(Decimal('1'))
+        directs[lf.contrat_maintenance.equipement_id]['sous_traitance'] += en_devise_societe(lf.montant(), lf.facture.taux_change)
     return directs
 
 

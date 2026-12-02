@@ -11,7 +11,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 
-from core.models import ZERO, Article, CentreCout, Document, Tiers, Usine, ZoneCollecte
+from core.models import ZERO, Article, CentreCout, Document, Tiers, Usine, ZoneCollecte, arrondi
 from maintenance.models import CRITICITES, Compteur, Equipement, quantite
 
 SALARIES = {'type': 'SALARIE'}
@@ -224,7 +224,7 @@ class DocumentVehicule(models.Model):
     delivre_par = models.CharField('Délivré par', max_length=100, blank=True, help_text='Assureur, centre de contrôle, administration…')
     date_debut = models.DateField('Valable du', null=True, blank=True)
     date_echeance = models.DateField('Échéance', null=True, blank=True)
-    montant = models.DecimalField('Coût (FCFA)', max_digits=14, decimal_places=2, default=ZERO,
+    montant = models.DecimalField('Coût (devise de la société)', max_digits=14, decimal_places=2, default=ZERO,
                                   help_text='Prime, taxe ou redevance : réparti sur la période de validité dans le coût de revient.')
 
     class Meta:
@@ -263,7 +263,7 @@ class DocumentVehicule(models.Model):
         if not self.montant or not (self.date_debut and self.date_echeance):
             return ZERO
         jours = max((min(fin, self.date_echeance) - max(debut, self.date_debut)).days + 1, 0)
-        return (Decimal(self.montant) * jours / ((self.date_echeance - self.date_debut).days + 1)).quantize(Decimal('1'))
+        return arrondi(Decimal(self.montant) * jours / ((self.date_echeance - self.date_debut).days + 1))
 
 
 # ---------------------------------------------------------------- Carburant (§ 11.3)
@@ -288,7 +288,7 @@ class Plein(Document):
     carte = models.CharField('N° de carte ou de bon', max_length=30, blank=True)
     prix_unitaire = models.DecimalField('Prix au litre', max_digits=10, decimal_places=2, null=True, blank=True,
                                         help_text='À la cuve : le coût moyen du stock, calculé à la validation.')
-    montant = models.DecimalField('Montant (FCFA)', max_digits=14, decimal_places=2, default=ZERO, editable=False)
+    montant = models.DecimalField('Montant (devise de la société)', max_digits=14, decimal_places=2, default=ZERO, editable=False)
     conducteur = models.ForeignKey(Tiers, null=True, blank=True, on_delete=models.PROTECT, related_name='+', limit_choices_to=SALARIES,
                                    verbose_name='Conducteur')
     zone = models.ForeignKey(ZoneCollecte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
@@ -325,7 +325,7 @@ class ReleveCarburant(Document):
 
     def total(self):
         return sum((l.montant for l in self.lignes.all()), ZERO)
-    total.short_description = 'Total (FCFA)'
+    total.short_description = 'Total (devise de la société)'
 
 
 class LigneReleve(models.Model):
@@ -334,7 +334,7 @@ class LigneReleve(models.Model):
     immatriculation = models.CharField('Immatriculation', max_length=20)
     carte = models.CharField('Carte', max_length=30, blank=True)
     quantite = models.DecimalField('Quantité (L)', max_digits=8, decimal_places=2)
-    montant = models.DecimalField('Montant (FCFA)', max_digits=14, decimal_places=2)
+    montant = models.DecimalField('Montant (devise de la société)', max_digits=14, decimal_places=2)
     plein = models.OneToOneField(Plein, null=True, blank=True, on_delete=models.SET_NULL, related_name='ligne_releve', editable=False,
                                  verbose_name='Plein rapproché')
 
@@ -343,7 +343,7 @@ class LigneReleve(models.Model):
 
     def ecart(self):
         return self.montant - self.plein.montant if self.plein_id else None
-    ecart.short_description = 'Écart (FCFA)'
+    ecart.short_description = 'Écart (devise de la société)'
 
 
 # ---------------------------------------------------------------- Affectations et missions (§ 11.5)
@@ -385,7 +385,7 @@ class Affectation(Document):
     camion_externe = models.CharField('Camion du transporteur', max_length=30, blank=True)
     article = models.ForeignKey(Article, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
                                 limit_choices_to={'type_achat': 'SERVICE'}, verbose_name='Prestation de transport')
-    cotation = models.DecimalField('Cotation initiale (FCFA HT)', max_digits=14, decimal_places=2, null=True, blank=True,
+    cotation = models.DecimalField('Cotation initiale (HT)', max_digits=14, decimal_places=2, null=True, blank=True,
                                    help_text='Le prix annoncé par le transporteur pressenti, que l\'appel d\'offres met en concurrence.')
     contrat = models.ForeignKey('maintenance.ContratMaintenance', null=True, blank=True, on_delete=models.PROTECT,
                                 related_name='affectations', verbose_name='Contrat-cadre')
@@ -463,7 +463,7 @@ class Incident(models.Model):
     description = models.TextField('Circonstances et dégâts')
     tiers_implique = models.CharField('Tiers impliqué', max_length=150, blank=True)
     declaration = models.CharField('N° de déclaration (assurance, constat)', max_length=50, blank=True)
-    cout_estime = models.DecimalField('Coût estimé (FCFA)', max_digits=14, decimal_places=2, null=True, blank=True)
+    cout_estime = models.DecimalField('Coût estimé (devise de la société)', max_digits=14, decimal_places=2, null=True, blank=True)
     demande = models.ForeignKey('maintenance.DemandeIntervention', null=True, on_delete=models.PROTECT, related_name='+', editable=False,
                                 verbose_name='Demande d\'intervention')
 

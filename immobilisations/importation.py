@@ -14,11 +14,12 @@ from django.utils import timezone
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
+from core.crud import nombre_exact
 from core.models import ZERO, CentreCout, ErreurMetier, Tiers, Usine, journaliser
 from maintenance.models import Compteur, Equipement
 from parc.models import Vehicule
 from . import services as s
-from .models import METHODES, CategorieImmobilisation, Immobilisation, ImportParc, fcfa
+from .models import METHODES, CategorieImmobilisation, Immobilisation, ImportParc
 
 COLONNES = ['Désignation', 'Code catégorie', 'Code site', 'Localisation', 'N° de série', 'Code fournisseur',
             'Date d\'acquisition', 'Valeur', 'Date de mise en service', 'Amortissements antérieurs', 'Date de reprise',
@@ -287,7 +288,7 @@ def _importer_ligne(imp, n, ligne, tables, equipements, user):
         compteur = equipement.compteurs.filter(type=type_compteur).first()
         dernier = compteur.releves.filter(date__lte=fiche.depart()).order_by('-date', '-id').first() if compteur else None
         if dernier is not None and dernier.valeur != fiche.releve_depart:
-            erreurs.append(f'le compteur {type_compteur} de {equipement.code} a déjà un relevé de {fcfa(dernier.valeur)} '
+            erreurs.append(f'le compteur {type_compteur} de {equipement.code} a déjà un relevé de {nombre_exact(dernier.valeur)} '
                            f'{compteur.unite()} au {dernier.date:%d/%m/%Y}, qui fait le relevé de départ : videz la colonne '
                            '« Relevé de départ », ou corrigez ce relevé sur la fiche de l\'équipement')
     if erreurs:

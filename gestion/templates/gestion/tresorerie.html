@@ -1,13 +1,13 @@
 {% extends 'base.html' %}{% load kode %}{% block titre %}Tableau de trésorerie glissant{% endblock %}
 {% block contenu %}
-<div class="entete"><div><h1>Tableau de trésorerie glissant</h1><p class="sous-titre">Réalisé des quatre dernières semaines et prévisionnel sur treize semaines. Seuil de sécurité : {{ t.seuil|fcfa }} FCFA.</p></div>
+<div class="entete"><div><h1>Tableau de trésorerie glissant</h1><p class="sous-titre">Réalisé des quatre dernières semaines et prévisionnel sur treize semaines. Seuil de sécurité : {{ t.seuil|montant }} {{ devise_societe.symbole }}.</p></div>
 <div class="actions"><a class="btn" href="{% url 'planning_tresorerie' %}">Planning de trésorerie</a><a class="btn" href="{% url 'liste' 'echeances-tresorerie' %}">Échéances saisies</a></div></div>
 {% if t.alerte %}<ul class="messages"><li class="error">Alerte : la trésorerie prévisionnelle passe sous le seuil de sécurité sur au moins une semaine.</li></ul>{% endif %}
-<div class="kpis"><div class="kpi"><div class="v">{{ t.position|fcfa }}</div><div class="l">Trésorerie nette (FCFA)</div></div>
+<div class="kpis"><div class="kpi"><div class="v">{{ t.position|montant }}</div><div class="l">Trésorerie nette ({{ devise_societe.symbole }})</div></div>
 <div class="kpi"><div class="v">{% if couverture > 999 %}&gt; 999{% else %}{{ couverture|num }}{% endif %} <small style="font-size:13px">jours</small></div><div class="l">Couverture des décaissements</div><div class="d">Au rythme moyen des 90 derniers jours</div></div></div>
 <div class="tableau"><table class="serre"><thead><tr><th>Semaine du</th>{% for s, flux, solde in t.colonnes %}<th class="num {% if not s.realise %}prevu{% endif %}">{{ s.debut|date:'d/m' }}<br>{% if s.realise %}réalisé{% else %}prévu{% endif %}</th>{% endfor %}</tr></thead>
-{% for l in t.lignes %}<tr><td>{{ l.libelle }}</td>{% for v in l.valeurs %}<td class="num {% if forloop.counter > 4 %}prevu{% endif %}">{% if v %}{{ v|fcfa }}{% endif %}</td>{% endfor %}</tr>{% endfor %}
-<tfoot><tr><td>Flux net de la semaine</td>{% for s, flux, solde in t.colonnes %}<td class="num">{{ flux|fcfa }}</td>{% endfor %}</tr>
-<tr><td>Trésorerie en fin de semaine</td>{% for s, flux, solde in t.colonnes %}<td class="num">{% if s.alerte %}<span class="badge ko">{{ solde|fcfa }}</span>{% else %}{{ solde|fcfa }}{% endif %}</td>{% endfor %}</tr></tfoot></table></div>
+{% for l in t.lignes %}<tr><td>{{ l.libelle }}</td>{% for v in l.valeurs %}<td class="num {% if forloop.counter > 4 %}prevu{% endif %}">{% if v %}{{ v|montant }}{% endif %}</td>{% endfor %}</tr>{% endfor %}
+<tfoot><tr><td>Flux net de la semaine</td>{% for s, flux, solde in t.colonnes %}<td class="num">{{ flux|montant }}</td>{% endfor %}</tr>
+<tr><td>Trésorerie en fin de semaine</td>{% for s, flux, solde in t.colonnes %}<td class="num">{% if s.alerte %}<span class="badge ko">{{ solde|montant }}</span>{% else %}{{ solde|montant }}{% endif %}</td>{% endfor %}</tr></tfoot></table></div>
 <p class="note">Le prévisionnel reprend les échéances engagées : factures clients et fournisseurs, décomptes planteurs à payer, réceptions à facturer, expéditions à encaisser et échéances saisies (emprunts, crédits de campagne, impôts, investissements). Une échéance dépassée pèse sur la semaine en cours.</p>
 {% endblock %}

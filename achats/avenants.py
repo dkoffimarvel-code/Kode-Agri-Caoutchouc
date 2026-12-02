@@ -13,7 +13,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from core import approbations
-from core.models import ZERO, ErreurMetier, journaliser, param_texte
+from core.models import ZERO, ErreurMetier, en_devise_societe, journaliser, montant_affiche, param_texte
 from .models import AvenantCommande, LigneAvenant, LigneCommande, LigneReception, Reception
 
 OUVERTS = ('BROUILLON', 'SOUMISE')
@@ -149,11 +149,11 @@ def controler_avenant(a):
         apres = sum(((par_ligne[l.pk] if l.pk in par_ligne else l).quantite
                      * (par_ligne[l.pk] if l.pk in par_ligne else l).prix_unitaire for l in actuelles), ZERO)
         apres += sum((la.quantite * la.prix_unitaire for la in lignes if la.ligne_id is None), ZERO)
-        hausse = ((apres - avant) * cmd.taux_change).quantize(Decimal('1'))
+        hausse = en_devise_societe(apres - avant, cmd.taux_change)
         depassement = bon.engage() + hausse - bon.dotation
         if hausse > 0 and depassement > 0 and param_texte('CAPEX_DEPASSEMENT').upper() != 'ALERTER':
-            raise ErreurMetier(f'Cet avenant dépasse de {depassement:.0f} FCFA le disponible du bon {bon.numero} '
-                               f'(dotation {bon.dotation:.0f}, déjà engagé {bon.engage():.0f}).')
+            raise ErreurMetier(f'Cet avenant dépasse de {montant_affiche(depassement)} le disponible du bon {bon.numero} '
+                               f'(dotation {montant_affiche(bon.dotation)}, déjà engagé {montant_affiche(bon.engage())}).')
 
 
 def _ajuster_receptions(cmd):

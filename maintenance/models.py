@@ -10,7 +10,7 @@ from django.db import models
 from django.db.models import Sum
 from django.utils import timezone
 
-from core.models import ZERO, Article, CentreCout, Document, Tiers, Usine
+from core.models import ZERO, Article, CentreCout, Document, Tiers, Usine, arrondi, en_devise_societe, montant_affiche
 
 STOCKABLES = {'type_achat': 'STOCKABLE'}
 CRITICITES = [('CRITIQUE', 'Critique'), ('IMPORTANT', 'Important'), ('SECONDAIRE', 'Secondaire')]
@@ -35,11 +35,12 @@ def quantite(valeur):
 
 
 def montant_recu(ligne_reception):
-    """Une prestation reçue (FCFA HT) : ce que ses factures validées en disent, sinon le prix de la commande."""
+    """Une prestation reçue (HT, dans la devise de la société) : ce que ses factures validées en disent, sinon le prix de
+    la commande."""
     factures = [lf for lf in ligne_reception.factures.select_related('facture') if lf.facture.statut not in ('BROUILLON', 'EN_CONTROLE')]
     if factures:
-        return sum(((lf.montant() * lf.facture.taux_change).quantize(Decimal('1')) for lf in factures), ZERO)
-    return ligne_reception.valeur().quantize(Decimal('1'))
+        return sum((en_devise_societe(lf.montant(), lf.facture.taux_change) for lf in factures), ZERO)
+    return arrondi(ligne_reception.valeur())
 
 
 def ajouter_mois(jour, n):
@@ -283,7 +284,7 @@ class Technicien(models.Model):
     utilisateur = models.OneToOneField(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                        related_name='technicien', verbose_name='Compte utilisateur')
     specialite = models.CharField('Spécialité', max_length=60, blank=True)
-    taux_horaire = models.DecimalField('Coût horaire standard (FCFA)', max_digits=10, decimal_places=2,
+    taux_horaire = models.DecimalField('Coût horaire standard (devise de la société)', max_digits=10, decimal_places=2,
                                        validators=[MinValueValidator(0)])
     actif = models.BooleanField('Actif', default=True)
 
@@ -415,8 +416,8 @@ class ContratMaintenance(Document):
     article = models.ForeignKey(Article, on_delete=models.PROTECT, related_name='+', verbose_name='Prestation',
                                 limit_choices_to={'type_achat': 'SERVICE'},
                                 help_text='Article de service commandé et facturé (son compte de charge, son centre de coûts).')
-    prix_intervention = models.DecimalField('Prix d\'une intervention (FCFA HT)', max_digits=14, decimal_places=2, null=True, blank=True)
-    montant_forfait = models.DecimalField('Forfait par période (FCFA HT)', max_digits=14, decimal_places=2, null=True, blank=True)
+    prix_intervention = models.DecimalField('Prix d\'une intervention (HT)', max_digits=14, decimal_places=2, null=True, blank=True)
+    montant_forfait = models.DecimalField('Forfait par période (HT)', max_digits=14, decimal_places=2, null=True, blank=True)
     facturation = models.CharField('Facturation du forfait', max_length=13, choices=FACTURATIONS, blank=True)
     periodicite_visites = models.PositiveSmallIntegerField('Visites : tous les', null=True, blank=True)
     unite_visites = models.CharField('Unité', max_length=8, choices=PlanPreventif.UNITES, blank=True)
@@ -493,8 +494,8 @@ class ContratMaintenance(Document):
 
     def tarif(self):
         if self.type == 'FORFAIT':
-            return f'{quantite(self.montant_forfait)} FCFA {self.get_facturation_display().lower()}' if self.montant_forfait else '—'
-        return f'{quantite(self.prix_intervention)} FCFA par intervention' if self.prix_intervention else '—'
+            return f'{montant_affiche(self.montant_forfait)} {self.get_facturation_display().lower()}' if self.montant_forfait else '—'
+        return f'{montant_affiche(self.prix_intervention)} par intervention' if self.prix_intervention else '—'
     tarif.short_description = 'Tarif'
 
 
@@ -624,12 +625,12 @@ class OrdreTravail(Document):
 
     def cout_main_oeuvre(self):
         return sum((t.cout() for t in self.temps.all()), ZERO)
-    cout_main_oeuvre.short_description = 'Main-d\'œuvre (FCFA)'
+    cout_main_oeuvre.short_description = 'Main-d\'œuvre (devise de la société)'
 
     def cout_pieces(self):
         from achats.models import LigneSortie
         return LigneSortie.objects.filter(sortie__ordre_travail=self, sortie__statut='VALIDE').aggregate(t=Sum('valeur'))['t'] or ZERO
-    cout_pieces.short_description = 'Pièces (FCFA)'
+    cout_pieces.short_description = 'Pièces (devise de la société)'
 
     def cout_sous_traitance(self):
         """La prestation reçue à la clôture de l'OT (RG-10.3) : au montant facturé une fois la facture validée, au prix de la
@@ -640,11 +641,11 @@ class OrdreTravail(Document):
         lignes = LigneReception.objects.filter(reception__commande_id=self.commande_id, reception__type='TRAVAUX',
                                                reception__statut='VALIDEE')
         return sum((montant_recu(lr) for lr in lignes.select_related('ligne__commande')), ZERO)
-    cout_sous_traitance.short_description = 'Sous-traitance (FCFA)'
+    cout_sous_traitance.short_description = 'Sous-traitance (devise de la société)'
 
     def cout_total(self):
         return self.cout_main_oeuvre() + self.cout_pieces() + self.cout_sous_traitance()
-    cout_total.short_description = 'Coût total (FCFA)'
+    cout_total.short_description = 'Coût total (devise de la société)'
 
 
 class TempsPasse(models.Model):
@@ -652,7 +653,7 @@ class TempsPasse(models.Model):
     technicien = models.ForeignKey(Technicien, on_delete=models.PROTECT, limit_choices_to={'actif': True}, verbose_name='Technicien')
     date = models.DateField('Date')
     heures = models.DecimalField('Heures', max_digits=5, decimal_places=2, validators=[MinValueValidator(Decimal('0.25'))])
-    taux_horaire = models.DecimalField('Coût horaire (FCFA)', max_digits=10, decimal_places=2, editable=False)
+    taux_horaire = models.DecimalField('Coût horaire (devise de la société)', max_digits=10, decimal_places=2, editable=False)
 
     class Meta:
         verbose_name = 'Temps passé'
@@ -665,8 +666,8 @@ class TempsPasse(models.Model):
         super().save(*args, **kwargs)
 
     def cout(self):
-        return (self.heures * self.taux_horaire).quantize(Decimal('1'))
-    cout.short_description = 'Coût (FCFA)'
+        return arrondi(self.heures * self.taux_horaire)
+    cout.short_description = 'Coût (devise de la société)'
 
 
 class PieceOT(models.Model):

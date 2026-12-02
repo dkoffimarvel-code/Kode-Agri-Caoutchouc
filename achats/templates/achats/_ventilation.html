@@ -1,6 +1,6 @@
 {% load kode %}
 <h2>Ventilation des frais d'approche — clé : {{ objet.get_cle_display }}</h2>
-<div class="tableau"><table><thead><tr><th>Article importé</th><th class="num">Quantité</th><th class="num">Valeur FOB (FCFA)</th><th class="num">Coefficient</th><th class="num">Frais ventilés</th><th class="num">Coût complet</th><th class="num">Coût unitaire</th></tr></thead>
+<div class="tableau"><table><thead><tr><th>Article importé</th><th class="num">Quantité</th><th class="num">Valeur FOB ({{ devise_societe.symbole }})</th><th class="num">Coefficient</th><th class="num">Frais ventilés</th><th class="num">Coût complet</th><th class="num">Coût unitaire</th></tr></thead>
 {% for l, coef, frais, complet in ventilation %}<tr><td>{{ l.article }}</td><td class="num">{{ l.quantite|num }}</td><td class="num">{{ l.valeur_fcfa|num }}</td>
 <td class="num">{% if coef is None %}<span class="badge ko">poids manquant</span>{% else %}{{ coef|num }} %{% endif %}</td><td class="num">{{ frais|num }}</td><td class="num"><b>{{ complet|num }}</b></td><td class="num">{{ complet|par:l.quantite|num }}</td></tr>{% endfor %}
 <tfoot><tr><td colspan="2">{% if part_ventilee == 100 %}Total — contrôle d'équilibre : 100 % des frais ventilés{% else %}Total — {{ part_ventilee|num }} % des frais ventilés : la part des quantités annulées n'est pas reventilée{% endif %}</td><td class="num">{{ objet.valeur_fob|num }}</td><td class="num">{{ part_ventilee|num }} %</td><td class="num">{{ frais_ventiles|num }}</td><td class="num">{{ cout_complet|num }}</td><td></td></tr></tfoot></table></div>

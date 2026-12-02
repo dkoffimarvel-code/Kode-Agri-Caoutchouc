@@ -11,10 +11,17 @@ from django.db.models import Count, Q, Sum
 from django.utils import timezone
 
 from core.models import (ZERO, Campagne, CentreCout, Compte, CompteTresorerie, Document, Ecriture, PieceJointe, Tiers, Usine,
-                         ZoneCollecte)
+                         ZoneCollecte, code_devise_societe, montant_affiche)
 from .formules import AGREGATS, DONNEES_PAIE, FONCTIONS_PAIE, ErreurFormule, verifier
 
 SALARIES = {'type': 'SALARIE'}
+
+
+def comptes_de_paiement():
+    """Les comptes de caisse ou de banque qui paient le personnel : actifs, dans la devise de la société."""
+    return {'actif': True, 'devise': code_devise_societe()}
+
+
 JOURS = [(0, 'Lundi'), (1, 'Mardi'), (2, 'Mercredi'), (3, 'Jeudi'), (4, 'Vendredi'), (5, 'Samedi'), (6, 'Dimanche')]
 DIMANCHE = 6                                         # repos hebdomadaire : hors des jours ouvrables
 MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre']
@@ -743,14 +750,12 @@ class VersionRubrique(models.Model):
         return f'{self.rubrique.code} au {self.date_effet:%d/%m/%Y}'
 
     def resume(self):
-        """Le calcul en clair : « 30 000 F par mois », « 5 % de BRUT_COTISABLE, plafonné à 70 000 F »…"""
-        def francs(montant):
-            return f'{montant:,.0f}'.replace(',', ' ')
+        """Le calcul en clair : « 30 000 FCFA par mois », « 5 % de BRUT_COTISABLE, plafonné à 70 000 FCFA »…"""
         if self.mode == 'FIXE':
-            return f'{francs(self.montant)} F par mois'
+            return f'{montant_affiche(self.montant)} par mois'
         if self.mode == 'POURCENTAGE':
             taux = f'{self.taux.normalize():f}'.replace('.', ',')
-            return f'{taux} % de {self.base}' + (f', plafonné à {francs(self.plafond)} F' if self.plafond is not None else '')
+            return f'{taux} % de {self.base}' + (f', plafonné à {montant_affiche(self.plafond)}' if self.plafond is not None else '')
         return self.formule if self.mode == 'FORMULE' else 'Montant saisi pour chaque salarié'
 
     def noms_connus(self):
@@ -902,7 +907,7 @@ class LigneBareme(models.Model):
 
 class TrancheImpot(LigneBareme):
     bareme = models.ForeignKey(BaremeImpot, on_delete=models.CASCADE, related_name='tranches')
-    plancher = models.DecimalField('À partir de (FCFA par mois)', max_digits=14, decimal_places=2)
+    plancher = models.DecimalField('À partir de (par mois)', max_digits=14, decimal_places=2)
     taux = models.DecimalField('Taux (%)', max_digits=5, decimal_places=2)
 
     class Meta:
@@ -914,7 +919,7 @@ class TrancheImpot(LigneBareme):
 class ReductionFamille(LigneBareme):
     bareme = models.ForeignKey(BaremeImpot, on_delete=models.CASCADE, related_name='reductions')
     parts = models.DecimalField('Nombre de parts', max_digits=3, decimal_places=1)
-    montant = models.DecimalField('Réduction mensuelle (FCFA)', max_digits=12, decimal_places=2)
+    montant = models.DecimalField('Réduction mensuelle (devise de la société)', max_digits=12, decimal_places=2)
 
     class Meta:
         verbose_name = 'Réduction pour charges de famille'
@@ -1080,7 +1085,7 @@ class Acompte(Document):
     montant = models.DecimalField('Montant', max_digits=14, decimal_places=2)
     mois = models.DateField('Retenu sur la paie de', help_text='Un jour quelconque du mois de paie concerné.')
     compte_tresorerie = models.ForeignKey(CompteTresorerie, on_delete=models.PROTECT, related_name='+',
-                                          limit_choices_to={'actif': True, 'devise': 'XOF'}, verbose_name='Versé par')
+                                          limit_choices_to=comptes_de_paiement, verbose_name='Versé par')
     statut = models.CharField('Statut', max_length=9, choices=STATUTS, default='BROUILLON', editable=False)
     element = models.OneToOneField(ElementPaie, null=True, on_delete=models.SET_NULL, related_name='acompte', editable=False,
                                    verbose_name='Retenue en paie')

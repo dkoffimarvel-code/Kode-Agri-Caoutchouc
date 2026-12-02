@@ -16,8 +16,9 @@ partir du premier mois annulé : ces opérations ne s'annulent pas, ni les dotat
 """
 from datetime import date, timedelta
 
-from core.models import ZERO, EcritureAnalytique, Ecriture, ErreurMetier, ecrire, journal_regle, journaliser, param_texte
-from .models import EcheanceAmortissement, Immobilisation, fcfa
+from core.models import (ZERO, EcritureAnalytique, Ecriture, ErreurMetier, ecrire, journal_regle, journaliser, montant_affiche,
+                         param_texte)
+from .models import EcheanceAmortissement, Immobilisation
 from .services import _pluriel
 
 
@@ -131,7 +132,7 @@ def executer(demande, user=None):
     total = sum((e.montant for e in echeances), ZERO)
     annulees = _pluriel(len(echeances), 'dotation annulée', 'dotations annulées')
     if demande.nature == 'DOTATIONS':
-        detail = f'{annulees} à partir de {demande.mois:%m/%Y} ({fcfa(total)} FCFA)'
+        detail = f'{annulees} à partir de {demande.mois:%m/%Y} ({montant_affiche(total)})'
         restantes = EcheanceAmortissement.objects.filter(pk__in=[e.pk for e in echeances])
         if immo.methode == 'UNITES':
             restantes.delete()
@@ -151,6 +152,6 @@ def executer(demande, user=None):
     immo.echeances.all().delete()
     immo.statut, immo.base_plan, immo.date_effet_plan = 'BROUILLON', None, None
     Immobilisation.objects.filter(pk=immo.pk).update(statut='BROUILLON', base_plan=None, date_effet_plan=None)
-    detail = f'{annulees} ({fcfa(total)} FCFA)' + (', écriture de mise en service inversée' if mise_en_service else '')
+    detail = f'{annulees} ({montant_affiche(total)})' + (', écriture de mise en service inversée' if mise_en_service else '')
     journaliser(user, immo, 'Annulation de la mise en service', f'{demande.numero} — {detail}')
     return f'{immo.numero} revient à mettre en service : {detail} ; son tableau d\'amortissement est supprimé.'

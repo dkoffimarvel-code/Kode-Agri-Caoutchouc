@@ -1,12 +1,12 @@
 """Tests des formules de paie (§ 7.3.2) : un langage d'expressions qui calcule, et rien d'autre."""
 from decimal import Decimal as D
 
-from django.test import SimpleTestCase
+from django.test import TestCase
 
 from rh.formules import ErreurFormule, evaluer, noms, verifier
 
 
-class Formules(SimpleTestCase):
+class Formules(TestCase):
     VARIABLES = {'SALAIRE_BASE': D('180000'), 'ANCIENNETE': D('7'), 'HEURES_SUP': D('2.5'), 'TAUX_HORAIRE': D('1200'),
                  'ZERO': D('0')}
 

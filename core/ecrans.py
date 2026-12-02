@@ -1,10 +1,11 @@
 """Écrans du socle : paramétrage, stock, comptabilité."""
 from .crud import Action, Lignes, Ressource, a_role, enregistrer, page
+from django.contrib import messages
 from django.db.models import Case, IntegerField, Value, When
 
 from .models import (CLES_MODES_INVENTAIRE, SANS_JOURNAL, SCHEMAS, Article, Campagne, CategorieArticle, CentreCout,
                      CentreGestion,
-                     CircuitApprobation, Compte, ConfigurationFNE, Courriel, EchangeFNE,
+                     CircuitApprobation, Compte, ConfigurationFNE, Courriel, Devise, EchangeFNE,
                      Ecriture,
                      Entrepot, FormatReleve, Historique, Journal, MouvementStock, Parametre, PositionFiscale, RegleComptable,
                      Societe, Souche, Tiers, Usine, ZoneCollecte, centres_visibles, filtrer_par_centre)
@@ -370,10 +371,10 @@ class Identite(Ressource):
     groupe = P
     titre = 'Identité de l\'entreprise'
     colonnes = ('raison_sociale', 'forme_juridique', 'ncc', 'rccm', 'regime_imposition', 'ville')
-    champs = ['raison_sociale', 'sigle', 'forme_juridique', 'capital', 'activite', 'adresse', 'boite_postale', 'ville', 'pays',
-              'telephone', 'courriel', 'site_web', 'rccm', 'ncc', 'regime_imposition', 'centre_impots', 'cnps', 'banque', 'rib',
-              'swift', 'logo', 'pied_de_page']
-    sections = [('Identité', ['raison_sociale', 'sigle', 'forme_juridique', 'capital', 'activite']),
+    champs = ['raison_sociale', 'sigle', 'forme_juridique', 'capital', 'devise', 'activite', 'adresse', 'boite_postale', 'ville',
+              'pays', 'telephone', 'courriel', 'site_web', 'rccm', 'ncc', 'regime_imposition', 'centre_impots', 'cnps', 'banque',
+              'rib', 'swift', 'logo', 'pied_de_page']
+    sections = [('Identité', ['raison_sociale', 'sigle', 'forme_juridique', 'capital', 'devise', 'activite']),
                 ('Siège et contacts', ['adresse', 'boite_postale', 'ville', 'pays', 'telephone', 'courriel', 'site_web']),
                 ('Identifiants fiscaux et sociaux', ['rccm', 'ncc', 'regime_imposition', 'centre_impots', 'cnps']),
                 ('Coordonnées bancaires imprimées sur les factures', ['banque', 'rib', 'swift']),
@@ -384,6 +385,37 @@ class Identite(Ressource):
     def queryset(self, request):
         Societe.courante()
         return Societe.objects.all()
+
+    def formulaire(self, form, request, obj):
+        """La devise de tenue se choisit tant que la comptabilité est vide ; ensuite le champ est figé et son aide dit
+        pourquoi (un envoi forcé garde la valeur enregistrée)."""
+        verrou = obj.verrou_devise() if obj is not None and obj.pk else None
+        if verrou and 'devise' in form.fields:
+            form.fields['devise'].disabled = True
+            form.fields['devise'].help_text = verrou
+
+    def apres_enregistrement(self, obj, request):
+        if getattr(obj, 'suivi', ''):                     # la devise de tenue a changé : ce qui l'a suivie
+            messages.info(request, obj.suivi)
+
+
+@enregistrer
+class Devises(Ressource):
+    """Le référentiel des devises : code ISO, symbole, décimales et noms en toutes lettres (montants des factures)."""
+    modele = Devise
+    slug = 'devises'
+    groupe = P
+    titre = 'Devises'
+    colonnes = ('code', 'libelle', 'symbole', 'decimales')
+    recherche = ('code', 'libelle')
+    champs = ['code', 'libelle', 'symbole', 'decimales', 'unite', 'unites', 'sous_unite', 'sous_unites', 'apres_million']
+    sections = [('Devise', ['code', 'libelle', 'symbole', 'decimales']),
+                ('En toutes lettres', ['unite', 'unites', 'sous_unite', 'sous_unites', 'apres_million'])]
+    roles = [ADMIN, COMPTA]
+
+    def champs_pour(self, obj):
+        """Le code est la clé de la devise : il se saisit à la création et ne se change plus."""
+        return self.champs if obj is None else self.champs[1:]
 
 
 @enregistrer

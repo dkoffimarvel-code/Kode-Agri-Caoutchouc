@@ -7,7 +7,8 @@ from django.db import models
 from django.db.models import Q, Sum
 from django.utils import timezone
 
-from core.models import ZERO, Article, CentreCout, DemandeApprouvable, Document, Entrepot, Tiers, param_texte, stock
+from core.models import (ZERO, Article, CentreCout, DemandeApprouvable, Document, Entrepot, Tiers, code_devise_societe,
+                         en_devise_societe, est_locale, param_texte, stock, valider_devise)
 
 FG = {'famille__isnull': False}
 FOURNISSEURS = {'type__in': ('FRAIS_GENERAUX', 'TRANSITAIRE')}
@@ -96,8 +97,8 @@ class Offre(models.Model):
                                     verbose_name='Fournisseur')
     date = models.DateField('Date de l\'offre')
     reference = models.CharField('Référence de l\'offre', max_length=60, blank=True)
-    devise = models.CharField('Devise', max_length=3, default='XOF')
-    taux_change = models.DecimalField('Taux de change (FCFA pour 1 unité)', max_digits=12, decimal_places=4, default=1)
+    devise = models.CharField('Devise', max_length=3, default=code_devise_societe, validators=[valider_devise])
+    taux_change = models.DecimalField('Cours (devise de la société pour 1 unité)', max_digits=18, decimal_places=8, default=1)
     delai_jours = models.PositiveSmallIntegerField('Délai de livraison (jours)', default=0)
     conditions = models.CharField('Conditions de paiement', max_length=120, blank=True)
     retenue = models.BooleanField('Retenue', default=False, editable=False)
@@ -111,6 +112,11 @@ class Offre(models.Model):
     def __str__(self):
         return f'Offre {self.fournisseur.nom} — {self.demande.numero}'
 
+    def save(self, *args, **kwargs):
+        if est_locale(self.devise):
+            self.taux_change = 1                    # une offre dans la devise de la société est toujours au cours 1
+        super().save(*args, **kwargs)
+
     def clean(self):
         if self.fournisseur_id and est_generique(self.fournisseur):
             raise ValidationError(f'{GENERIQUE} ne fait pas d\'offre : choisissez le fournisseur consulté.')
@@ -120,8 +126,8 @@ class Offre(models.Model):
     total.short_description = 'Total (devise)'
 
     def total_fcfa(self):
-        return (self.total() * self.taux_change).quantize(Decimal('1'))
-    total_fcfa.short_description = 'Total (FCFA)'
+        return en_devise_societe(self.total(), self.taux_change)
+    total_fcfa.short_description = 'Total (devise de la société)'
 
     def complete(self):
         return not self.lignes.filter(prix_unitaire=0).exists()
@@ -162,8 +168,8 @@ class CommandeAchat(Document):
     demande = models.ForeignKey(DemandeAchat, null=True, blank=True, on_delete=models.PROTECT, related_name='commandes',
                                 editable=False, verbose_name='Demande d\'achat')
     entrepot = models.ForeignKey(Entrepot, on_delete=models.PROTECT, verbose_name='Entrepôt destinataire')
-    devise = models.CharField('Devise', max_length=3, default='XOF')
-    taux_change = models.DecimalField('Taux de change (FCFA pour 1 unité)', max_digits=12, decimal_places=4, default=1)
+    devise = models.CharField('Devise', max_length=3, default=code_devise_societe, validators=[valider_devise])
+    taux_change = models.DecimalField('Cours (devise de la société pour 1 unité)', max_digits=18, decimal_places=8, default=1)
     conditions = models.CharField('Conditions de paiement', max_length=120, blank=True)
     contrat_maintenance = models.ForeignKey('maintenance.ContratMaintenance', null=True, blank=True, on_delete=models.PROTECT,
                                             related_name='commandes', editable=False, verbose_name='Contrat de maintenance')
@@ -184,6 +190,11 @@ class CommandeAchat(Document):
         verbose_name_plural = 'Commandes d\'achat'
         ordering = ['-date', '-id']
 
+    def save(self, *args, **kwargs):
+        if est_locale(self.devise):
+            self.taux_change = 1                    # une commande dans la devise de la société est toujours au cours 1
+        super().save(*args, **kwargs)
+
     def logistique(self):
         """Commande née d'un événement logistique : elle se gère depuis le module 5."""
         return bool(self.voyage_id or self.sous_contrat_id)
@@ -203,8 +214,8 @@ class CommandeAchat(Document):
     total.short_description = 'Total (devise)'
 
     def total_fcfa(self):
-        return (self.total() * self.taux_change).quantize(Decimal('1'))
-    total_fcfa.short_description = 'Total (FCFA)'
+        return en_devise_societe(self.total(), self.taux_change)
+    total_fcfa.short_description = 'Total (devise de la société)'
 
     def import_(self):
         return self.fournisseur.etranger
@@ -217,7 +228,7 @@ class LigneCommande(models.Model):
     prix_unitaire = models.DecimalField('Prix unitaire (devise)', max_digits=14, decimal_places=2)
     centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT,
                                     verbose_name='Centre de coûts', help_text='Imposé pour les articles stockables.')
-    frais_ventiles = models.DecimalField('Frais d\'approche ventilés (FCFA)', max_digits=16, decimal_places=2,
+    frais_ventiles = models.DecimalField('Frais d\'approche ventilés (devise de la société)', max_digits=16, decimal_places=2,
                                          default=ZERO, editable=False)
     precision = models.CharField('Précision', max_length=200, blank=True,
                                  help_text='Conteneur, voyage ou motif d\'un frais logistique.')
@@ -242,13 +253,13 @@ class LigneCommande(models.Model):
     montant.short_description = 'Montant (devise)'
 
     def valeur_fcfa(self):
-        """Valeur d'achat (FOB pour un import) convertie en FCFA."""
+        """Valeur d'achat (FOB pour un import) convertie dans la devise de la société."""
         return (self.montant() * self.commande.taux_change).quantize(CENT)
-    valeur_fcfa.short_description = 'Valeur (FCFA)'
+    valeur_fcfa.short_description = 'Valeur (devise de la société)'
 
     def cout_complet(self):
         return self.valeur_fcfa() + self.frais_ventiles
-    cout_complet.short_description = 'Coût complet (FCFA)'
+    cout_complet.short_description = 'Coût complet (devise de la société)'
 
     def cout_unitaire(self):
         return self.cout_complet() / self.quantite if self.quantite else ZERO
@@ -290,7 +301,7 @@ class Reception(Document):
 
     def valeur(self):
         return sum((l.valeur() for l in self.lignes.select_related('ligne__commande')), ZERO)
-    valeur.short_description = 'Valeur reçue (FCFA)'
+    valeur.short_description = 'Valeur reçue (devise de la société)'
 
 
 class LigneReception(models.Model):
@@ -318,7 +329,7 @@ class LigneReception(models.Model):
 
     def valeur(self):
         return (self.quantite_recue * self.ligne.cout_unitaire()).quantize(CENT)
-    valeur.short_description = 'Valeur (FCFA)'
+    valeur.short_description = 'Valeur (devise de la société)'
 
 
 # ---------------------------------------------------------------- Avenant et annulation d'une commande validée (M2-1)
@@ -427,15 +438,15 @@ class DossierImport(Document):
 
     def valeur_fob(self):
         return sum((l.valeur_fcfa() for l in self.commande.lignes.all()), ZERO)
-    valeur_fob.short_description = 'Valeur FOB (FCFA)'
+    valeur_fob.short_description = 'Valeur FOB (devise de la société)'
 
     def total_frais(self):
         return self.frais.aggregate(t=Sum('montant'))['t'] or ZERO
-    total_frais.short_description = 'Frais d\'approche (FCFA)'
+    total_frais.short_description = 'Frais d\'approche (devise de la société)'
 
     def cout_complet(self):
         return self.valeur_fob() + self.total_frais()
-    cout_complet.short_description = 'Coût complet (FCFA)'
+    cout_complet.short_description = 'Coût complet (devise de la société)'
 
     def ventilation(self):
         """Répartition des frais d'approche : [(ligne, coefficient, frais ventilés, coût complet)], total = 100 %.
@@ -465,7 +476,7 @@ class FraisApproche(models.Model):
     dossier = models.ForeignKey(DossierImport, on_delete=models.CASCADE, related_name='frais')
     nature = models.CharField('Nature', max_length=10, choices=NATURES)
     libelle = models.CharField('Libellé', max_length=120, blank=True)
-    montant = models.DecimalField('Montant (FCFA)', max_digits=16, decimal_places=2)
+    montant = models.DecimalField('Montant (devise de la société)', max_digits=16, decimal_places=2)
 
 
 # ---------------------------------------------------------------- Mouvements internes
@@ -535,7 +546,7 @@ class SortieStock(Document):
 
 class LigneSortie(LigneArticle):
     sortie = models.ForeignKey(SortieStock, on_delete=models.CASCADE, related_name='lignes')
-    valeur = models.DecimalField('Valeur (FCFA)', max_digits=16, decimal_places=2, default=ZERO, editable=False)
+    valeur = models.DecimalField('Valeur (devise de la société)', max_digits=16, decimal_places=2, default=ZERO, editable=False)
 
     def disponible(self):
         return stock(article=self.article, entrepot=self.sortie.entrepot)[0]
@@ -556,7 +567,7 @@ class Inventaire(Document):
 
     def valeur_ecarts(self):
         return sum((l.valeur_ecart() for l in self.lignes.select_related('article')), ZERO)
-    valeur_ecarts.short_description = 'Valeur des écarts (FCFA)'
+    valeur_ecarts.short_description = 'Valeur des écarts (devise de la société)'
 
 
 class LigneInventaire(models.Model):
