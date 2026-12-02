@@ -25,6 +25,11 @@ def _jour(d):
     return d.year * 360 + (d.month - 1) * 30 + min(d.day, 30)
 
 
+def jours_360(debut, fin):
+    """Jours écoulés entre deux dates, en mois de 30 jours."""
+    return _jour(fin) - _jour(debut)
+
+
 def _quantieme(d):
     """Jour du mois d'une sortie, de 1 à 30 : le dernier jour du mois vaut le mois entier."""
     return 30 if d == fin_de_mois(d.year, d.month) else min(d.day, 30)

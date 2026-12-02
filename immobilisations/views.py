@@ -70,5 +70,6 @@ def dotations(request):
     apercu = s.apercu_dotations(mois)
     return render(request, 'immobilisations/dotations.html', {
         'mois': mois, 'libelle': f'{MOIS[mois.month - 1]} {mois.year}', 'apercu': apercu,
+        'manquants': [] if a_venir else s.releves_manquants(mois),
         'total': sum(l['montant'] for l in apercu), 'pieces': s.pieces_du_mois(mois), 'a_venir': a_venir,
         'peut_agir': a_role(request.user, EQUIPE) and not a_venir})

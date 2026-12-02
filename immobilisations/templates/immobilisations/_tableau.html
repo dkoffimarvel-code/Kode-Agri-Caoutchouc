@@ -2,4 +2,13 @@
 {% if previsionnel %}<p class="note">Calculé avec les règles actuelles de la fiche : il sera validé, et ses échéances créées, à la mise en service.</p>{% endif %}
 <div class="tableau"><table><thead><tr><th>Exercice</th><th class="num">Dotation</th><th class="num">Dont comptabilisé</th><th class="num">Amortissements cumulés</th><th class="num">Valeur nette comptable</th></tr></thead>
 {% for l in tableau|default:previsionnel %}<tr><td>{{ l.exercice|id }}</td><td class="num">{{ l.dotation|fcfa }}</td><td class="num">{% if l.comptabilise %}{{ l.comptabilise|fcfa }}{% else %}—{% endif %}</td><td class="num">{{ l.cumul|fcfa }}</td><td class="num">{{ l.vnc|fcfa }}</td></tr>{% endfor %}</table></div>
+{% elif objet.methode == 'UNITES' %}<p class="note">Amortissement par unités d'œuvre : pas de tableau calculé d'avance, chaque dotation suit les relevés du compteur.</p>
 {% elif objet.statut == 'BROUILLON' %}<p class="note">Le tableau d'amortissement sera calculé dès que la date de mise en service sera connue.</p>{% endif %}
+{% if suivi %}<h2>Suivi des unités d'œuvre</h2>
+<div class="tableau"><table><tbody>
+<tr><th>Dotations comptabilisées</th><td class="num">{{ suivi.comptabilise|fcfa }}</td></tr>
+<tr><th>Base restante (valeur nette)</th><td class="num">{{ suivi.base_restante|fcfa }}</td></tr>
+<tr><th>Unités consommées</th><td class="num">{% if suivi.consommees is not None %}{{ suivi.consommees|qte }} sur {{ suivi.prevues|qte }} {{ suivi.unite }}{% else %}—{% endif %}</td></tr>
+<tr><th>Moyenne mensuelle (douze mois avant le dernier relevé)</th><td class="num">{% if suivi.moyenne is not None %}{{ suivi.moyenne|qte }} {{ suivi.unite }}{% else %}—{% endif %}</td></tr>
+<tr><th>Mois restants à ce rythme</th><td class="num">{% if suivi.mois_restants is not None %}{{ suivi.mois_restants|qte }}{% else %}—{% endif %}</td></tr>
+</tbody></table></div>{% endif %}

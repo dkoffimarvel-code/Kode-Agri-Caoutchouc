@@ -974,7 +974,9 @@ def alertes(aujourdhui=None):
                       'message': f'{r["nb_non_imputees"]} ligne(s) de charge ou de produit ne sont pas imputées au journal '
                                  'analytique : lancez la routine d\'import.'})
     from immobilisations.models import EcheanceAmortissement
-    dotations = total(EcheanceAmortissement.objects.filter(statut='PREVUE', date__lt=debut, immobilisation__statut='EN_SERVICE'))
+    from immobilisations.services import dotations_unites_dues
+    dotations = total(EcheanceAmortissement.objects.filter(statut='PREVUE', date__lt=debut, immobilisation__statut='EN_SERVICE')) \
+        + dotations_unites_dues(debut - timedelta(days=1))          # unités d'œuvre : dues sur les relevés des mois écoulés
     if dotations:
         liste.append({'code': 'DOTATIONS', 'url': 'immobilisations-dotations',
                       'message': f'{_fcfa(dotations)} FCFA de dotations aux amortissements des mois écoulés ne sont pas '

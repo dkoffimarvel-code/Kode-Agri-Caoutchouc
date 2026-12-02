@@ -4,6 +4,7 @@ from django.urls import reverse
 from core.crud import Action, Choix, Lignes, Ressource, enregistrer, page
 from core.ecrans import ADMIN, CDG, COMPTA, DG
 from core.models import CentreCout, Usine
+from maintenance.models import Compteur
 from . import services as s
 from .models import (CategorieImmobilisation, DepreciationImmobilisation, EcheanceAmortissement, Immobilisation,
                      ReevaluationImmobilisation, SortieImmobilisation)
@@ -47,13 +48,15 @@ class Parc(Ressource):
     filtres = ('statut', 'categorie', 'usine')
     totaux = ('valeur',)
     champs = ['designation', 'categorie', 'valeur', 'date_acquisition', 'date_mise_en_service', 'usine', 'localisation',
-              'numero_serie', 'fournisseur', 'amortissements_anterieurs', 'date_reprise']
+              'numero_serie', 'fournisseur', 'amortissements_anterieurs', 'date_reprise', 'unites_prevues', 'releve_depart',
+              'compteur']
     sections = [('Immobilisation', ['numero', 'designation', 'categorie', 'statut', 'usine', 'localisation', 'numero_serie']),
                 ('Acquisition', ['date_acquisition', 'valeur', 'valeur_brute', 'fournisseur', 'facture', 'bon_capex',
                                  'compte_acquisition']),
                 ('Amortissement', ['date_mise_en_service', 'methode', 'duree', 'coefficient', 'taux', 'amortissements_anterieurs',
                                    'date_reprise', 'amortissements_cumules', 'depreciation', 'vnc', 'fin_amortissement',
                                    'date_effet_plan']),
+                ('Unités d\'œuvre', ['compteur', 'releve_depart', 'unites_prevues']),
                 ('Comptes et rattachement analytique', ['compte_immobilisation', 'compte_en_cours', 'compte_amortissement',
                                                         'compte_dotation', 'compte_depreciation', 'centre_cout'])]
     lignes = [Lignes('Dépréciations', 'depreciations', ('numero', 'date', 'sens', 'montant', 'motif', 'statut')),
@@ -78,11 +81,19 @@ class Parc(Ressource):
         return super().queryset_liste(request).avec_valeurs()       # valeurs de chaque fiche lues dans la même requête
 
     def champs_pour(self, obj):
-        if obj is None:
-            return self.champs
+        if obj is None:                    # le compteur se choisit une fois la fiche reliée à sa fiche machine ou son véhicule
+            return [c for c in self.champs if c != 'compteur']
         # Issue d'une facture, la fiche garde la valeur portée à l'actif et n'a pas d'amortissements antérieurs à reprendre.
         figes = ('valeur', 'amortissements_anterieurs', 'date_reprise') if obj.compte_acquisition_id else ()
         return [c for c in self.champs + REGLES if c not in figes]
+
+    def sections_pour(self, obj):
+        return [sec for sec in self.sections if sec[0] != 'Unités d\'œuvre' or obj.methode == 'UNITES']
+
+    def formulaire(self, form, request, obj):
+        if 'compteur' in form.fields:      # les compteurs des équipements reliés à la fiche (fiche machine ou véhicule)
+            form.fields['compteur'].queryset = Compteur.objects.filter(equipement__immobilisation=obj).select_related(
+                'equipement') if obj else Compteur.objects.none()
 
     def modifiable(self, obj):
         return obj.statut == 'BROUILLON'
@@ -102,7 +113,8 @@ class Parc(Ressource):
 
     def contexte(self, obj, request):
         tableau = s.tableau_annuel(obj)
-        return {'tableau': tableau, 'previsionnel': not tableau and bool(obj.date_mise_en_service) and s.tableau_previsionnel(obj)}
+        return {'tableau': tableau, 'previsionnel': not tableau and bool(obj.date_mise_en_service) and s.tableau_previsionnel(obj),
+                'suivi': s.suivi_unites(obj) if obj.methode == 'UNITES' and obj.statut != 'BROUILLON' else None}
 
 
 @enregistrer

@@ -1,10 +1,10 @@
 """Module 3 — Gestion des immobilisations : catégories, parc, tableaux d'amortissement, sorties."""
-from datetime import date as date_type
-from decimal import Decimal
+from datetime import date as date_type, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models import DecimalField, OuterRef, Subquery, Sum, Value
+from django.db.models import DecimalField, OuterRef, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -12,7 +12,7 @@ from core.models import (ZERO, CentreCout, Compte, CompteTresorerie, Document, E
                          param_texte, periode_ouverte)
 from .plan import coefficient_degressif, echeancier, fin_de_mois, prorata
 
-METHODES = [('LINEAIRE', 'Linéaire'), ('DEGRESSIF', 'Dégressif')]
+METHODES = [('LINEAIRE', 'Linéaire'), ('DEGRESSIF', 'Dégressif'), ('UNITES', 'Unités d\'œuvre')]
 MONTANT = DecimalField(max_digits=18, decimal_places=2)
 
 
@@ -79,7 +79,7 @@ class Regles(models.Model):
         erreurs = {}
         if not self.methode:
             erreurs['methode'] = 'Choisissez la méthode d\'amortissement.'
-        if not self.duree:
+        if not self.duree and self.methode != 'UNITES':          # en unités d'œuvre, les relevés font l'amortissement
             erreurs['duree'] = 'La durée d\'utilité est d\'au moins un an.'
         for champ in ('compte_immobilisation', 'compte_amortissement', 'compte_dotation'):
             if getattr(self, f'{champ}_id') is None:
@@ -91,7 +91,7 @@ class Regles(models.Model):
 
     def taux(self):
         """Taux annuel appliqué, en % : linéaire, ou linéaire × coefficient en dégressif."""
-        if not self.duree:
+        if not self.duree or self.methode == 'UNITES':
             return None
         coefficient = (self.coefficient or coefficient_degressif(self.duree)) if self.methode == 'DEGRESSIF' else 1
         return (Decimal(100) * coefficient / self.duree).quantize(Decimal('0.01'))
@@ -126,7 +126,7 @@ class Immobilisation(Regles, Document):
                ('REBUT', 'Mise au rebut')]
     FIGES = ('categorie', 'valeur', 'date_mise_en_service', 'amortissements_anterieurs', 'date_reprise', 'methode', 'duree',
              'coefficient', 'compte_immobilisation', 'compte_en_cours', 'compte_amortissement', 'compte_dotation',
-             'compte_depreciation')
+             'compte_depreciation', 'compteur', 'releve_depart', 'unites_prevues')
     designation = models.CharField('Désignation', max_length=150)
     categorie = models.ForeignKey(CategorieImmobilisation, on_delete=models.PROTECT, related_name='immobilisations',
                                   verbose_name='Catégorie')
@@ -145,6 +145,16 @@ class Immobilisation(Regles, Document):
         help_text='Immobilisation existante reprise en cours de vie : cumul déjà amorti à la date de reprise.')
     date_reprise = models.DateField('Date de reprise', null=True, blank=True,
                                     help_text='Date à partir de laquelle l\'ERP calcule et comptabilise les dotations.')
+    compteur = models.ForeignKey('maintenance.Compteur', null=True, blank=True, on_delete=models.PROTECT,
+                                 related_name='immobilisations', verbose_name='Compteur des unités d\'œuvre',
+                                 help_text='Unités d\'œuvre : le compteur d\'un équipement relié à la fiche (fiche machine ou '
+                                           'véhicule) ; ses relevés font les dotations.')
+    releve_depart = models.DecimalField('Relevé de départ', max_digits=12, decimal_places=1, null=True, blank=True,
+                                        help_text='Valeur du compteur au début de l\'amortissement ; un relevé du compteur à '
+                                                  'cette date l\'emporte.')
+    unites_prevues = models.DecimalField('Unités d\'œuvre prévues', max_digits=12, decimal_places=1, null=True, blank=True,
+                                         help_text='Unités que le bien doit fournir à partir du relevé de départ (pour une '
+                                                   'reprise, celles qui restent à fournir) : elles répartissent sa valeur.')
     compte_acquisition = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
                                            editable=False, verbose_name='Compte débité à l\'acquisition')
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
@@ -185,6 +195,13 @@ class Immobilisation(Regles, Document):
             erreurs['date_reprise'] = 'Indiquez la date de reprise à laquelle ce cumul est arrêté.'
         if self.date_reprise and self.date_mise_en_service and self.date_reprise < self.date_mise_en_service:
             erreurs['date_reprise'] = 'La reprise ne peut pas précéder la mise en service.'
+        if self.methode == 'UNITES' and not (self.unites_prevues and self.unites_prevues > 0):
+            erreurs['unites_prevues'] = 'Indiquez les unités d\'œuvre que le bien doit fournir : elles répartissent sa valeur.'
+        if self.releve_depart is not None and self.releve_depart < 0:
+            erreurs['releve_depart'] = 'Le relevé de départ est positif.'
+        if self.compteur_id and (self.pk is None or self.compteur.equipement.immobilisation_id != self.pk):
+            erreurs['compteur'] = ('Ce compteur n\'est pas celui d\'un équipement relié à cette immobilisation : reliez la fiche '
+                                   'machine (ou le véhicule) à la fiche, puis choisissez l\'un de ses compteurs.')
         if erreurs:
             raise ValidationError(erreurs)
 
@@ -202,7 +219,10 @@ class Immobilisation(Regles, Document):
 
     def plan(self, arret=None):
         """Échéancier calculé d'après la fiche (§ 3.2) ; après un événement, le reste du plan recalculé depuis
-        `date_effet_plan` sur `base_plan` (§ 5.3.1). `arret` l'interrompt à une date de sortie."""
+        `date_effet_plan` sur `base_plan` (§ 5.3.1). `arret` l'interrompt à une date de sortie. En unités d'œuvre, pas
+        d'échéancier d'avance : les dotations suivent les relevés du compteur (`dotations_unites`)."""
+        if self.methode == 'UNITES':
+            return []
         if self.date_effet_plan:
             return echeancier(self.base_plan, self.duree, self.methode, self.date_mise_en_service, self.coefficient, 0,
                               self.date_effet_plan, arret)
@@ -255,8 +275,11 @@ class Immobilisation(Regles, Document):
     # ---- Événements datés d'une fiche en service : dépréciation, réévaluation (§ 5.3.2, § 5.3.3)
 
     def dotations_a_jour(self, jour):
-        """Les échéances datées jusqu'à ce jour sont-elles toutes comptabilisées ?"""
-        return not self.echeances.filter(statut='PREVUE', date__lte=jour).exists()
+        """Les échéances datées jusqu'à ce jour sont-elles toutes comptabilisées ? En unités d'œuvre, aucune dotation ne
+        doit rester due sur les relevés des mois qui précèdent celui de ce jour."""
+        if self.echeances.filter(statut='PREVUE', date__lte=jour).exists():
+            return False
+        return self.methode != 'UNITES' or not self.dotations_unites(jour.replace(day=1) - timedelta(days=1))
 
     def controler_evenement(self, jour, nature):
         """Contrôles communs aux événements datés du bien ; lève ValidationError. `nature` : « dépréciation »…"""
@@ -302,7 +325,11 @@ class Immobilisation(Regles, Document):
         Les mois en retard sont dus en entier ; celui de la sortie compte les jours courus jusqu'à sa date, d'après le
         plan d'amortissement arrêté ce jour-là (le dernier jour du mois vaut le mois entier). Si ce mois précède le
         dernier recalcul du plan, son échéance vient du plan d'avant : elle compte au prorata de ses jours.
+        En unités d'œuvre : les mois relevés non dotés, puis le dernier relevé à la date de sortie (échéances à créer).
         """
+        if self.methode == 'UNITES':
+            return [(EcheanceAmortissement(immobilisation=self, date=d, montant=montant, unites=unites), montant)
+                    for d, montant, unites in self.dotations_unites(jour, arret=jour)]
         fin, mois_de_sortie = fin_de_mois(jour.year, jour.month), (jour.year, jour.month)
         echeances = list(self.echeances.filter(statut='PREVUE', date__lte=fin))
         if self.date_effet_plan and jour < self.date_effet_plan:
@@ -313,6 +340,52 @@ class Immobilisation(Regles, Document):
             arrete = {(d.year, d.month): montant for d, montant in self.plan(arret=jour)}
         return [(e, arrete.get(mois_de_sortie, ZERO) if (e.date.year, e.date.month) == mois_de_sortie else e.montant)
                 for e in echeances]
+
+    # ---- Amortissement par unités d'œuvre (§ 5.3.4)
+
+    def depart(self):
+        """Début de l'amortissement par l'ERP : la reprise d'un bien repris en cours de vie, sinon la mise en service."""
+        return self.date_reprise or self.date_mise_en_service
+
+    def valeur_compteur_au(self, jour):
+        """Le dernier relevé du compteur à cette date (cumul), ou None."""
+        dernier = self.compteur.releves.filter(date__lte=jour).order_by('-date', '-id').first() if self.compteur_id else None
+        return dernier.valeur if dernier else None
+
+    def dotations_unites(self, mois, arret=None):
+        """[(date, dotation, unités)] des mois non encore dotés jusqu'à celui de `mois` qui ont un relevé.
+
+        Unités d'un mois : son dernier relevé moins les unités déjà dotées (relevé de départ et unités des échéances) ;
+        un mois sans relevé n'est pas doté, ses unités passent au mois du relevé suivant. Dotation : valeur nette en début
+        de mois × unités ÷ unités restantes, plafonnée au reste à amortir, au franc. `arret` (date de sortie) arrête le
+        calcul au dernier relevé de ce jour-là.
+        """
+        if self.methode != 'UNITES' or self.statut != 'EN_SERVICE' or not self.compteur_id or self.releve_depart is None:
+            return []
+        deja = self.echeances.aggregate(unites=Sum('unites'), prevues=Sum('montant', filter=Q(statut='PREVUE')))
+        derniere = self.echeances.order_by('-date', '-id').first()
+        seuil = max(self.depart(), derniere.date) if derniere else self.depart()
+        limite = arret or fin_de_mois(mois.year, mois.month)
+        par_mois = {}
+        for jour, valeur in self.compteur.releves.filter(date__gt=seuil, date__lte=limite).order_by('date', 'id') \
+                .values_list('date', 'valeur'):
+            par_mois[(jour.year, jour.month)] = valeur                  # le dernier relevé du mois
+        dotees = deja['unites'] or ZERO
+        base, restantes = self.releve_depart + dotees, (self.unites_prevues or ZERO) - dotees
+        nette, dotations = self.vnc() - (deja['prevues'] or ZERO), []
+        for (annee, numero), valeur in par_mois.items():
+            unites = valeur - base
+            if nette <= 0:
+                break
+            if unites <= 0:
+                continue
+            montant = nette if unites >= restantes else min(
+                (nette * unites / restantes).quantize(Decimal(1), rounding=ROUND_HALF_UP), nette)
+            if montant <= 0:
+                continue
+            dotations.append((min(fin_de_mois(annee, numero), limite), montant, unites))
+            base, restantes, nette = base + unites, restantes - unites, nette - montant
+        return dotations
 
     def fin_amortissement(self):
         derniere = self.echeances.order_by('-date').first()
@@ -337,6 +410,8 @@ class EcheanceAmortissement(models.Model):
     statut = models.CharField('Statut', max_length=13, choices=STATUTS, default='PREVUE')
     ecriture = models.ForeignKey(Ecriture, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
                                  verbose_name='Pièce comptable')
+    unites = models.DecimalField('Unités d\'œuvre', max_digits=12, decimal_places=1, null=True, blank=True, editable=False,
+                                 help_text='Amortissement par unités d\'œuvre : unités relevées que la dotation couvre.')
 
     class Meta:
         verbose_name = 'Échéance d\'amortissement'

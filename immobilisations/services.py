@@ -3,12 +3,15 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from datetime import date, timedelta
+from decimal import Decimal
 
 from django.db.models import Q, Sum
 
 from core.models import ZERO, ErreurMetier, compte_regle, date_saisie, ecrire, journal_regle, journaliser, param_texte
 from .models import DepreciationImmobilisation, EcheanceAmortissement, Immobilisation, fcfa
-from .plan import fin_de_mois
+from .plan import fin_de_mois, jours_360
+
+DIXIEME = Decimal('0.1')
 
 
 def _valider(objet):
@@ -88,6 +91,8 @@ def mettre_en_service(immo, user=None, data=None):
     if not immo.date_mise_en_service:
         raise ErreurMetier('Indiquez la date de mise en service : elle fait courir l\'amortissement.')
     _valider(immo)
+    if immo.methode == 'UNITES':
+        _releve_de_depart(immo, user)
     if immo.compte_acquisition_id and immo.compte_acquisition_id != immo.compte_immobilisation_id:
         ecrire(journal_regle('MISE_EN_SERVICE'), immo.date_mise_en_service, f'Mise en service — {immo.designation}',
                [(immo.compte_immobilisation, None, immo.valeur, 0), (immo.compte_acquisition, None, 0, immo.valeur)],
@@ -95,8 +100,108 @@ def mettre_en_service(immo, user=None, data=None):
     immo.statut = 'EN_SERVICE'
     immo.save()
     n = generer_tableau(immo)
+    if immo.methode == 'UNITES':
+        depart = f'{fcfa(immo.releve_depart)} {immo.compteur.unite()} au {immo.depart():%d/%m/%Y}'
+        journaliser(user, immo, 'Mise en service', f'{immo.date_mise_en_service:%d/%m/%Y} — unités d\'œuvre, relevé de '
+                                                   f'départ {depart}')
+        return (f'{immo.numero} en service : amortissement par unités d\'œuvre, les dotations suivront les relevés du '
+                f'compteur à partir de {depart}.')
     journaliser(user, immo, 'Mise en service', f'{immo.date_mise_en_service:%d/%m/%Y} — tableau de {n} échéances validé')
     return f'{immo.numero} en service : tableau d\'amortissement de {n} échéances validé.'
+
+
+def _releve_de_depart(immo, user=None):
+    """§ 5.3.4 — le relevé de départ est le dernier relevé du compteur à la date de départ ; sans relevé, la valeur saisie
+    sur la fiche devient le relevé du compteur à cette date ; sans l'un ni l'autre, la mise en service est refusée."""
+    from maintenance.models import Releve
+    depart = immo.depart()
+    if not immo.compteur_id:
+        raise ErreurMetier('Choisissez le compteur dont les relevés feront les dotations : celui d\'une fiche machine ou d\'un '
+                           'véhicule relié à cette immobilisation.')
+    dernier = immo.compteur.releves.filter(date__lte=depart).order_by('-date', '-id').first()
+    if dernier is not None:
+        immo.releve_depart = dernier.valeur
+        return
+    if immo.releve_depart is None:
+        raise ErreurMetier(f'Saisissez le relevé de départ du compteur au {depart:%d/%m/%Y} : les dotations partent de ce '
+                           'relevé.')
+    suivant = immo.compteur.releves.filter(date__gt=depart).order_by('date', 'id').first()
+    if suivant is not None and suivant.valeur < immo.releve_depart:
+        raise ErreurMetier(f'Le relevé de départ ({fcfa(immo.releve_depart)}) dépasse celui du {suivant.date:%d/%m/%Y} '
+                           f'({fcfa(suivant.valeur)}).')
+    Releve.objects.create(compteur=immo.compteur, date=depart, valeur=immo.releve_depart,
+                          saisi_par=user if getattr(user, 'is_authenticated', False) else None)
+
+
+# ---------------------------------------------------------------- Unités d'œuvre (§ 5.3.4)
+
+def dotations_unites(immo, mois, arret=None):
+    """[(date, dotation, unités)] d'un bien amorti par unités d'œuvre : les mois non dotés jusqu'à celui de `mois` qui
+    ont un relevé (voir `Immobilisation.dotations_unites`)."""
+    return immo.dotations_unites(mois, arret)
+
+
+def _unites_en_service(immobilisation=None):
+    biens = Immobilisation.objects.filter(statut='EN_SERVICE', methode='UNITES').select_related('compteur__equipement')
+    return biens.filter(pk=immobilisation.pk) if immobilisation is not None else biens.order_by('numero')
+
+
+def dotations_unites_dues(jour):
+    """Total des dotations par unités d'œuvre dues sur les relevés jusqu'à ce jour et pas encore comptabilisées."""
+    return sum((montant for immo in _unites_en_service() for _, montant, _ in immo.dotations_unites(jour)), ZERO)
+
+
+def creer_echeances_unites(immo, dotations):
+    """Écrit en PREVUE les échéances calculées sur les relevés [(date, dotation, unités)], avec cumul et valeur nette."""
+    if not dotations:
+        return []
+    sommes = immo.sommes()
+    avant = immo.echeances.filter(statut='PREVUE').aggregate(t=Sum('montant'))['t'] or ZERO
+    cumul, nette, echeances = immo.amortissements_cumules(sommes) + avant, immo.valeur_brute(sommes) - immo.depreciation(sommes), []
+    for jour, montant, unites in dotations:
+        cumul += montant
+        echeances.append(EcheanceAmortissement(immobilisation=immo, date=jour, montant=montant, unites=unites, cumul=cumul,
+                                               vnc=nette - cumul))
+    return EcheanceAmortissement.objects.bulk_create(echeances)
+
+
+def releves_manquants(mois):
+    """Biens amortis par unités d'œuvre, en service, partis avant la fin du mois et sans relevé de leur compteur dans le
+    mois : leur dotation attend le relevé. Un bien entièrement amorti n'en attend plus."""
+    debut, fin = mois.replace(day=1), fin_de_mois(mois.year, mois.month)
+    manquants = []
+    for immo in _unites_en_service().avec_valeurs():
+        depart = immo.depart()
+        if depart >= fin or immo.vnc() <= 0:
+            continue
+        if not immo.compteur.releves.filter(date__gte=debut, date__lte=fin, date__gt=depart).exists():
+            manquants.append(immo)
+    return manquants
+
+
+def suivi_unites(immo):
+    """Suivi d'un bien amorti par unités d'œuvre (fiche) : dotations comptabilisées, base restante (valeur nette), unités
+    consommées sur le total prévu ; si des relevés existent, moyenne mensuelle sur les douze mois qui précèdent le
+    dernier relevé (mois de 30 jours) et mois restants à ce rythme."""
+    sommes = immo.sommes()
+    suivi = {'comptabilise': immo.echeances.filter(statut='COMPTABILISEE').aggregate(t=Sum('montant'))['t'] or ZERO,
+             'base_restante': immo.vnc(sommes), 'prevues': immo.unites_prevues, 'consommees': None, 'moyenne': None,
+             'mois_restants': None, 'unite': immo.compteur.unite() if immo.compteur_id else ''}
+    depart = immo.depart()
+    if not immo.compteur_id or immo.releve_depart is None or depart is None:
+        return suivi
+    releves = list(immo.compteur.releves.filter(date__gte=depart).order_by('date', 'id').values_list('date', 'valeur'))
+    if not releves:
+        return suivi
+    dernier_jour, derniere_valeur = releves[-1]
+    suivi['consommees'] = derniere_valeur - immo.releve_depart
+    premier_jour, premiere_valeur = next(r for r in releves if jours_360(r[0], dernier_jour) <= 360)
+    jours = jours_360(premier_jour, dernier_jour)
+    if jours > 0:
+        suivi['moyenne'] = ((derniere_valeur - premiere_valeur) * 30 / jours).quantize(DIXIEME)
+        if suivi['moyenne'] > 0 and immo.unites_prevues:
+            suivi['mois_restants'] = max((immo.unites_prevues - suivi['consommees']) / suivi['moyenne'], ZERO).quantize(DIXIEME)
+    return suivi
 
 
 # ---------------------------------------------------------------- Événements d'une fiche en service (§ 5.3.2, § 5.3.3)
@@ -116,6 +221,13 @@ def controler_date_evenement(immo, jour, nature='opération'):
 
 def _mois_suivant(jour):
     return fin_de_mois(jour.year, jour.month) + timedelta(days=1)
+
+
+def _suite_du_plan(immo, n):
+    """Ce que devient le plan après un événement : recalculé, ou, en unités d'œuvre, porté par les relevés à venir."""
+    if immo.methode == 'UNITES':
+        return 'les prochaines dotations suivront les relevés du compteur sur la nouvelle valeur nette'
+    return f'plan recalculé sur {n} échéances'
 
 
 @transaction.atomic
@@ -141,10 +253,9 @@ def valider_depreciation(dpi, user=None, data=None):
                           evenement)
     dpi.statut = 'VALIDEE'
     dpi.save()
-    n = replanifier(immo, _mois_suivant(dpi.date))
-    journaliser(user, immo, nature, f'{dpi.numero} du {dpi.date:%d/%m/%Y} — {fcfa(dpi.montant)} FCFA ; plan recalculé sur {n} échéances')
-    return (f'{dpi.numero} validée : {fcfa(dpi.montant)} FCFA, valeur nette comptable {fcfa(immo.vnc())} FCFA ; '
-            f'plan recalculé sur {n} échéances.')
+    suite = _suite_du_plan(immo, replanifier(immo, _mois_suivant(dpi.date)))
+    journaliser(user, immo, nature, f'{dpi.numero} du {dpi.date:%d/%m/%Y} — {fcfa(dpi.montant)} FCFA ; {suite}')
+    return f'{dpi.numero} validée : {fcfa(dpi.montant)} FCFA, valeur nette comptable {fcfa(immo.vnc())} FCFA ; {suite}.'
 
 
 @transaction.atomic
@@ -168,12 +279,11 @@ def valider_reevaluation(rvi, user=None, data=None):
                           evenement)
     rvi.amortissements_elimines, rvi.ecart, rvi.statut = elimines, ecart, 'VALIDEE'
     rvi.save()
-    n = replanifier(immo, _mois_suivant(rvi.date))
+    suite = _suite_du_plan(immo, replanifier(immo, _mois_suivant(rvi.date)))
     journaliser(user, immo, 'Réévaluation', f'{rvi.numero} du {rvi.date:%d/%m/%Y} — valeur réévaluée '
-                                            f'{fcfa(rvi.valeur_reevaluee)} FCFA, écart {fcfa(ecart)} FCFA ; plan recalculé '
-                                            f'sur {n} échéances')
+                                            f'{fcfa(rvi.valeur_reevaluee)} FCFA, écart {fcfa(ecart)} FCFA ; {suite}')
     return (f'{rvi.numero} validée : amortissements éliminés {fcfa(elimines)} FCFA, écart de réévaluation {fcfa(ecart)} FCFA '
-            f'au 106 ; plan recalculé sur {n} échéances.')
+            f'au 106 ; {suite}.')
 
 
 # ---------------------------------------------------------------- Dotations aux amortissements (§ 3.4, § 8.4.2)
@@ -191,23 +301,32 @@ def _dues(mois, immobilisation=None):
 
 
 def apercu_dotations(mois):
-    """Ce que la routine comptabiliserait pour ce mois : une ligne par immobilisation."""
+    """Ce que la routine comptabiliserait pour ce mois : une ligne par immobilisation, y compris les dotations par unités
+    d'œuvre calculées sur les relevés (sans les créer)."""
     lignes = {}
     for e in _dues(mois)[1]:
         ligne = lignes.setdefault(e.immobilisation_id, {'immobilisation': e.immobilisation, 'montant': 0, 'echeances': 0})
         ligne['montant'] += e.montant
         ligne['echeances'] += 1
-    return list(lignes.values())
+    for immo in _unites_en_service().select_related('compte_dotation', 'compte_amortissement', 'centre_cout', 'usine'):
+        for _, montant, _ in immo.dotations_unites(mois):
+            ligne = lignes.setdefault(immo.pk, {'immobilisation': immo, 'montant': 0, 'echeances': 0})
+            ligne['montant'] += montant
+            ligne['echeances'] += 1
+    return sorted(lignes.values(), key=lambda l: l['immobilisation'].numero)
 
 
 @transaction.atomic
-def comptabiliser_dotations(mois, user=None, immobilisation=None, report=None):
+def comptabiliser_dotations(mois, user=None, immobilisation=None, report=None, arret=None):
     """Routine d'échéance : une pièce équilibrée par date, avec les lignes débit / crédit de chaque immobilisation.
 
     Les échéances en retard sont rattrapées chacune à sa date ; celles d'une période verrouillée passent à la date de
     `report` — à défaut, la fin du mois de la routine. La dotation porte le compte analytique et le site de la fiche :
-    elle alimente le coût de revient.
+    elle alimente le coût de revient. Les biens amortis par unités d'œuvre reçoivent d'abord les échéances de leurs
+    relevés (jusqu'à `arret`, date d'une sortie, s'il est donné).
     """
+    for immo in _unites_en_service(immobilisation):
+        creer_echeances_unites(immo, immo.dotations_unites(mois, arret))
     fin, dues = _dues(mois, immobilisation)
     verrou = param_texte('DATE_VERROU')
     verrou = date.fromisoformat(verrou) if verrou else None
@@ -247,7 +366,9 @@ def valider_sortie(sortie, user=None, data=None):
         raise ErreurMetier(' '.join(e.messages))
     immo, jour = sortie.immobilisation, sortie.date
     # Dotation complémentaire : les mois en retard, puis le mois de la sortie arrêté à sa date ; le reste du tableau tombe.
-    for echeance, montant in immo.dotations_jusqu_au(jour):
+    # En unités d'œuvre, la routine crée ce complément sur les relevés arrêtés à la date de sortie (`arret`), comme
+    # `dotations_jusqu_au` le calcule pour l'aperçu.
+    for echeance, montant in ([] if immo.methode == 'UNITES' else immo.dotations_jusqu_au(jour)):
         if (echeance.date.year, echeance.date.month) != (jour.year, jour.month):
             continue
         if not montant:                                   # rien de couru ce mois-là : pas d'échéance à comptabiliser
@@ -257,7 +378,7 @@ def valider_sortie(sortie, user=None, data=None):
         echeance.montant, echeance.date = montant, jour
         echeance.save()
     immo.echeances.filter(statut='PREVUE', date__gt=jour).delete()
-    comptabiliser_dotations(jour, user, immo, report=jour)
+    comptabiliser_dotations(jour, user, immo, report=jour, arret=jour)
     sommes = immo.sommes()
     brute, depreciation = immo.valeur_brute(sommes), immo.depreciation(sommes)
     sortie.amortissements = immo.amortissements_cumules(sommes)

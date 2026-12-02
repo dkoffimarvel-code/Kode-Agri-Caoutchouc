@@ -1,8 +1,10 @@
 """Tests du lot 4 (module 3, § 5.3) : valeurs issues des événements d'une fiche et recalcul du plan, dépréciation,
 réévaluation, unités d'œuvre, plusieurs factures, inventaire physique, import du parc et annulations."""
 from datetime import date, timedelta
+from decimal import Decimal
 
 from django.contrib.auth.models import Group, User
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -12,11 +14,14 @@ from django.utils import timezone
 from core.ecrans import CDG, COMPTA
 from django.db.models import Sum
 
-from core.models import Ecriture, EcritureAnalytique, ErreurMetier, LigneEcriture, Parametre, Tiers
+from core.models import CentreCout, Ecriture, EcritureAnalytique, ErreurMetier, LigneEcriture, Parametre, Tiers, Usine
 from immobilisations import services as s
-from immobilisations.models import (DepreciationImmobilisation, Immobilisation, ReevaluationImmobilisation,
+from immobilisations.models import (CategorieImmobilisation, DepreciationImmobilisation, Immobilisation,
+                                    ReevaluationImmobilisation,
                                     SortieImmobilisation)
 from immobilisations.tests import Base
+from maintenance.models import Compteur, Equipement, Releve
+from parc.models import Vehicule
 
 
 def utilisateur(nom, *roles):
@@ -311,3 +316,197 @@ class Reevaluations(Base):
         r.refresh_from_db()
         self.assertEqual(r.statut, 'VALIDEE')
         self.assertContains(self.client.get(reverse('detail', args=['immobilisations', i.pk])), r.numero)
+
+
+class UnitesDOeuvre(Base):
+    """§ 5.3.4 — amortissement par unités d'œuvre : chaque dotation suit les relevés du compteur du bien."""
+
+    def unites(self, **champs):
+        i = self.immobilisation(**{'methode': 'UNITES', 'unites_prevues': 10000, **champs})
+        eq = Equipement.objects.create(code='SECH-T', designation='Séchoir test', usine=Usine.objects.get(code='U01'),
+                                       centre_cout=i.centre_cout, immobilisation=i)
+        i.compteur = Compteur.objects.create(equipement=eq, type='HEURES')
+        i.save()
+        return i
+
+    def relever(self, i, jour, valeur):
+        Releve.objects.create(compteur=i.compteur, date=date.fromisoformat(jour), valeur=valeur)
+
+    def en_marche(self):
+        """Relevé de départ 1 000 h au 01/01/2026, puis 1 500 h fin janvier et 2 100 h fin février."""
+        i = self.unites(releve_depart=1000)
+        s.mettre_en_service(i, None, {'date': '2026-01-01'})
+        self.relever(i, '2026-01-31', 1500)
+        self.relever(i, '2026-02-28', 2100)
+        return i
+
+    def test_la_mise_en_service_exige_le_releve_de_depart(self):
+        i = self.unites()
+        with self.assertRaisesMessage(ErreurMetier, 'Saisissez le relevé de départ du compteur au 01/01/2026'):
+            s.mettre_en_service(i, None, {'date': '2026-01-01'})
+        i.releve_depart = 1000
+        i.save()
+        s.mettre_en_service(i, None, {'date': '2026-01-01'})
+        self.assertEqual((i.compteur.releves.get().valeur, i.compteur.releves.get().date), (1000, date(2026, 1, 1)))
+        self.assertFalse(i.echeances.exists())                      # pas d'échéancier calculé d'avance
+        self.assertIsNone(i.taux())
+
+    def test_le_releve_de_depart_est_celui_du_compteur(self):
+        """Un relevé du compteur à la date de départ l'emporte sur la valeur saisie ; sans compteur, refus."""
+        i = self.unites(releve_depart=900)
+        self.relever(i, '2025-12-20', 950)
+        s.mettre_en_service(i, None, {'date': '2026-01-01'})
+        i.refresh_from_db()
+        self.assertEqual((i.releve_depart, i.compteur.releves.count()), (950, 1))
+        sans = self.immobilisation(methode='UNITES', unites_prevues=5000, releve_depart=0, designation='Presse')
+        with self.assertRaisesMessage(ErreurMetier, 'compteur'):
+            s.mettre_en_service(sans, None, {'date': '2026-01-01'})
+        with self.assertRaises(ValidationError) as e:
+            self.immobilisation(methode='UNITES', designation='Sans unités').full_clean()
+        self.assertIn('unites_prevues', e.exception.message_dict)
+        m = self.materiel                                    # la durée n'est pas exigée en unités d'œuvre
+        CategorieImmobilisation(code='ENGINS', libelle='Engins à l\'heure', methode='UNITES', duree=None,
+                                compte_immobilisation=m.compte_immobilisation, compte_amortissement=m.compte_amortissement,
+                                compte_dotation=m.compte_dotation).full_clean()
+
+    def test_la_dotation_suit_les_unites_du_mois(self):
+        i = self.en_marche()
+        self.relever(i, '2026-01-15', 1200)                         # le dernier relevé du mois fait ses unités
+        s.comptabiliser_dotations(date(2026, 2, 1))
+        self.assertEqual(list(i.echeances.values_list('date', 'montant', 'statut')),
+                         [(date(2026, 1, 31), 600000, 'COMPTABILISEE'), (date(2026, 2, 28), 720000, 'COMPTABILISEE')])
+        self.assertEqual(list(i.echeances.values_list('unites', 'cumul', 'vnc')),
+                         [(500, 600000, 11400000), (600, 1320000, 10680000)])
+        self.assertEqual(lignes(i.echeances.first().ecriture), [('2841', 0, 600000), ('6813', 600000, 0)])
+
+    def test_sans_releve_pas_de_dotation_puis_rattrapage(self):
+        i = self.en_marche()
+        s.comptabiliser_dotations(date(2026, 3, 1))
+        self.assertEqual(s.releves_manquants(date(2026, 3, 1)), [i])
+        self.assertEqual(s.releves_manquants(date(2026, 2, 1)), [])
+        self.assertEqual(i.echeances.count(), 2)
+        u = utilisateur('compta', COMPTA)
+        self.client.force_login(u)
+        page = self.client.get(reverse('immobilisations-dotations') + '?mois=2026-03').content.decode()
+        self.assertIn('Relevé manquant', page)
+        self.assertIn(reverse('detail', args=['equipements', i.compteur.equipement_id]), page)
+        self.relever(i, '2026-04-30', 3300)
+        self.assertEqual([(l['immobilisation'], l['montant']) for l in s.apercu_dotations(date(2026, 4, 1))], [(i, 1440000)])
+        self.assertEqual(i.echeances.count(), 2)                     # l'aperçu ne crée rien
+        s.comptabiliser_dotations(date(2026, 4, 1))
+        self.assertEqual(i.echeances.order_by('date').last().montant, 1440000)    # 10 680 000 × 1 200 ÷ 8 900
+
+    def test_plafonnee_au_reste_a_amortir(self):
+        """Relevé de 13 000 h fin mai, après avril : 9 240 000 F, toute la valeur nette ; il ne reste rien à amortir."""
+        i = self.en_marche()
+        s.comptabiliser_dotations(date(2026, 2, 1))
+        self.relever(i, '2026-04-30', 3300)
+        s.comptabiliser_dotations(date(2026, 4, 1))
+        self.relever(i, '2026-05-31', 13000)
+        s.comptabiliser_dotations(date(2026, 5, 1))
+        self.assertEqual(i.echeances.order_by('date').last().montant, 9240000)
+        self.assertEqual(i.vnc(), 0)
+        self.relever(i, '2026-06-30', 14000)
+        s.comptabiliser_dotations(date(2026, 6, 1))
+        self.assertEqual((i.echeances.count(), s.releves_manquants(date(2026, 7, 1))), (4, []))
+
+    def test_reprise_en_cours_de_vie(self):
+        """Mise en service 2020, reprise au 01/01/2026 avec 4 000 000 F d'antérieurs, 8 000 h restantes, relevé de
+        départ 20 000 h : 400 h en janvier donnent 400 000 F."""
+        i = self.unites(unites_prevues=8000, releve_depart=20000, amortissements_anterieurs=4000000,
+                        date_reprise=date(2026, 1, 1), date_acquisition=date(2020, 1, 1))
+        s.mettre_en_service(i, None, {'date': '2020-01-01'})
+        self.assertEqual(i.compteur.releves.get().date, date(2026, 1, 1))
+        self.relever(i, '2026-01-31', 20400)
+        s.comptabiliser_dotations(date(2026, 1, 1))
+        self.assertEqual(list(i.echeances.values_list('date', 'montant')), [(date(2026, 1, 31), 400000)])
+
+    def test_la_sortie_utilise_les_releves_jusqu_a_sa_date(self):
+        """Après février, relevé de 2 575 h le 15/03/2026 et cession ce jour-là : complément de 570 000 F ; un relevé
+        postérieur à la sortie n'y compte pas."""
+        i = self.en_marche()
+        s.comptabiliser_dotations(date(2026, 2, 1))
+        self.relever(i, '2026-03-15', 2575)
+        self.relever(i, '2026-03-20', 2700)
+        acheteur = Tiers.objects.create(type='CLIENT', nom='Repreneur de matériel', devise='XOF')
+        sortie = SortieImmobilisation.objects.create(immobilisation=i, date=date(2026, 3, 15), type='CESSION',
+                                                     prix_cession=10000000, acquereur=acheteur)
+        self.assertEqual((sortie.apercu()['complement'], sortie.apercu()['vnc']), (570000, 10110000))
+        s.valider_sortie(sortie)
+        sortie.refresh_from_db()
+        self.assertEqual(list(i.echeances.order_by('date').values_list('date', 'montant', 'unites', 'statut'))[-1],
+                         (date(2026, 3, 15), 570000, 475, 'COMPTABILISEE'))
+        self.assertEqual((sortie.amortissements, sortie.vnc), (1890000, 10110000))
+
+    def test_compteur_d_un_autre_bien_refuse(self):
+        """Le compteur d'un équipement relié à une autre fiche : ValidationError sur le compteur ; celui d'un véhicule
+        relié à la fiche est admis."""
+        autre = self.immobilisation(designation='Presse')
+        eq = Equipement.objects.create(code='PRESSE', designation='Presse', usine=Usine.objects.get(code='U01'),
+                                       centre_cout=autre.centre_cout, immobilisation=autre)
+        i = self.unites()
+        i.compteur = Compteur.objects.create(equipement=eq, type='HEURES')
+        with self.assertRaises(ValidationError) as e:
+            i.full_clean()
+        self.assertIn('compteur', e.exception.message_dict)
+        centre = CentreCout.objects.create(code='VH-T', libelle='Camion test', type='INDIRECT')
+        camion = Vehicule.objects.create(immatriculation='4521 JK 01', type='CAMION', categorie='COLLECTE',
+                                         usine=Usine.objects.get(code='U01'), centre_cout=centre, immobilisation=i)
+        i.compteur = camion.compteur_principal()
+        i.full_clean()
+
+    def test_le_formulaire_ne_propose_que_les_compteurs_du_bien(self):
+        i = self.unites()
+        autre = Equipement.objects.create(code='PRESSE', designation='Presse', usine=Usine.objects.get(code='U01'),
+                                          centre_cout=i.centre_cout)
+        etranger = Compteur.objects.create(equipement=autre, type='HEURES')
+        self.client.force_login(utilisateur('compta', COMPTA))
+        form = self.client.get(reverse('modifier', args=['immobilisations', i.pk])).context['form']
+        self.assertEqual(list(form.fields['compteur'].queryset), [i.compteur])
+        self.assertNotIn(etranger, form.fields['compteur'].queryset)
+
+    def test_suivi_et_projection(self):
+        """Relevés 1 000 h au 01/01 et 2 200 h au 01/03 : 1 200 h consommées sur 10 000, 600 h par mois en moyenne sur
+        les douze mois qui précèdent le dernier relevé (mois de 30 jours, comme `plan.py`), 14,7 mois restants."""
+        i = self.unites(releve_depart=1000)
+        s.mettre_en_service(i, None, {'date': '2026-01-01'})
+        self.relever(i, '2026-03-01', 2200)
+        suivi = s.suivi_unites(i)
+        self.assertEqual((suivi['consommees'], suivi['prevues'], suivi['moyenne'], suivi['mois_restants']),
+                         (1200, 10000, 600, Decimal('14.7')))
+        self.assertEqual((suivi['comptabilise'], suivi['base_restante']), (0, 12000000))
+        self.client.force_login(utilisateur('compta', COMPTA))
+        page = self.client.get(reverse('detail', args=['immobilisations', i.pk])).content.decode()
+        self.assertIn('Suivi des unités d\'œuvre', page)
+
+    def test_une_dotation_due_sur_les_releves_est_signalee_au_controle_de_gestion(self):
+        """Janvier et février relevés mais pas dotés : 1 320 000 F manquent au coût de revient le 15 mars."""
+        from gestion import services as gs
+        self.en_marche()
+        alerte = lambda: next((a['message'] for a in gs.alertes(date(2026, 3, 15)) if a['code'] == 'DOTATIONS'), '')  # noqa: E731
+        self.assertIn('1\u202f320\u202f000 FCFA de dotations', alerte())
+        s.comptabiliser_dotations(date(2026, 2, 1))
+        self.assertEqual(alerte(), '')
+
+    def test_la_moyenne_porte_sur_les_douze_mois_avant_le_dernier_releve(self):
+        """Départ 1 000 h au 01/01/2025, 1 100 h au 01/03/2025, 5 000 h au 01/09/2025, 8 300 h au 01/03/2026 : la
+        moyenne part du relevé du 01/03/2025, 360 jours avant le dernier — (8 300 − 1 100) ÷ 12 = 600 h par mois — et
+        il reste 2 700 h, soit 4,5 mois."""
+        i = self.unites(releve_depart=1000, date_acquisition=date(2025, 1, 1))
+        s.mettre_en_service(i, None, {'date': '2025-01-01'})
+        for jour, valeur in (('2025-03-01', 1100), ('2025-09-01', 5000), ('2026-03-01', 8300)):
+            self.relever(i, jour, valeur)
+        suivi = s.suivi_unites(i)
+        self.assertEqual((suivi['consommees'], suivi['moyenne'], suivi['mois_restants']), (7300, 600, Decimal('4.5')))
+
+    def test_depreciation_d_un_bien_en_unites_exige_ses_dotations_a_jour(self):
+        """Janvier relevé mais pas doté : une dépréciation au 15/02/2026 est refusée ; après la dotation de janvier, admise."""
+        i = self.en_marche()
+        d = DepreciationImmobilisation.objects.create(immobilisation=i, date=date(2026, 2, 15), sens='DOTATION',
+                                                      montant=100000, motif='Panne')
+        with self.assertRaisesMessage(ErreurMetier, 'restent à comptabiliser'):
+            s.valider_depreciation(d)
+        s.comptabiliser_dotations(date(2026, 1, 1))
+        self.assertIn('les prochaines dotations suivront les relevés du compteur', s.valider_depreciation(d))
+        d.refresh_from_db()
+        self.assertEqual(d.statut, 'VALIDEE')
