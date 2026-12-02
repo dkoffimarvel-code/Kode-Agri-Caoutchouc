@@ -10,8 +10,8 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from core import fne
-from core.models import (ZERO, Article, ErreurMetier, Parcelle, Tiers, Usine, comptabiliser, compte_tresorerie, entrepot,
-                         journaliser, lettrer, mouvement_tresorerie,
+from core.models import (ZERO, Article, ErreurMetier, Parcelle, Tiers, Usine, comptabiliser, compte_regle, compte_tresorerie,
+                         entrepot, journaliser, lettrer, mode_inventaire, mouvement_tresorerie,
                          mouvement)
 from .models import (Avance, CommandeAchatFDT, FactureAchatFDT, LignePrime, LigneRetenue, LotFDT, NatureRetenue,
                      OrdrePaiement, PrixApromac, ReceptionFDT, RecuperationAvance, TicketPesee, TypePrime)
@@ -239,6 +239,8 @@ def generer_receptions_factures(debut, fin, date_compta, user=None):
     bilan = {'receptions': 0, 'factures': []}
     par_tiers = {}
     fdt = Article.objects.get(code='FDT')
+    # Inventaire intermittent (M2-2) : l'achat et les primes vont au compte d'achat, le stock attend la régularisation.
+    achat = compte_regle('ACHAT_FDT', 'debit') if mode_inventaire('FDT') == 'INTERMITTENT' else None
     for c in commandes:
         lot = c.ticket.lot
         r = ReceptionFDT.objects.create(commande=c, date=c.date, lot=lot, poids=c.poids, valeur=c.montant)
@@ -247,7 +249,7 @@ def generer_receptions_factures(debut, fin, date_compta, user=None):
         # Réception : stock contre le compte d'attente « biens reçus non facturés » (§ 8.2.3 a).
         # Analytique : l'achat entre au centre de stock avec la zone de l'apporteur, le site et les kilos.
         comptabiliser('RECEPTION_FDT', c.date, f'Réception {r.numero} — {c.tiers.nom}', c.montant, c.tiers, r.numero,
-                      analytique_debit={'zone': c.tiers.zone, 'usine': lot.usine, 'article': fdt, 'quantite': c.poids})
+                      compte_debit=achat, analytique_debit={'zone': c.tiers.zone, 'usine': lot.usine, 'article': fdt, 'quantite': c.poids})
         c.ticket.statut = 'RECEPTIONNE'
         c.ticket.save()
         bilan['receptions'] += 1
@@ -304,7 +306,8 @@ def generer_receptions_factures(debut, fin, date_compta, user=None):
         f.save()
         lib = f'Décompte {f.numero} — {tiers.nom}'
         comptabiliser('FACTURE_FDT', date_compta, lib, livraisons, tiers, f.numero)      # solde l'attente
-        comptabiliser('PRIME_FDT', date_compta, f'Primes — {lib}', primes, tiers, f.numero, analytique_debit=primes_par_site)
+        comptabiliser('PRIME_FDT', date_compta, f'Primes — {lib}', primes, tiers, f.numero, compte_debit=achat,
+                      analytique_debit=primes_par_site)
         comptabiliser('RECUP_AVANCE', date_compta, f'Récupération d\'avance — {lib}', recup, tiers, f.numero)
         comptabiliser('RETENUE', date_compta, f'Retenue — {lib}', retenues, tiers, f.numero,
                       analytique_credit={'zone': tiers.zone})          # la retenue diminue le coût d'achat de la zone

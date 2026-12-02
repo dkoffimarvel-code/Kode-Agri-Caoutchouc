@@ -9,10 +9,10 @@ from django.db import transaction
 from django.db.models import Q, Sum
 from django.utils import timezone
 
-from core.models import (ZERO, CompteTresorerie, ErreurMetier, LigneEcriture, MouvementTresorerie, Tiers, axes_de,
-                         comptabiliser, compte_regle, ecrire, journal_regle, journaliser, lettrer, mouvement,
-                         mouvement_tresorerie, param, stock)
-from production.services import ventilation_par_grade
+from core.models import (ZERO, CompteTresorerie, ErreurMetier, LigneEcriture, MouvementStock, MouvementTresorerie, Tiers,
+                         axes_de, comptabiliser, comptabiliser_stock, compte_regle, ecrire, journal_regle, journaliser,
+                         lettrer, mode_inventaire, mouvement, mouvement_tresorerie, param)
+from production.services import sortir_colis, ventilation_par_grade
 from .models import (CENT, Avoir, EcheancePlan, EcheanceTresorerie, FactureClient, FactureFournisseur, ImputationAvoir,
                      LigneAvoir, LigneFacture, LigneFactureClient, LigneReleve, PlanPeriodique, ReleveBancaire, fin_de_mois)
 
@@ -282,20 +282,14 @@ def valider_facture_client(f, user=None, data=None):
     for l in lignes:
         if l.colis and not _vendable(l.colis, client):
             raise ErreurMetier(f'Le colis {l.colis.numero_serie} n\'est plus vendable à ce client : retirez-le de la facture.')
-    produits, cout, sortis = {}, ZERO, []
+    produits, a_sortir = {}, []
     for l in lignes:
         compte = l.compte or compte_regle('FACTURE_CLIENT', 'credit')
         # Analytique : chaque ligne garde son détail — grade et site du colis, kilos, hors taxes et TTC.
         axes = {'part': l.montant(), 'quantite': l.quantite, 'taux_tva': f.taux_tva}
         if l.colis:
-            colis, valeur = l.colis, stock(colis=l.colis)[1]
-            axes.update(grade=colis.article, usine=colis.of.usine)
-            mouvement(f.date, colis.article, colis.entrepot, -colis.poids, -valeur, f.numero,
-                      f'Vente locale — {client.nom}', colis=colis)
-            colis.expedie = True
-            colis.save()
-            cout += valeur
-            sortis.append((colis, valeur))
+            axes.update(grade=l.colis.article, usine=l.colis.of.usine)
+            a_sortir.append((l.colis, f'Vente locale — {client.nom}'))
         produits.setdefault(compte, []).append(axes)
     ht, tva = f.total_ht(), f.tva()
     ecrit = [(client.compte_tiers or compte_regle('FACTURE_CLIENT', 'debit'), client, ht + tva, 0)]
@@ -306,8 +300,7 @@ def valider_facture_client(f, user=None, data=None):
             raise ErreurMetier(f'La position fiscale « {position.libelle} » n\'a pas de compte de TVA collectée.')
         ecrit.append((position.compte_tva_collectee, None, 0, tva))
     ecrire(journal_regle('FACTURE_CLIENT'), f.date, f'Facture {f.numero} — {client.nom}', ecrit, f.numero, 'FACTURE_CLIENT')
-    comptabiliser('SORTIE_PF', f.date, f'Sortie de stock — {f.numero}', cout, piece=f.numero,
-                  analytique_debit=ventilation_par_grade(sortis), analytique_credit=ventilation_par_grade(sortis, -1))
+    sortir_colis(a_sortir, f.date, f.numero, f'Sortie de stock — {f.numero}')
     f.statut = 'VALIDEE'
     from core import fne
     fne.a_certifier(f)              # facture normalisée électronique
@@ -901,6 +894,11 @@ def _comptabiliser_avoir_local(a, f, lignes):
     client = f.client
     porteur = compte_porteur(f.numero, client, 'debit') or client.compte_tiers or compte_regle('FACTURE_CLIENT', 'debit')
     produits, retours = {}, []
+    # Mode du retour (M2-2) : en permanent, toujours le grand livre ; en intermittent, celui de la vente d'origine.
+    mode = mode_inventaire('PF')
+    if mode == 'INTERMITTENT':
+        vente = MouvementStock.objects.filter(reference=f.numero, colis__isnull=False, quantite__lt=0).first()
+        mode = vente.mode if vente else mode
     for l in lignes:
         lf = l.ligne_facture
         compte = lf.compte or compte_regle('FACTURE_CLIENT', 'credit')
@@ -911,12 +909,13 @@ def _comptabiliser_avoir_local(a, f, lignes):
             if a.nature in RETOURS:
                 valeur = _cout_vendu(f, colis)
                 mouvement(a.date, colis.article, colis.entrepot, colis.poids, valeur, a.numero, f'Retour client — {client.nom}',
-                          colis=colis)
+                          colis=colis, mode=mode)
                 colis.expedie = False
                 colis.save()
                 lf.retourne = True
                 lf.save(update_fields=['retourne'])
-                retours.append((colis, valeur))
+                if colis.of.type == 'PRODUCTION':          # un colis d'essai n'est jamais entré au stock comptable
+                    retours.append((colis, valeur))
         produits.setdefault(compte, []).append(axes)
     ht, tva = a.total_ht(), a.tva()
     ecrit = [(porteur, client, 0, ht + tva)]
@@ -930,8 +929,8 @@ def _comptabiliser_avoir_local(a, f, lignes):
            f.numero, 'FACTURE_CLIENT')
     if retours:
         cout = sum((v for _c, v in retours), ZERO)
-        comptabiliser('SORTIE_PF', a.date, f'Retour en stock — {a.numero}', -cout, piece=a.numero,
-                      analytique_debit=ventilation_par_grade(retours, -1), analytique_credit=ventilation_par_grade(retours))
+        comptabiliser_stock('SORTIE_PF', mode, a.date, f'Retour en stock — {a.numero}', -cout, piece=a.numero,
+                            analytique_debit=ventilation_par_grade(retours, -1), analytique_credit=ventilation_par_grade(retours))
 
 
 def _comptabiliser_avoir_export(a, f, lignes):

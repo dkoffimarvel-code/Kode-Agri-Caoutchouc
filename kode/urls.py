@@ -39,6 +39,7 @@ urlpatterns = [
     path('achats/comparatif/<int:pk>/', av.comparatif, name='comparatif'),
     path('achats/commande/<int:pk>/imprimer/', av.commande_imprimer, name='commande_imprimer'),
     path('achats/stocks/', av.etat_stocks, name='etat_stocks'),
+    path('achats/regularisation-stocks/', av.regularisation_stocks, name='regularisation_stocks'),
     path('compta/a-facturer/', cv.receptions_a_facturer, name='receptions_a_facturer'),
     path('compta/releve/', cv.import_releve, name='import_releve'),
     path('compta/releve/<int:pk>/<slug:operation>/', cv.releve_action, name='releve_action'),

@@ -7,7 +7,7 @@ planteur au conteneur embarqué et à sa traduction comptable :
 |---|---|
 | Données de référence | Tiers (planteurs, coopératives, clients, transitaires), parcelles géolocalisées, articles, entrepôts, souches de numérotation, centres de gestion, paramètres |
 | Module 1 — Planteurs et coopératives | Import des tickets de pesée (CSV / Excel), commandes, réceptions par lot, prix Apromac mensuel, avances et récupérations, primes, retenues, décomptes, ordres de paiement, lettrage, encours et risque crédit, traçabilité EUDR |
-| Module 2 — Achats et stock | Articles et catégories de frais généraux, centres de coûts, demandes d'achat, appels d'offres avec tableau comparatif, commandes, réceptions partielles et bons de réception de travaux, dossiers d'import avec ventilation des frais d'approche, transferts, bons de sortie magasin, inventaires, pièces jointes, inventaire permanent ou intermittent |
+| Module 2 — Achats et stock | Articles et catégories de frais généraux, centres de coûts, demandes d'achat, appels d'offres avec tableau comparatif, commandes, réceptions partielles et bons de réception de travaux, dossiers d'import avec ventilation des frais d'approche, transferts, bons de sortie magasin, inventaires, pièces jointes, inventaire permanent ou intermittent par famille (achats stockés, fond de tasse, produits finis) et régularisation des stocks |
 | Module 3 — Immobilisations | Catégories portant les règles par défaut (méthode, durée, comptes, compte analytique), fiche créée à la main ou par une ligne de facture fournisseur marquée immobilisable, immobilisations en cours, tableau d'amortissement linéaire ou dégressif sur toute la durée d'utilité, reprise d'un parc existant, comptabilisation mensuelle des dotations avec leur rattachement analytique, cession et mise au rebut (valeur nette comptable, plus ou moins-value, facture de cession), dépréciation et réévaluation, amortissement par unités d'œuvre sur le compteur d'une machine, fiche regroupant plusieurs factures, inventaire physique avec état des écarts, import en masse du parc existant, annulation d'une mise en service ou de dotations par demande approuvée, vue d'ensemble du parc et indicateurs |
 | Module 4 — Production et qualité | OF de mélange, de production et d'essai, paniers, colis sérialisés de 1 260 kg, consommation au DRC de référence et magasin « Écart DRC », laboratoire et classement TSR10 / TSR20 / OFFSPECS, déclassement, reconditionnement, clôture et coût de revient, contrôles qualité |
 | Module 5 — Logistique et vente | Contrats Spot / Long terme, sous-contrats, ordres de voyage et conteneurs, empotage, contrôle à libération, bon d'expédition, transfert au port, départ navire, contrats logistiques signés par la direction et commandes d'appel aux transporteurs et aux transitaires, DUS sur le prix de référence CAF du mois et parafiscalité au compte du transitaire, facture export, clôture documentaire |
@@ -241,6 +241,25 @@ service, dotations) sont créés avec ceux des commandes, la Direction seule. Le
 et leur tableau. Pour amortir un bien sur un compteur, reliez sa fiche machine au bien (module 10) et choisissez le
 compteur sur la fiche avant sa mise en service.
 
+À l'arrivée des corrections du module 2 sur l'inventaire, `initialiser` crée les paramètres `MODE_INVENTAIRE_FDT` et
+`MODE_INVENTAIRE_PF` (inventaire permanent), le compte 6021 « Achats de fond de tasse » et les règles de l'achat de fond
+de tasse en inventaire intermittent et de la régularisation des stocks. Les mouvements des achats stockés déjà saisis prennent le mode de
+`MODE_INVENTAIRE`, et les OF déjà clôturés reçoivent leur date de clôture. Ouvrez ensuite Achats et stock →
+Régularisation des stocks : en inventaire permanent, chaque compte de stock doit égaler sa valeur de référence. Un écart
+vient de l'historique saisi avant la mise à jour, et la famille ne change pas de mode tant qu'il demeure. Sur les
+produits finis (361), deux causes sont attendues :
+
+- **la vente de colis d'OF d'essai** : l'ancienne version créditait le 361 de leur valeur à la sortie, alors qu'ils n'y
+  étaient jamais entrés. L'écart compte la somme de ces sorties (écritures de vente ou d'expédition de ces colis) ;
+- **les colis vendus avant la clôture de leur OF** : l'ancienne version ne leur passait pas, à la clôture, le complément
+  entre leur valeur de sortie et leur coût complet. Ce complément est resté au 361 ; pour chaque OF concerné, c'est la
+  différence entre le coût complet de ces colis et leur valeur de sortie, et il vient en déduction de l'écart.
+
+Sans autre cause, l'écart affiché est la première somme moins la seconde. Un stock initial repris sans écriture est une
+autre cause possible, sur toute famille. L'écart s'analyse, puis se corrige par une écriture d'OD (Stock et
+comptabilité → Écritures comptables) au compte que retient la politique comptable : variation de stock de l'exercice,
+ou correction des exercices antérieurs.
+
 ```bash
 python manage.py test
 ```
@@ -371,8 +390,39 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
     passe par le contrôle de facture.
 - **Import** : la réception d'une commande étrangère est bloquée tant que son dossier d'import n'est pas validé,
   puisque c'est lui qui fixe le coût complet d'entrée en stock.
-- **Mode d'inventaire** : paramètre général `MODE_INVENTAIRE` (PERMANENT ou INTERMITTENT) ; il ne concerne que les
-  achats stockés, pas le fond de tasse ni les produits finis.
+- **Mode d'inventaire** (correction M2-2) : un mode par famille de stock, permanent ou intermittent — achats stockés
+  (`MODE_INVENTAIRE`), fond de tasse (`MODE_INVENTAIRE_FDT`), produits finis (`MODE_INVENTAIRE_PF`). Chaque mouvement de
+  stock garde le mode sous lequel il a été saisi.
+  - *Permanent* : chaque opération passe son écriture de stock — réception, primes et consommation du fond de tasse ;
+    entrée des colis à la clôture de l'OF, sortie à la vente ou à l'expédition, retour sur avoir. Le compte de stock
+    suit sa valeur de référence.
+  - *Intermittent* : la réception et les primes du fond de tasse vont au compte d'achat 6021 ; la consommation, l'entrée
+    et la sortie des produits finis ne passent pas d'écriture générale, seulement leurs lignes analytiques (activités,
+    grades, centre de stock). Le contrôle de gestion donne donc les mêmes chiffres dans les deux modes ; la valeur en
+    attente sur les centres de stock apparaît dans la réconciliation. Les achats stockés gardent leur fonctionnement
+    (RG-2.1) : en intermittent, la réception est passée en charge et le stock ne bouge qu'en analytique.
+  - *Valeur de référence* : la valeur des mouvements de stock de la famille à la date — compte par compte pour les
+    achats stockés (catégories stockables), le fond de tasse en stock, les colis des OF de production au coût complet
+    à partir de la clôture de leur OF. Les colis d'un OF d'essai n'y entrent pas et ne touchent jamais le compte de
+    stock.
+  - *Achats et stock → Régularisation des stocks* (Comptabilité, Administration) : par compte de stock, la valeur de
+    référence, le solde comptable, l'écart et l'état à la date choisie ; les catégories des achats stockés en
+    sous-lignes. « Régulariser » passe l'écart des familles en intermittent contre leur compte de variation (journal OD,
+    pièce REG-STK-AAAA-MM, au centre de stock) ; une régularisation ne dépasse pas aujourd'hui, ne peut précéder la
+    précédente sur le même compte et s'inscrit à l'historique avec son auteur. En permanent, un écart s'analyse et se
+    corrige par une écriture : il ne se régularise pas.
+  - *Changement de mode* : sur la même page, famille par famille ; la fiche du paramètre y mène et le paramètre ne se
+    modifie plus à la main. Le jour choisi suit la période verrouillée, ne dépasse pas aujourd'hui et n'est antérieur
+    ni à la dernière opération qui change la valeur de la famille, ni à la dernière écriture de ses comptes de stock. Ce
+    jour-là, les comptes de stock d'une famille en intermittent sont alignés sur leur valeur de référence ; une famille
+    en permanent doit déjà l'être (son écart s'analyse et se corrige par une écriture d'OD), sinon le changement est
+    refusé. Le changement est historisé.
+  - *Produits finis, corrections préalables* : l'OF garde sa date de clôture, qui ne peut précéder la déclaration de
+    son dernier colis. Un colis vendu avant la clôture est complété à son coût complet à la clôture ; un colis retourné
+    après la clôture revient au coût complet. Un retour suit le mode de la sortie qu'il annule.
+  - *Limites* : une opération saisie après un changement de mode suit le nouveau mode, quelle que soit sa date ; des
+    catégories qui partagent un compte de stock avec des comptes de variation différents se régularisent à la main
+    (la page l'indique et bloque le changement de mode tant que l'écart demeure).
 - **Comptes et journaux** : aucun numéro n'est écrit dans le code ; les valeurs livrées sont indicatives (§ 8.1.1) et se
   calent sur le plan SYSCOHADA de l'entreprise dans le menu Paramétrage :
   - *Comptes généraux* — renuméroter ou renommer un compte suffit, tout le reste suit ;
@@ -806,7 +856,7 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
 - **Transferts de stock** : entre deux sites, ils déplacent le stock d'un site à l'autre dans le journal analytique,
   sans écriture comptable.
 - **Résultat de gestion et résultat comptable** : ils diffèrent des charges en attente (indirectes non encore
-  réparties, achats stockés non consommés en inventaire intermittent) ; l'écran de clôture de gestion le détaille.
+  réparties, stocks en inventaire intermittent non régularisés) ; l'écran de clôture de gestion le détaille.
 - **Répartition** : les clés du mois sont les pourcentages des unités d'œuvre saisies ; chaque compte général de la
   charge indirecte est réparti séparément, à la fin du mois. La routine se relance à volonté ; corriger une charge
   déjà répartie relance sa répartition. Une charge indirecte se répartit sur des centres principaux, pas en cascade.

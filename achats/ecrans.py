@@ -363,3 +363,4 @@ class Inventaires(_Mouvement):
 
 
 page(G, 'État des stocks', 'etat_stocks', MAGASINIERS + [ACHATS, COMPTA, DG])
+page(G, 'Régularisation des stocks', 'regularisation_stocks', [COMPTA, ADMIN])

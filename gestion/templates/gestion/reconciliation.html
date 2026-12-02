@@ -6,7 +6,7 @@
 <div class="tableau"><table>
 <tr><td>Résultat comptable — charges et produits de la comptabilité générale</td><td class="num">{{ r.resultat_comptable|num }}</td></tr>
 <tr><td>+ Charges indirectes en attente de répartition{% if r.a_repartir %} — <a href="{% url 'gestion-repartition' %}?mois={{ f.annee|id }}-{{ f.mois|stringformat:'02d' }}">répartir</a>{% endif %}</td><td class="num">{{ r.a_repartir|num }}</td></tr>
-<tr><td>+ Achats stockés non consommés (inventaire intermittent)</td><td class="num">{{ r.stockes|num }}</td></tr>
+<tr><td>+ Stocks en inventaire intermittent non régularisés</td><td class="num">{{ r.stockes|num }}</td></tr>
 {% if r.sans_activite %}<tr><td>+ Autres écritures sans activité</td><td class="num">{{ r.sans_activite|num }}</td></tr>{% endif %}
 <tr><td>+ Écritures comptables non encore imputées ({{ r.nb_non_imputees }} ligne{{ r.nb_non_imputees|pluralize }})</td><td class="num">{% if r.non_imputees %}<span class="badge ko">{{ r.non_imputees|num }}</span>{% else %}0{% endif %}</td></tr>
 <tr class="total"><td>Résultat de gestion</td><td class="num">{{ r.resultat_gestion|num }}</td></tr>

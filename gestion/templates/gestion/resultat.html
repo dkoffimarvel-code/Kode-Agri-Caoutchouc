@@ -15,7 +15,7 @@
 <div class="tableau"><table>
 <tr><td>Résultat comptable (charges et produits de la comptabilité générale)</td><td class="num">{{ reconciliation.resultat_comptable|fcfa }}</td></tr>
 <tr><td>+ Charges indirectes en attente de répartition</td><td class="num">{{ reconciliation.a_repartir|fcfa }}</td></tr>
-<tr><td>+ Achats stockés non consommés (inventaire intermittent)</td><td class="num">{{ reconciliation.stockes|fcfa }}</td></tr>
+<tr><td>+ Stocks en inventaire intermittent non régularisés</td><td class="num">{{ reconciliation.stockes|fcfa }}</td></tr>
 <tr><td>+ Écritures comptables non encore imputées</td><td class="num">{{ reconciliation.non_imputees|fcfa }}</td></tr>
 <tr class="total"><td>Résultat de gestion (tous axes confondus)</td><td class="num">{{ reconciliation.resultat_gestion|fcfa }}</td></tr>
 {% if reconciliation.ecart %}<tr><td>Écart inexpliqué</td><td class="num"><span class="badge ko">{{ reconciliation.ecart|fcfa }}</span></td></tr>{% endif %}</table></div>

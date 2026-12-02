@@ -93,7 +93,8 @@ ARTICLES = [('FDT', 'Fond de tasse', 'MP', 'LOT'), ('TSR', 'TSR — en attente d
 COMPTES = [('321', 'Stock de fond de tasse'), ('322', 'Stock d\'intrants'), ('361', 'Stock de produits finis'),
            ('4011', 'Fournisseurs — planteurs et coopératives'), ('4081', 'Fournisseurs — factures non parvenues'),
            ('4091', 'Avances aux planteurs et coopératives'), ('4111', 'Clients'), ('521', 'Banque'),
-           ('5215', 'Mobile money'), ('571', 'Caisse'), ('6032', 'Variation des stocks de matières premières'),
+           ('5215', 'Mobile money'), ('571', 'Caisse'), ('6021', 'Achats de fond de tasse'),
+           ('6032', 'Variation des stocks de matières premières'),
            ('6181', 'Transports et frais sur ventes'), ('611', 'Transports sur achats'), ('7021', 'Ventes de produits finis — marché local'),
            ('7022', 'Ventes de produits finis — export'), ('4431', 'TVA facturée sur ventes'),
            ('331', 'Stock de matières consommables et pièces'), ('335', 'Stock d\'emballages'),
@@ -146,7 +147,7 @@ CATEGORIES_IMMOBILISATIONS = [  # code, libellé, durée, immobilisation, en cou
     ('BUREAU', 'Matériel de bureau et informatique', 3, '2441', None, '2844', '6813', 'ADMIN', '2944'),
 ]
 # Rubrique du compte de résultat de gestion de chaque compte de charge ou de produit (à défaut : frais administratifs).
-ACTIVITES_COMPTES = {'6032': 'ACHAT_FDT', '7078': 'ACHAT_FDT', '6033': 'USINAGE', '6041': 'USINAGE', '6042': 'USINAGE',
+ACTIVITES_COMPTES = {'6021': 'ACHAT_FDT', '6032': 'ACHAT_FDT', '7078': 'ACHAT_FDT', '6033': 'USINAGE', '6041': 'USINAGE', '6042': 'USINAGE',
                      '6043': 'USINAGE', '605': 'USINAGE', '624': 'USINAGE', '6813': 'USINAGE', '6914': 'USINAGE', '7914': 'USINAGE', '6181': 'MISE_A_FOB', '676': 'FRAIS_VENTE',
                      '776': 'FRAIS_VENTE', '7021': 'CA', '7022': 'CA', '736': 'STOCK_PF'}
 TYPES_MAINTENANCE = [  # code, libellé, famille, déclencheur, objet (§ 10.2)
@@ -182,10 +183,12 @@ CENTRES_REGLES = {('RECEPTION_FDT', 'debit'): 'STK-FDT', ('PRIME_FDT', 'debit'):
 REGLES = [  # événement, journal, compte débité, compte crédité — None : déterminé ailleurs (voir core.models.SCHEMAS)
     ('AVANCE', 'TRE', '4091', None), ('AVANCE_NATURE', 'OD', '4091', '322'),
     ('RECEPTION_FDT', 'ACH', '321', '4081'), ('FACTURE_FDT', 'ACH', '4081', '4011'), ('PRIME_FDT', 'ACH', '321', '4011'),
+    ('ACHAT_FDT', None, '6021', None),
     ('RECUP_AVANCE', 'ACH', '4011', '4091'), ('RETENUE', 'ACH', '4011', '7078'),
     ('REGLEMENT_VIREMENT', 'TRE', '4011', None), ('REGLEMENT_CHEQUE', 'TRE', '4011', None),
     ('REGLEMENT_CAISSE', 'TRE', '4011', None), ('REGLEMENT_MOBILE', 'TRE', '4011', None),
     ('RECEPTION_ACHAT', 'ACH', None, '4081'), ('SORTIE_MAGASIN', 'STK', None, None), ('ECART_INVENTAIRE', 'STK', None, None),
+    ('REGULARISATION_STOCK', 'OD', None, None),
     ('CONSO_FDT', 'STK', '6032', '321'), ('ENTREE_PF', 'STK', '361', '736'), ('SORTIE_PF', 'STK', '736', '361'),
     ('FACTURE_VENTE', 'VTE', '4111', '7022'), ('FACTURE_CLIENT', 'VTE', '4111', '7021'),
     ('ENCAISSEMENT_CLIENT', 'TRE', None, None), ('CHARGE_LOGISTIQUE', 'ACH', '6181', '4081'),
@@ -660,6 +663,10 @@ class Command(BaseCommand):
         pieces = CategorieArticle.objects.get(code='PIECES')
         pneu = Article.objects.create(code='PNEU-315', designation='Pneu 315/80 R22.5', categorie='FG', famille=pieces, unite='u')
         mouvement(jour(75), pneu, magasin, 8, 1440000, 'STOCK-INIT', 'Stock initial')
+        # En inventaire permanent, le compte de stock porte la valeur des mouvements : la reprise du stock initial y entre
+        # contre le compte d'attente de la reprise d'historique (M2-2, compte 331 aligné sur sa valeur de référence).
+        ecrire('OD', jour(75), 'Reprise du stock initial du magasin', [('331', None, 7290000, 0), ('4711', None, 0, 7290000)],
+               'STOCK-INIT')
         petro = Tiers.objects.create(type='FRAIS_GENERAUX', nom='Petro Ivoire', localite='Abidjan, Plateau')
         zones = {z.code: z for z in ZoneCollecte.objects.all()}
         ibrahim, awa, lassina = (Tiers.objects.get(type='SALARIE', nom=n) for n in ('Ibrahim Sanogo', 'Awa Koné', 'Lassina Ouattara'))

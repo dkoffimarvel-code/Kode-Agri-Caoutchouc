@@ -6,7 +6,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from core.models import (ZERO, Article, CentreCout, EcritureAnalytique, ErreurMetier, PieceJointe, comptabiliser,
-                         corriger_imputation, deverser, journaliser, mouvement, param, param_texte, periode_ouverte, stock)
+                         corriger_imputation, deverser, journaliser, mode_inventaire, mouvement, param, param_texte,
+                         periode_ouverte, stock)
 from .models import (GENERIQUE, CommandeAchat, DemandeAchat, DossierImport, LigneCommande, LigneInventaire, LigneOffre,
                      LigneReception, Offre, Reception, est_generique)
 from .signals import commande_creee, commande_validee, demande_approuvee, reception_validee
@@ -16,7 +17,7 @@ CENT = Decimal('0.01')
 
 def permanent():
     """Inventaire permanent : comptes de stock mouvementés à chaque opération. Sinon intermittent (RG-2.1)."""
-    return param_texte('MODE_INVENTAIRE').upper() != 'INTERMITTENT'
+    return mode_inventaire('ACHATS') == 'PERMANENT'
 
 
 def _site(centre, entrepot):
