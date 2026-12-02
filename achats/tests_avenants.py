@@ -693,6 +693,7 @@ class Relecture(Base):
         ap.approuver(self.annulation(imp), self.direction)
         l = imp.lignes.get()
         self.assertEqual((l.quantite, l.frais_ventiles), (4, 40000))
-        self.assertEqual(d.ventilation()[0][2], 40000)
+        # 40 % des frais restent sur la ligne ; coût complet : 4 × 100 USD × 605 + 40 000 F de frais.
+        self.assertEqual(d.ventilation()[0][1:], (D('40.00'), 40000, 282000))
         self.client.force_login(self.acheteur)
         self.assertContains(self.client.get(f'/e/dossiers-import/{d.pk}/'), 'la part des quantités annulées')
