@@ -501,8 +501,8 @@ class Relecture(Base):
         for demande, attendu in ((soumis, 403), (refusee, 403), (brouillon, 302)):
             l = demande.lignes.get(article=self.a)
             avant = l.quantite
-            url = f'/e/avenants-commande/{demande.pk}/lignes/lignes/{l.pk}/modifier/'
-            reponse = self.client.post(url, {'quantite': '3', 'prix_unitaire': '1000', 'centre_cout': l.centre_cout_id or ''})
+            donnees = {'quantite': '3', 'prix_unitaire': '1000', 'centre_cout': l.centre_cout_id or ''}
+            reponse = self.client.post(f'/e/avenants-commande/{demande.pk}/lignes/lignes/{l.pk}/modifier/', donnees)
             l.refresh_from_db()
             self.assertEqual((reponse.status_code, l.quantite), (attendu, 3 if attendu == 302 else avant),
                              f'{demande.nature} {demande.statut}')
