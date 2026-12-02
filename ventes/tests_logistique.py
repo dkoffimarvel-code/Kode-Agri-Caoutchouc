@@ -567,6 +567,17 @@ class MiseAJour(Demo):
         self.assertEqual(reprendre_anciens_tarifs(), [])
         self.assertFalse(ContratLogistique.objects.exists())
 
+    def test_un_ancien_tarif_nul_n_est_pas_repris(self):
+        """Un forfait laissé à zéro dans les anciens paramètres ne devient pas un tarif : un tarif est positif."""
+        ContratLogistique.objects.all().delete()
+        for cle, valeur in (('TARIF_VOYAGE_SIMPLE', '160000'), ('FORFAIT_FRANCHISE', '0')):
+            Parametre.objects.create(cle=cle, libelle=cle, valeur=valeur)
+        reprendre_anciens_tarifs()
+        transport = ContratLogistique.objects.get(prestataire=self.transporteur)
+        self.assertEqual(dict(transport.tarifs.values_list('prestation', 'prix_unitaire')),
+                         {'VOYAGE_SIMPLE': 160000, 'VOYAGE_BITRAIN': 250000, 'TRANSFERT_PORT': 75000,
+                          'HORS_FRANCHISE': 5000})
+
     def test_le_contrat_repris_court_un_an_jusqu_a_la_veille_du_meme_jour(self):
         from ventes.contrats import _veille_du_meme_jour_l_an_prochain as fin
         self.assertEqual(fin(date(2026, 12, 2)), date(2027, 12, 1))
