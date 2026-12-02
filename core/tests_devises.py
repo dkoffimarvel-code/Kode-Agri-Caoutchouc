@@ -4,16 +4,18 @@ from datetime import date
 from decimal import Decimal
 
 from django.contrib.auth.models import Group, User
+from django.contrib.messages import get_messages
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.template import Context, Template
 from django.test import TestCase
 
+from achats.models import CommandeAchat
 from core.ecrans import ADMIN
 from core.lettres import en_lettres
-from core.models import (Compte, CompteTresorerie, Devise, Societe, Tiers, arrondi, charger_devises, code_devise_societe,
-                         completer_referentiel, devise_societe, ecrire, en_devise_societe, est_locale, montant_affiche,
-                         parametres_en_cache)
+from core.models import (Compte, CompteTresorerie, Devise, Entrepot, Historique, Societe, Tiers, arrondi, charger_devises,
+                         code_devise_societe, completer_referentiel, devise_societe, ecrire, en_devise_societe, est_locale,
+                         montant_affiche, parametres_en_cache)
 
 D = Decimal
 
@@ -98,6 +100,30 @@ class DeviseDeLaSociete(TestCase):
         with self.assertRaises(ValidationError):
             societe.save()
         self.assertEqual(Societe.objects.get().devise_id, 'XOF')
+
+    def test_la_devise_ne_change_plus_des_qu_un_document_est_saisi(self):
+        """Une commande en XOF passerait en devise étrangère au cours 1, une commande en dollars garderait un cours
+        exprimé en XOF : le changement attend leur suppression (les tiers et les comptes de trésorerie, eux, suivent)."""
+        fournisseur = Tiers.objects.get(nom__startswith='Fournisseur à désigner')
+        en_francs, en_dollars = (CommandeAchat.objects.create(fournisseur=fournisseur, date=date(2026, 1, 5), devise=devise,
+                                                              taux_change=cours, entrepot=Entrepot.objects.get(code='PORT'))
+                                 for devise, cours in (('XOF', 1), ('USD', 605)))
+        message = ("Des documents sont déjà saisis : Commandes d'achat ({}). Ils sont évalués en XOF (cours, "
+                   "contre-valeurs, montants) : supprimez-les avant de changer la devise de tenue.")
+        societe = Societe.courante()
+        societe.devise_id = 'EUR'
+        with self.assertRaises(ValidationError) as e:
+            societe.full_clean()
+        self.assertEqual(e.exception.message_dict.get('devise'), [message.format(2)])
+        en_francs.delete()
+        with self.assertRaises(ValidationError) as e:
+            societe.save()
+        self.assertEqual(e.exception.message_dict.get('devise'), [message.format(1)])
+        fournisseur.refresh_from_db()
+        self.assertEqual((Societe.objects.get().devise_id, fournisseur.devise), ('XOF', 'XOF'))
+        en_dollars.delete()
+        passer_en('EUR')
+        self.assertEqual(Societe.objects.get().devise_id, 'EUR')
 
     def test_les_decimales_de_la_devise_de_tenue_se_figent(self):
         ouvrir_la_comptabilite()
@@ -205,6 +231,20 @@ class Ecrans(TestCase):
         societe, reponse = self.identite(devise='EUR')
         self.assertEqual(reponse.status_code, 302)
         self.assertEqual(Societe.objects.get().devise_id, 'XOF')
+
+    def test_le_changement_de_devise_nomme_ce_qui_l_a_suivie(self):
+        """Les comptes de trésorerie et les tiers de l'ancienne devise suivent la nouvelle ; l'écran et l'historique les
+        nomment, pour qu'un aller-retour se voie : au retour, le compte en dollars suit aussi."""
+        aller = ('Devise de tenue passée de XOF à USD. Passés en USD avec elle : comptes de trésorerie BQ-XOF, CAISSE, '
+                 'MOMO ; tiers Fournisseur à désigner (demande d\'achat).')
+        retour = ('Devise de tenue passée de USD à XOF. Passés en XOF avec elle : comptes de trésorerie BQ-USD, BQ-XOF, '
+                  'CAISSE, MOMO ; tiers Fournisseur à désigner (demande d\'achat).')
+        for devise, message in (('USD', aller), ('XOF', retour)):
+            societe, reponse = self.identite(devise=devise)
+            self.assertEqual(reponse.status_code, 302)
+            self.assertIn(message, [str(m) for m in get_messages(reponse.wsgi_request)])
+        self.assertEqual(list(Historique.objects.filter(action='Changement de devise').order_by('pk')
+                              .values_list('detail', flat=True)), [aller, retour])
 
     def test_les_devises_se_choisissent_dans_le_referentiel(self):
         from core.crud import SelectDevise

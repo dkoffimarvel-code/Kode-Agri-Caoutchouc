@@ -148,12 +148,20 @@ démonstration), ouvrez Paramétrage → Identité de l'entreprise et choisissez
   frais, missions, contrôle de gestion, immobilisations, maintenance, parc et documents imprimés. Les montants en devise
   (factures export, commandes et dépenses en devises) gardent leur devise et leur cours, en unités de la devise de tenue
   pour une unité de la devise étrangère ; leur « Contre-valeur (devise de la société) » est l'ancien montant en FCFA.
-- **Choix libre, puis verrou** : tant que la comptabilité n'a aucune écriture, la devise se change librement, et les
-  comptes de trésorerie et les tiers de l'ancienne devise la suivent (le compte bancaire créé par l'installation garde
-  son code, `BQ-XOF`, qui se renomme sur sa fiche). Dès la première écriture, le champ se fige et son aide le dit :
-  « La comptabilité est tenue en EUR depuis 05/01/2026 : la devise de tenue ne se change plus. » Changer de devise
-  après coup mélangerait deux devises dans les mêmes comptes ; les décimales de la devise de tenue se figent au même
-  moment.
+  Aucun cours n'est proposé d'office sur un sous-contrat : dans une société en francs CFA (XOF ou XAF), l'euro prend
+  sa parité fixe (655,957) ; toute autre devise étrangère se saisit avant la soumission, et la facture export la
+  réclame.
+- **Choisie avant tout document, puis verrouillée** : la devise se change tant que la comptabilité n'a aucune écriture
+  et qu'aucun document (commande, offre, facture, contrat de vente, dépense, business plan…) n'est saisi. Un document
+  déjà saisi, quelle que soit sa devise, garde des cours et des montants évalués dans l'ancienne : le changement est
+  alors refusé, documents comptés (« Des documents sont déjà saisis : Commandes d'achat (2)… »), jusqu'à leur
+  suppression. Les comptes de trésorerie et les tiers de l'ancienne devise suivent la nouvelle (le compte bancaire
+  créé par l'installation garde son code, `BQ-XOF`, qui se renomme sur sa fiche) ; le message de l'écran et
+  l'historique les nomment, si bien qu'un aller-retour se voit : de retour en XOF après un essai en USD, le compte en
+  dollars `BQ-USD` figure parmi ceux qui ont suivi, et se remet en USD sur sa fiche. Dès la première écriture, le
+  champ se fige et son aide le dit : « La comptabilité est tenue en EUR depuis 05/01/2026 : la devise de tenue ne se
+  change plus. » Changer de devise après coup mélangerait deux devises dans les mêmes comptes ; les décimales de la
+  devise de tenue se figent au même moment.
 - **Référentiel des devises** (Paramétrage → Devises, pour l'administration et la comptabilité) : treize devises
   courantes sont livrées — XOF, XAF, EUR, USD, GBP, CHF, CAD, JPY, CNY, GHS, NGN, MAD et ZAR —, chacune avec son
   symbole, ses décimales (0 pour XOF, XAF et JPY, 2 pour les autres) et ses noms en toutes lettres, qu'emploient les
@@ -176,8 +184,7 @@ python manage.py initialiser --demo
 - **Montants de paramétrage** : barèmes de paie (rubriques, impôt sur les salaires, plafonds), prix APROMAC et prix de
   référence CAF, taxe de service douanière, tarifs des contrats, seuils des alertes… sont exprimés dans la devise de
   tenue. Ceux que livre `initialiser` sont en francs CFA : une installation hors XOF saisit des barèmes adaptés avant le
-  premier usage. De même, le cours proposé par défaut sur un sous-contrat est la parité de l'euro en francs CFA
-  (655,957), à corriger à la saisie.
+  premier usage.
 - **FNE** : la plateforme de la DGI ne certifie que des montants en XOF. Hors XOF, toute transmission est refusée avec
   ce motif ; le document se certifie sur la plateforme, puis son numéro se saisit dans KODE.
 - **Rapports** : ils sont dans la devise de tenue seulement, sans présentation dans une seconde devise.

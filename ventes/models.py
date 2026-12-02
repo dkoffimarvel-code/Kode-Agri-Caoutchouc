@@ -8,8 +8,8 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Sum
 
-from core.models import (ZERO, Article, CertifiableFNE, Document, Specifications, Tiers, Usine, est_locale, param,
-                         valider_devise)
+from core.models import (FRANCS_CFA, PARITE_EURO, ZERO, Article, CertifiableFNE, Document, Specifications, Tiers, Usine,
+                         code_devise_societe, est_locale, param, valider_devise)
 
 EMBALLAGES = [('GPS5', 'Metal box GPS5'), ('MB5', 'Metal box MB5'), ('PALETTE', 'Palette en plastique'), ('VRAC', 'En vrac')]
 PAIEMENTS = [('PREFINANCEMENT', 'Préfinancement'), ('REMISE_DOC', 'Paiement contre remise documentaire')]
@@ -170,7 +170,9 @@ class SousContrat(Document):
     poids_declare = models.DecimalField('Poids déclaré (kg)', max_digits=14, decimal_places=2, null=True, blank=True,
                                         help_text='Poids déclaré à l\'export : base du DUS et de la parafiscalité.')
     taux_change = models.DecimalField('Cours (devise de la société pour 1 unité)', max_digits=18, decimal_places=8,
-                                      default=Decimal('655.957'))
+                                      null=True, blank=True,
+                                      help_text='À saisir avant la soumission quand le contrat n\'est pas dans la devise '
+                                                'de la société ; l\'euro prend d\'office sa parité fixe en francs CFA.')
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
     scinde_de = models.ForeignKey('self', null=True, blank=True, on_delete=models.SET_NULL, related_name='scissions',
                                   editable=False, verbose_name='Scindé de')
@@ -186,13 +188,27 @@ class SousContrat(Document):
         ordering = ['-date', '-id']
 
     def save(self, *args, **kwargs):
-        if self.pk and est_locale(self.devise()):
-            self.taux_change = 1                    # un sous-contrat dans la devise de la société est toujours au cours 1
+        if self.pk:                                 # la devise vient des lignes, enregistrées après le sous-contrat
+            self.completer_cours()
         super().save(*args, **kwargs)
+
+    def completer_cours(self):
+        """Le cours que la devise impose : 1 dans la devise de la société, la parité fixe de l'euro dans une société en
+        francs CFA. Rend le message à afficher quand le cours reste à saisir, une chaîne vide sinon."""
+        devise = self.devise()
+        if est_locale(devise):
+            self.taux_change = 1                    # un sous-contrat dans la devise de la société est toujours au cours 1
+        elif self.taux_change is None and devise == 'EUR' and code_devise_societe() in FRANCS_CFA:
+            self.taux_change = PARITE_EURO
+        if devise and self.taux_change is None:
+            return f'Indiquez le cours du sous-contrat : unités de {code_devise_societe()} pour 1 {devise}.'
+        return ''
 
     def clean(self):
         if self.bmc and not self.date_booking:
             raise ValidationError('Le BMC est daté du lendemain de la validation du booking : saisissez la date du booking.')
+        if self.pk and self.statut != 'BROUILLON' and (manque := self.completer_cours()):
+            raise ValidationError({'taux_change': manque})   # le planning et la facture convertissent à ce cours
 
     def date_embarquement(self):
         return self.date_embarquement_maj or self.date_embarquement_prevue

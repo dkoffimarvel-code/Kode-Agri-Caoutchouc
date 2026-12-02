@@ -66,6 +66,8 @@ def soumettre_sous_contrat(sc, user=None, data=None):
         raise ErreurMetier('Renseignez l\'armateur.')
     if not sc.transitaire_id:
         raise ErreurMetier('Renseignez le transitaire : il reçoit les frais de transit, le DUS et la parafiscalité.')
+    if manque := sc.completer_cours():
+        raise ErreurMetier(manque)
     sc.statut = 'SOUMIS'
     sc.save()
 
@@ -439,6 +441,8 @@ def scinder_sous_contrat(sc, user=None, data=None):
 def facturer_sous_contrat(sc, user=None, data=None):
     if sc.statut != 'EXPEDIE':
         raise ErreurMetier('La facture est établie après l\'expédition du sous-contrat.')
+    if manque := sc.completer_cours():
+        raise ErreurMetier(manque)
     poids = sc.poids_charge()
     prix_tonne = sc.montant() / sc.quantite() * 1000
     montant = (poids / 1000 * prix_tonne).quantize(CENT)

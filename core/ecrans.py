@@ -1,5 +1,6 @@
 """Écrans du socle : paramétrage, stock, comptabilité."""
 from .crud import Action, Lignes, Ressource, a_role, enregistrer, page
+from django.contrib import messages
 from django.db.models import Case, IntegerField, Value, When
 
 from .models import (CLES_MODES_INVENTAIRE, SANS_JOURNAL, SCHEMAS, Article, Campagne, CategorieArticle, CentreCout,
@@ -392,6 +393,10 @@ class Identite(Ressource):
         if verrou and 'devise' in form.fields:
             form.fields['devise'].disabled = True
             form.fields['devise'].help_text = verrou
+
+    def apres_enregistrement(self, obj, request):
+        if getattr(obj, 'suivi', ''):                     # la devise de tenue a changé : ce qui l'a suivie
+            messages.info(request, obj.suivi)
 
 
 @enregistrer

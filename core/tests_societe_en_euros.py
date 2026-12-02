@@ -289,6 +289,18 @@ class Ventes(TestCase):
         for texte in (f'Contre-valeur : {nombre(attendu)} € au taux de 0,92345678', 'dollars US'):
             self.assertIn(texte, impression)
 
+    def test_un_sous_contrat_en_dollars_exige_son_cours(self):
+        """Aucun cours n'est proposé d'office (la parité du franc CFA n'a pas de sens en euros) : hors de la devise de la
+        société, le cours se saisit, et la facture le réclame plutôt que de convertir au hasard."""
+        self.assertNotRegex(self.page('/e/sous-contrats/nouveau/'), r'655[.,]957')
+        sc = SousContrat.objects.get()
+        ContratVente.objects.filter(lignes_sous_contrat__sous_contrat=sc).update(devise='USD')
+        SousContrat.objects.filter(pk=sc.pk).update(statut='EXPEDIE', taux_change=None)
+        sc.refresh_from_db()
+        with self.assertRaisesMessage(ErreurMetier, 'Indiquez le cours du sous-contrat : unités de EUR pour 1 USD.'):
+            vs.facturer_sous_contrat(sc, data={'date': '2026-03-31'})
+        self.assertFalse(FactureVente.objects.filter(sous_contrat=sc).exists())
+
     def test_parafiscalite_au_centime(self):
         Parametre.objects.filter(cle='PARAFISCALITE_KG').update(valeur='0.0335')
         sc = SousContrat.objects.get()

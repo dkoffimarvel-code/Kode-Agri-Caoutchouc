@@ -601,7 +601,8 @@ class Command(BaseCommand):
             navire='MSC ADELAIDE', armateur=Armateur.objects.get(nom='MSC'), numero_voyage='AZ648R', booking='MSCU7741205',
             date_booking=jour(11), pays_destination='Allemagne', date_embarquement_prevue=auj + timedelta(days=18),
             banque_domiciliation='SGCI', transitaire=transitaire, shipper='KODE Caoutchouc SA, Abidjan',
-            consignee='Continental Reifen GmbH, Hanovre', notify='Continental Reifen GmbH — logistics', phyto=True)
+            consignee='Continental Reifen GmbH, Hanovre', notify='Continental Reifen GmbH — logistics', phyto=True,
+            taux_change=cours_demo(contrat.devise))
         LigneSousContrat.objects.create(sous_contrat=sc, contrat=contrat, quantite=20160)
         vs.soumettre_sous_contrat(sc, admin)
         vs.valider_sous_contrat(sc, admin)

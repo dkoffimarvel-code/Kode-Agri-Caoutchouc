@@ -595,6 +595,8 @@ DEVISES_COURANTES = [
     ('MAD', 'Dirham marocain', 'DH', 2, 'dirham', 'dirhams', 'centime', 'centimes', 'de'),
     ('ZAR', 'Rand', 'R', 2, 'rand', 'rands', 'cent', 'cents', 'de'),
 ]
+FRANCS_CFA = ('XOF', 'XAF')
+PARITE_EURO = Decimal('655.957')               # francs CFA pour 1 euro : parité fixe des deux zones
 
 
 class Devise(models.Model):
@@ -715,15 +717,21 @@ def charger_devises():
                for v in DEVISES_COURANTES)
 
 
-def completer_referentiel():
-    """Ajoute au référentiel chaque code déjà employé par un champ texte « devise » d'un modèle (libellé, symbole et
-    unités égaux au code, deux décimales) ; rend les codes ajoutés, triés."""
+def _modeles_a_devise():
+    """Les modèles qui portent un code de devise dans un champ texte « devise » (hors modèles mandataires)."""
     from django.apps import apps
-    employes = set()
     for modele in apps.get_models():
         champ = next((f for f in modele._meta.concrete_fields if f.name == 'devise'), None)
         if isinstance(champ, models.CharField) and not modele._meta.proxy:
-            employes.update(modele._default_manager.order_by().values_list('devise', flat=True).distinct())
+            yield modele
+
+
+def completer_referentiel():
+    """Ajoute au référentiel chaque code déjà employé par un champ texte « devise » d'un modèle (libellé, symbole et
+    unités égaux au code, deux décimales) ; rend les codes ajoutés, triés."""
+    employes = set()
+    for modele in _modeles_a_devise():
+        employes.update(modele._default_manager.order_by().values_list('devise', flat=True).distinct())
     nouveaux = sorted(c for c in employes - set(Devise.objects.values_list('code', flat=True)) if c)
     for code in nouveaux:
         Devise.objects.create(code=code, libelle=code, symbole=code, decimales=2, unite=code, unites=code)
@@ -2016,7 +2024,8 @@ class Societe(models.Model):
                                     help_text='Vide : composées à partir de l\'identité ci-dessus.')
     devise = models.ForeignKey(Devise, on_delete=models.PROTECT, to_field='code', default='XOF',
                                verbose_name='Devise de tenue de la comptabilité',
-                               help_text='Se choisit librement tant que la comptabilité n\'a aucune écriture.')
+                               help_text='Se choisit tant que la comptabilité n\'a aucune écriture et qu\'aucun '
+                                         'document n\'est saisi.')
 
     class Meta:
         verbose_name = 'Identité de l\'entreprise'
@@ -2041,10 +2050,11 @@ class Societe(models.Model):
         return f'La comptabilité est tenue en {code} depuis {premiere:%d/%m/%Y} : la devise de tenue ne se change plus.'
 
     def _controler_devise(self):
-        """La devise enregistrée ; un changement est refusé dès que la comptabilité a une écriture."""
+        """La devise enregistrée ; un changement est refusé dès que la comptabilité a une écriture, et tant que des
+        documents sont saisis."""
         ancienne = self._devise_enregistree()
         if ancienne and ancienne != self.devise_id:
-            verrou = self.verrou_devise()
+            verrou = self.verrou_devise() or _documents_saisis(ancienne)
             if verrou:
                 raise ValidationError({'devise': verrou})
         return ancienne
@@ -2054,13 +2064,24 @@ class Societe(models.Model):
         self._controler_devise()
 
     def save(self, *args, **kwargs):
-        """Un changement libre de la devise de tenue fait suivre les comptes de trésorerie et les tiers de l'ancienne."""
+        """Un changement libre de la devise de tenue fait suivre les comptes de trésorerie et les tiers de l'ancienne ;
+        `suivi` les nomme, pour l'historique et le message de l'écran : un aller-retour entre deux devises se voit."""
+        self.suivi = ''
         with transaction.atomic():
             ancienne = self._controler_devise()
             super().save(*args, **kwargs)
             if ancienne and ancienne != self.devise_id:
-                CompteTresorerie.objects.filter(devise=ancienne).update(devise=self.devise_id)
-                Tiers.objects.filter(devise=ancienne).update(devise=self.devise_id)
+                comptes = CompteTresorerie.objects.filter(devise=ancienne)
+                tiers = Tiers.objects.filter(devise=ancienne)
+                suivis = [f'{libelle} {_enumeration(noms)}' for libelle, noms in (
+                    ('comptes de trésorerie', comptes.order_by('code').values_list('code', flat=True)),
+                    ('tiers', tiers.order_by('nom').values_list('nom', flat=True))) if noms]
+                self.suivi = f'Devise de tenue passée de {ancienne} à {self.devise_id}. ' + (
+                    f'Passés en {self.devise_id} avec elle : {" ; ".join(suivis)}.' if suivis else
+                    f'Aucun compte de trésorerie ni tiers n\'était en {ancienne}.')
+                comptes.update(devise=self.devise_id)
+                tiers.update(devise=self.devise_id)
+                journaliser(None, self, 'Changement de devise', self.suivi)
         vider_cache_parametres()
 
     def nom(self):
@@ -2086,6 +2107,25 @@ class Societe(models.Model):
     def logo_data_uri(self):
         """Le logo incorporé à la page imprimée : aucune configuration du serveur de fichiers n\'est nécessaire."""
         return _data_uri(self.logo)
+
+
+def _documents_saisis(ancienne):
+    """Le motif du refus d'un changement de devise de tenue tant que des documents sont saisis, quelle que soit leur
+    devise : cours, contre-valeurs et montants y sont évalués dans l'ancienne (un document dans l'ancienne passerait en
+    devise étrangère au cours 1). Les tiers et les comptes de trésorerie, eux, suivent la nouvelle devise."""
+    nombres = [f'{modele._meta.verbose_name_plural} ({n})' for modele in _modeles_a_devise()
+               if modele not in (Tiers, CompteTresorerie) and (n := modele._default_manager.count())]
+    if not nombres:
+        return ''
+    return (f'Des documents sont déjà saisis : {", ".join(nombres)}. Ils sont évalués en {ancienne} (cours, '
+            f'contre-valeurs, montants) : supprimez-les avant de changer la devise de tenue.')
+
+
+def _enumeration(noms, limite=10):
+    """Les noms séparés par des virgules ; au-delà de `limite`, le nombre des autres."""
+    noms = list(noms)
+    autres = len(noms) - limite
+    return ', '.join(noms[:limite]) + (f' et {autres} autre{"s" if autres > 1 else ""}' if autres > 0 else '')
 
 
 def _data_uri(fichier):

@@ -25,8 +25,8 @@ from production.models import Colis
 from ventes import services as vs
 from ventes.contrats import ANCIENS_TARIFS, clore_contrat, reprendre_anciens_tarifs, signer_contrat, tarif
 from ventes.frais import A_COMPLETER, SAISI, Frais, commander_frais
-from ventes.models import (ChargeLogistique, ContratLogistique, Conteneur, EquivalentConteneur, FraisSupplementaire,
-                           LigneSousContrat, OrdreVoyage, PrixReferenceCAF, SousContrat, TarifLogistique)
+from ventes.models import (ChargeLogistique, ContratLogistique, ContratVente, Conteneur, EquivalentConteneur,
+                           FraisSupplementaire, LigneSousContrat, OrdreVoyage, PrixReferenceCAF, SousContrat, TarifLogistique)
 from ventes.services import generer_dus, generer_parafiscalite, scinder_sous_contrat, soumettre_sous_contrat
 
 class Contrats(TestCase):
@@ -641,3 +641,44 @@ class Doublons(Demo):
         reponse = self.client.post(ajout, {'lignes-contrat': contrat.pk, 'lignes-quantite': '500'}, follow=True)
         self.assertContains(reponse, 'existe déjà')
         self.assertEqual(brouillon.lignes.count(), 1)
+
+
+class CoursDuSousContrat(Demo):
+    """Le cours d'un sous-contrat ne se propose plus d'office : dans une société en francs CFA, l'euro prend sa parité
+    fixe ; toute autre devise étrangère se saisit avant la soumission, et ne s'efface plus ensuite."""
+
+    def brouillon(self, devise):
+        contrat = self.sc.lignes.first().contrat
+        ContratVente.objects.filter(pk=contrat.pk).update(devise=devise)
+        brouillon = SousContrat.objects.create(date=self.j, usine=self.sc.usine, grade=self.sc.grade, armateur=self.sc.armateur,
+                                               transitaire=self.transitaire,
+                                               date_embarquement_prevue=self.sc.date_embarquement_prevue)
+        LigneSousContrat.objects.create(sous_contrat=brouillon, contrat=contrat, quantite=1000)
+        return brouillon
+
+    def test_l_euro_prend_sa_parite_fixe_a_la_soumission(self):
+        brouillon = self.brouillon('EUR')
+        self.assertIsNone(brouillon.taux_change)
+        soumettre_sous_contrat(brouillon, self.logistique)
+        brouillon.refresh_from_db()
+        self.assertEqual((brouillon.statut, brouillon.taux_change), ('SOUMIS', D('655.957')))
+
+    def test_une_autre_devise_exige_son_cours_avant_la_soumission(self):
+        brouillon = self.brouillon('USD')
+        with self.assertRaisesMessage(ErreurMetier, 'Indiquez le cours du sous-contrat : unités de XOF pour 1 USD.'):
+            soumettre_sous_contrat(brouillon, self.logistique)
+        brouillon.refresh_from_db()
+        self.assertEqual((brouillon.statut, brouillon.taux_change), ('BROUILLON', None))
+        brouillon.taux_change = D('605')
+        brouillon.save()
+        soumettre_sous_contrat(brouillon, self.logistique)
+        brouillon.refresh_from_db()
+        self.assertEqual((brouillon.statut, brouillon.taux_change), ('SOUMIS', D('605')))
+
+    def test_le_cours_d_un_sous_contrat_valide_ne_s_efface_pas(self):
+        ContratVente.objects.filter(lignes_sous_contrat__sous_contrat=self.sc).update(devise='USD')
+        self.sc.taux_change = None
+        with self.assertRaises(ValidationError) as e:
+            self.sc.full_clean()
+        self.assertEqual(e.exception.message_dict, {'taux_change': ['Indiquez le cours du sous-contrat : unités de XOF '
+                                                                    'pour 1 USD.']})

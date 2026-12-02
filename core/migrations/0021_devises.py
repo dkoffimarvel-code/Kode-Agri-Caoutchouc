@@ -192,7 +192,7 @@ class Migration(migrations.Migration):
             name="devise",
             field=models.ForeignKey(
                 default="XOF",
-                help_text="Se choisit librement tant que la comptabilité n'a aucune écriture.",
+                help_text="Se choisit tant que la comptabilité n'a aucune écriture et qu'aucun document n'est saisi.",
                 on_delete=django.db.models.deletion.PROTECT,
                 to="core.devise",
                 to_field="code",
