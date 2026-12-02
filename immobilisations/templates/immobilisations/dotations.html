@@ -11,6 +11,10 @@
 <td class="num">{{ l.echeances }}</td><td class="num">{{ l.montant|fcfa }}</td></tr>
 {% empty %}<tr><td colspan="6" class="vide">Aucune dotation à comptabiliser jusqu'à ce mois.</td></tr>{% endfor %}
 {% if apercu %}<tfoot><tr><td colspan="5">Total — débit = crédit</td><td class="num">{{ total|fcfa }}</td></tr></tfoot>{% endif %}</table></div>
+{% if manquants %}<h2>Relevé manquant</h2>
+<p class="note">Ces biens s'amortissent par unités d'œuvre : sans relevé de leur compteur dans le mois, leur dotation attend le relevé suivant, qui portera les unités de la période.</p>
+<div class="tableau"><table><thead><tr><th>Immobilisation</th><th>Compteur</th><th>Fiche à relever</th></tr></thead>
+{% for i in manquants %}<tr><td>{% lien i %}</td><td>{{ i.compteur.get_type_display }}</td><td><a href="{% url 'detail' 'equipements' i.compteur.equipement_id %}">{{ i.compteur.equipement }}</a></td></tr>{% endfor %}</table></div>{% endif %}
 {% if a_venir %}<p class="note">Mois à venir : ces dotations sont prévues au tableau d'amortissement ; elles se comptabiliseront à leur échéance.</p>
 {% elif apercu %}<p class="note">Une échéance en retard est comptabilisée à sa propre date ; si sa période est verrouillée, elle passe sur le mois de la routine.</p>{% endif %}
 {% for piece in pieces %}<h2>Pièce {% lien piece.ecriture %} — journal {{ piece.ecriture.journal.code }}, du {{ piece.ecriture.date|date:'d/m/Y' }}

@@ -44,7 +44,8 @@ class Factures(_Compta):
         Lignes('Lignes rapprochées', 'lignes',
                ('origine', 'libelle', 'quantite_attendue', 'prix_attendu', 'quantite', 'prix_unitaire', 'montant', 'attendu',
                 'ecart', 'hors_tolerance', 'categorie_immobilisation', 'immobilisation'),
-               champs=['libelle', 'compte', 'centre_cout', 'categorie_immobilisation', 'quantite', 'prix_unitaire'],
+               champs=['libelle', 'compte', 'centre_cout', 'categorie_immobilisation', 'immobilisation', 'quantite',
+                       'prix_unitaire'],
                editable=lambda f: f.statut == 'BROUILLON'),
         Lignes('Règlements', 'reglements', ('numero', 'date', 'compte_tresorerie', 'mode', 'montant', 'ecart_change', 'statut')),
     ]
@@ -63,6 +64,11 @@ class Factures(_Compta):
         if 'fournisseur' in form.fields:               # le générique des demandes d'achat ne reçoit pas de facture (M2-3)
             form.fields['fournisseur'].queryset = form.fields['fournisseur'].queryset.exclude(
                 pk=getattr(fournisseur_generique(), 'pk', None))
+
+    def formulaire_ligne(self, lignes, form, request, obj):
+        if 'immobilisation' in form.fields:            # une fiche ni cédée ni au rebut (§ 5.3.5)
+            form.fields['immobilisation'].queryset = form.fields['immobilisation'].queryset.exclude(
+                statut__in=('CEDEE', 'REBUT'))
 
     def autorise(self, action, obj, user):
         """RG-10.3 — l'écart d'une facture de maintenance ne s'accepte qu'au responsable maintenance, depuis son suivi."""

@@ -1,0 +1,17 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Importer le parc existant{% endblock %}
+{% block contenu %}
+<div class="entete"><div><h1>Importer le parc existant</h1><p class="sous-titre">Reprise en masse des immobilisations : une ligne par bien. Un bien en service est créé avec son tableau d'amortissement, sans écriture — sa valeur et ses amortissements arrivent avec la balance d'ouverture.</p></div>
+<div class="actions"><a class="btn" href="{% url 'immobilisations-import-modele' %}">Télécharger le modèle</a><a class="btn" href="{% url 'immobilisations-parc' %}">Parc des immobilisations</a></div></div>
+<form class="carte" method="post" enctype="multipart/form-data">{% csrf_token %}<h2>Importer un fichier</h2>
+<div class="filtres"><input type="file" name="fichier" accept=".xlsx,.csv" required><button class="btn primaire">Importer</button></div>
+<p class="note">Le modèle rempli, en .xlsx ou en .csv séparé par des points-virgules. Colonnes, dans cet ordre : {{ colonnes|join:', ' }}. À la moindre erreur, rien n'est importé.</p></form>
+{% if erreurs %}<div class="carte"><h2>Rien n'a été importé — {{ erreurs|length }} erreur{{ erreurs|length|pluralize }} à corriger</h2>
+<ul>{% for e in erreurs %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+<h2>Imports passés</h2>
+<p class="note">Un import se supprime, avec ses biens, tant qu'aucun d'eux n'a de dotation comptabilisée ni d'autre événement ; les fiches machines et les véhicules reliés restent, déliés.</p>
+<div class="tableau"><table><thead><tr><th>Référence</th><th>Importé le</th><th>Fichier</th><th>Par</th><th class="num">Biens</th><th class="num">Dont en service</th><th></th></tr></thead>
+{% for imp in imports %}<tr><td>{{ imp.reference }}</td><td>{{ imp.date|date:'d/m/Y H:i' }}</td><td>{{ imp.fichier }}</td><td>{{ imp.utilisateur|default:'—' }}</td>
+<td class="num">{{ imp.biens }}</td><td class="num">{{ imp.en_service }}</td>
+<td><form method="post" action="{% url 'immobilisations-import-supprimer' imp.pk %}" onsubmit="return confirm('Supprimer {{ imp.reference }} et ses biens ?')">{% csrf_token %}<button class="btn danger">Supprimer</button></form></td></tr>
+{% empty %}<tr><td colspan="7" class="vide">Aucun import du parc pour l'instant.</td></tr>{% endfor %}</table></div>
+{% endblock %}

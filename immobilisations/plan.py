@@ -25,9 +25,21 @@ def _jour(d):
     return d.year * 360 + (d.month - 1) * 30 + min(d.day, 30)
 
 
+def jours_360(debut, fin):
+    """Jours écoulés entre deux dates, en mois de 30 jours."""
+    return _jour(fin) - _jour(debut)
+
+
 def _quantieme(d):
     """Jour du mois d'une sortie, de 1 à 30 : le dernier jour du mois vaut le mois entier."""
     return 30 if d == fin_de_mois(d.year, d.month) else min(d.day, 30)
+
+
+def prorata(montant, sortie, debut=None):
+    """Part d'une dotation mensuelle courue jusqu'à la date de sortie, en mois de 30 jours. `debut`, s'il tombe dans le
+    mois de la sortie, est le premier jour que la dotation couvre (mise en service ou reprise en linéaire)."""
+    premier = min(debut.day, 30) if debut and (debut.year, debut.month) == (sortie.year, sortie.month) else 1
+    return (Decimal(montant) * (_quantieme(sortie) - premier + 1) / (31 - premier)).quantize(UN, rounding=ROUND_HALF_UP)
 
 
 def _lineaire(reste, jours, debut, arret=None):

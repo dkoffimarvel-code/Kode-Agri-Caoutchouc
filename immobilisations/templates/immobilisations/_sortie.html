@@ -1,10 +1,11 @@
 {% load kode %}<div class="carte"><h2>{% if objet.statut == 'VALIDEE' %}Valeurs de la sortie{% else %}Aperçu avant validation{% endif %}</h2>
 <table>
-<tr><td>Valeur d'origine</td><td class="num">{{ objet.immobilisation.valeur|fcfa }}</td></tr>
+<tr><td>Valeur brute</td><td class="num">{{ apercu.brute|fcfa }}</td></tr>
 {% if apercu.complement %}<tr><td>Dotation complémentaire jusqu'au {{ objet.date|date:'d/m/Y' }}</td><td class="num">{{ apercu.complement|fcfa }}</td></tr>{% endif %}
 <tr><td>Amortissements cumulés à la sortie</td><td class="num">{{ apercu.amortissements|fcfa }}</td></tr>
+{% if apercu.depreciation %}<tr><td>Dépréciation soldée</td><td class="num">{{ apercu.depreciation|fcfa }}</td></tr>{% endif %}
 <tr class="total"><td>Valeur nette comptable</td><td class="num">{{ apercu.vnc|fcfa }}</td></tr>
 <tr><td>Prix de cession hors taxes</td><td class="num">{{ objet.prix_cession|fcfa }}</td></tr>
 <tr class="fort"><td>{% if apercu.resultat >= 0 %}Plus-value{% else %}Moins-value{% endif %} de cession</td><td class="num {% if apercu.resultat >= 0 %}favorable{% else %}defavorable{% endif %}">{{ apercu.resultat|fcfa }}</td></tr>
 </table>
-{% if objet.statut != 'VALIDEE' %}<p class="note">À la validation : dotation complémentaire arrêtée à la date de sortie, sortie de la valeur d'origine contre l'amortissement cumulé et la valeur nette, facture du prix de cession à l'acquéreur avec sa TVA.</p>{% endif %}</div>
+{% if objet.statut != 'VALIDEE' %}<p class="note">À la validation : dotation complémentaire arrêtée à la date de sortie ; la valeur brute quitte le compte d'immobilisation contre les amortissements cumulés, la dépréciation soldée s'il y en a une et la valeur nette comptable ; facture du prix de cession à l'acquéreur avec sa TVA.</p>{% endif %}</div>

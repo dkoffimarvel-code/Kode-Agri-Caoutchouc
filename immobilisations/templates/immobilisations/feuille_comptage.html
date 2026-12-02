@@ -1,0 +1,14 @@
+{% extends 'impression.html' %}{% block titre %}Feuille de comptage {{ inv.numero }}{% endblock %}
+{% block reference %}<b>Feuille de comptage</b><br>Inventaire {{ inv.numero }}<br>{{ inv.date|date:'d/m/Y' }}{% endblock %}
+{% block contenu %}<style>.comptage td{height:26px}</style>
+<p>Site : <b>{{ inv.usine|default:'tous les sites' }}</b> — responsable du comptage : <b>{{ inv.responsable.get_full_name|default:inv.responsable.username }}</b></p>
+<p class="note">Trouvé : oui ou non. Localisation constatée : à remplir si le bien n'est pas à sa localisation attendue. État : bon, usagé ou hors service.</p>
+{% for section in sections %}<h3>{% if section.site %}{{ section.site }} — {% endif %}{{ section.localisation|default:'Localisation non renseignée' }}</h3>
+<table class="comptage"><thead><tr><th>N°</th><th>Désignation</th><th>N° de série</th><th>Trouvé</th><th>Localisation constatée</th><th>État</th><th>Observation</th></tr></thead>
+{% for l in section.lignes %}<tr><td>{{ l.immobilisation.numero }}</td><td>{{ l.designation }}</td><td>{{ l.immobilisation.numero_serie }}</td><td></td><td></td><td></td><td></td></tr>{% endfor %}</table>
+{% empty %}<p>Aucun bien en service à compter sur ce site.</p>{% endfor %}
+<h3>Biens non répertoriés</h3><p class="note">Biens trouvés sans fiche ni étiquette : désignation, localisation et observation.</p>
+<table class="comptage"><thead><tr><th>Désignation</th><th>Localisation</th><th>État</th><th>Observation</th></tr></thead>
+{% for i in vierges %}<tr><td></td><td></td><td></td><td></td></tr>{% endfor %}</table>
+<div class="signatures"><span>Le responsable du comptage</span><span>La comptabilité</span></div>
+{% endblock %}

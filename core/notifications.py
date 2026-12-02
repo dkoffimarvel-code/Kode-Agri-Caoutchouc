@@ -29,6 +29,7 @@ DECISIONS = {'approuver', 'refuser', 'valider', 'rejeter', 'codir', 'rouvrir', '
 DEMANDEURS = {
     'achats.demandeachat': ('demandeur',),
     'achats.avenantcommande': ('demandeur',),
+    'immobilisations.demandeannulationimmobilisation': ('demandeur',),
     'frais.notefrais': ('collaborateur', 'saisie_par'),
     'rh.demandeabsence': ('salarie', 'saisie_par'),
     'rh.ordremission': ('missionnaire', 'saisie_par'),

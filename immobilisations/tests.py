@@ -13,8 +13,8 @@ from compta.models import FactureClient, FactureFournisseur, LigneFacture, Regle
 from core.models import (CentreCout, Compte, CompteTresorerie, Ecriture, EcritureAnalytique, ErreurMetier, LigneEcriture,
                          MouvementTresorerie, Parametre, Tiers)
 from immobilisations import services as s
-from immobilisations.models import CategorieImmobilisation, Immobilisation, SortieImmobilisation
-from immobilisations.plan import echeancier
+from immobilisations.models import CategorieImmobilisation, Immobilisation, SortieImmobilisation, fcfa
+from immobilisations.plan import echeancier, fin_de_mois
 
 J = date(2026, 3, 10)
 
@@ -366,15 +366,15 @@ def solde(numero, **filtres):
     return sum(l.debit - l.credit for l in lignes)
 
 
-class DepuisFacture(Base):
-    """Écran 3.1b — une ligne de facture marquée immobilisable entre à l'actif et crée sa fiche (§ 3.1, § 8.4.1)."""
+class AidesFacture(Base):
+    """Factures, commandes et bon à budgétiser des tests d'acquisition depuis une facture fournisseur."""
     @classmethod
     def setUpTestData(cls):
         super().setUpTestData()
         cls.constructeur = Tiers.objects.create(type='FRAIS_GENERAUX', nom='Constructeur')        # local : TVA à 18 %
 
-    def facture(self, *lignes):
-        f = FactureFournisseur.objects.create(fournisseur=self.constructeur, date=J,
+    def facture(self, *lignes, jour=J):
+        f = FactureFournisseur.objects.create(fournisseur=self.constructeur, date=jour,
                                               reference=f'F-{FactureFournisseur.objects.count() + 1}')
         for ligne in lignes:
             LigneFacture.objects.create(facture=f, **{'quantite': 1, **ligne})
@@ -413,6 +413,10 @@ class DepuisFacture(Base):
         bon = BonCapex.objects.get()
         gs.approuver_capex(bon)
         return bon
+
+
+class DepuisFacture(AidesFacture):
+    """Écran 3.1b — une ligne de facture marquée immobilisable entre à l'actif et crée sa fiche (§ 3.1, § 8.4.1)."""
 
     def test_une_ligne_libre_immobilisable_entre_a_l_actif_et_cree_la_fiche(self):
         f = self.facture(self.presse())
@@ -776,14 +780,16 @@ class Ecrans(TestCase):
     def test_le_parc_affiche_ses_indicateurs_et_se_filtre(self):
         page = self.client.get('/immobilisations/')
         p = page.context['p']
-        self.assertEqual((p['en_service'], p['a_mettre_en_service'], p['valeur_brute']), (8, 1, 559400000))
+        # Neuf biens en service, dont le pont-bascule réunissant deux factures (24 500 000 F) ; le magasin réévalué compte
+        # pour sa valeur réévaluée : 559 400 000 − 240 000 000 + 160 000 000 + 24 500 000 F.
+        self.assertEqual((p['en_service'], p['a_mettre_en_service'], p['valeur_brute']), (9, 1, 503900000))
         self.assertContains(page, 'Séchoir 2')
         transport = CategorieImmobilisation.objects.get(code='TRANSPORT')
         filtre = self.client.get(f'/immobilisations/?categorie={transport.pk}').context['p']
         self.assertEqual((filtre['en_service'], [l['immobilisation'].designation for l in filtre['lignes']]),
                          (1, ['Camion de collecte VH0001']))
         # Un filtre illisible dans l'adresse est ignoré, sans erreur.
-        self.assertEqual(self.client.get('/immobilisations/?categorie=x&usine=y&statut=z').context['p']['en_service'], 8)
+        self.assertEqual(self.client.get('/immobilisations/?categorie=x&usine=y&statut=z').context['p']['en_service'], 9)
         # Recherche sur le numéro, la désignation ou le numéro de série (ici l'immatriculation du camion).
         for recherche in ('séchoir 2', 'IMM-00002', '4521 JK'):
             trouve = self.client.get('/immobilisations/', {'q': recherche}).context['p']
@@ -837,14 +843,30 @@ class Ecrans(TestCase):
     def test_les_dotations_du_mois_se_comptabilisent_a_l_ecran(self):
         page = self.client.get('/immobilisations/dotations/')
         mois = page.context['mois']                                    # le mois dernier, laissé à passer
-        # Par mois, en linéaire : 800 000 + 1 000 000 + 300 000 + 1 000 000 + 500 000 + 250 000 + 70 000 F ; le groupe
-        # électrogène, en dégressif à 40 %, pèse 400 000 F cette année (12 000 000 × 40 % / 12) et 666 667 F l'an dernier
-        # (20 000 000 × 40 % / 12) — le mois à passer est de l'an dernier quand le jeu d'essai est créé en janvier.
-        total, lisible = (4320000, '4\u202f320\u202f000') if mois.year == timezone.localdate().year else \
-            (4586667, '4\u202f586\u202f667')
-        self.assertEqual((page.context['total'], len(page.context['apercu'])), (total, 8))
+        lignes = {l['immobilisation'].designation: l['montant'] for l in page.context['apercu']}
+        # En linéaire, par mois : 1 000 000 F (séchoir 2), 500 000 (camion), 250 000 (parc informatique) et 70 000 (chariot) ;
+        # le groupe électrogène, en dégressif à 40 %, pèse 400 000 F cette année (12 000 000 × 40 % / 12) et 666 667 F l'an
+        # dernier (20 000 000 × 40 % / 12) — le mois à passer est de l'an dernier quand le jeu d'essai est créé en janvier.
+        fixes = {'Séchoir 2': 1000000, 'Camion de collecte VH0001': 500000, 'Parc informatique du siège': 250000,
+                 'Chariot élévateur — ancien modèle': 70000,
+                 'Groupe électrogène 250 kVA': 400000 if mois.year == timezone.localdate().year else 666667}
+        self.assertEqual({d: lignes.get(d) for d in fixes}, fixes)
+        # La presse, dépréciée, et le magasin, réévalué, à la fin du mois d'avant : leur nouvelle valeur nette s'étale sur
+        # les mois qui leur restent.
+        for designation in ('Presse à balles', 'Magasin de produits finis'):
+            immo = Immobilisation.objects.get(designation=designation)
+            self.assertAlmostEqual(lignes[designation], immo.vnc() / immo.echeances.filter(statut='PREVUE').count(), delta=1)
+        # Le séchoir 1, en unités d'œuvre : sa valeur nette × heures du mois ÷ heures qui lui restaient.
+        sechoir = Immobilisation.objects.get(designation='Séchoir 1')
+        dotees = sum(e.unites for e in sechoir.echeances.all())
+        heures = sechoir.compteur.releves.filter(date__lte=fin_de_mois(mois.year, mois.month)).first().valeur \
+            - sechoir.releve_depart - dotees
+        self.assertGreater(heures, 0)
+        self.assertAlmostEqual(lignes['Séchoir 1'], sechoir.vnc() * heures / (sechoir.unites_prevues - dotees), delta=1)
+        total = sum(lignes.values())
+        self.assertEqual((page.context['total'], len(lignes)), (total, 8))
         reponse = self.client.post('/immobilisations/dotations/', {'mois': f'{mois:%Y-%m}'}, follow=True)
-        self.assertContains(reponse, f'{lisible} FCFA de dotations pour 8 immobilisation(s)')     # espaces fines insécables
+        self.assertContains(reponse, f'{fcfa(total)} FCFA de dotations pour 8 immobilisation(s)')     # espaces fines insécables
         piece, = reponse.context['pieces']
         self.assertEqual((piece['equilibree'], piece['debit'], piece['credit'], len(piece['lignes'])), (True, total, total, 8))
         self.assertEqual(reponse.context['apercu'], [])
