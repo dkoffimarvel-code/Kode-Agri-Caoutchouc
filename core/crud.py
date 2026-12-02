@@ -52,10 +52,12 @@ def _lier(action, obj):
 
 class Lignes:
     """Tableau de lignes liées affiché sur la fiche, avec ajout / modification / suppression éventuels."""
-    def __init__(self, titre, attr, colonnes, champs=None, editable=None, supprimable=True, actions=(), ajout=True):
+    def __init__(self, titre, attr, colonnes, champs=None, editable=None, supprimable=True, actions=(), ajout=True,
+                 prefetch=()):
         self.titre, self.attr, self.colonnes, self.champs = titre, attr, colonnes, champs
         self.editable = editable or (lambda obj: True)
         self.supprimable, self.actions, self.ajout = supprimable, actions, ajout
+        self.prefetch = prefetch     # relations multiples à précharger pour les colonnes calculées (prefetch_related)
 
 
 class Ressource:
@@ -82,6 +84,11 @@ class Ressource:
 
     def queryset(self, request):
         return self.modele.objects.all()
+
+    def queryset_liste(self, request):
+        """Les objets de la liste : ceux de `queryset`, qu'un écran complète des préchargements de ses colonnes calculées.
+        Les clés étrangères des colonnes sont jointes d'office (voir `chemins_a_joindre`)."""
+        return self.queryset(request)
 
     def modifiable(self, obj):
         return True
@@ -237,6 +244,35 @@ def champ_du_chemin(modele, chemin):
     return modele._meta.get_field(nom)
 
 
+def chemins_a_joindre(modele, colonnes):
+    """Les clés étrangères (ou un-à-un) que traversent les colonnes, à joindre en une requête (select_related) plutôt qu'à
+    relire ligne par ligne. Un chemin compris dans un plus long disparaît : « facture__client » joint aussi la facture."""
+    chemins = []
+    for colonne in colonnes:
+        cible, parcours = modele, []
+        for nom in colonne.split('__'):
+            try:
+                champ = cible._meta.get_field(nom)
+            except FieldDoesNotExist:
+                break
+            if not (champ.concrete and (champ.many_to_one or champ.one_to_one)):
+                break
+            parcours.append(nom)
+            cible = champ.related_model
+        if parcours and '__'.join(parcours) not in chemins:
+            chemins.append('__'.join(parcours))
+    return [c for c in chemins if not any(autre.startswith(c + '__') for autre in chemins)]
+
+
+def joindre(qs, colonnes, prefetch=()):
+    """Le jeu d'objets avec les jointures de ses colonnes et ses préchargements. Jamais select_related() sans argument :
+    il suivrait toutes les clés étrangères non nulles."""
+    chemins = chemins_a_joindre(qs.model, colonnes)
+    if chemins:
+        qs = qs.select_related(*chemins)
+    return qs.prefetch_related(*prefetch) if prefetch else qs
+
+
 def valeur_cellule(obj, chemin):
     """(valeur brute, valeur affichée) d'une colonne, en n'appelant qu'une fois une méthode : la classe de la cellule suit
     la première (un nombre s'aligne à droite), l'affichage la seconde (libellé d'un choix)."""
@@ -351,7 +387,7 @@ def _erreurs(request, e):
 @login_required
 def liste(request, slug):
     r = _trouver(slug, request)
-    qs = r.queryset(request)
+    qs = r.queryset_liste(request)
     q = request.GET.get('q', '').strip()
     if q and r.recherche:
         cond = Q()
@@ -389,7 +425,7 @@ def liste(request, slug):
               for c in r.totaux]
     if not qs.ordered:
         qs = qs.order_by('pk')
-    pagination = Paginator(qs, 50).get_page(request.GET.get('page'))
+    pagination = Paginator(joindre(qs, r.colonnes), 50).get_page(request.GET.get('page'))
     params = request.GET.copy()
     params.pop('page', None)
     return render(request, 'liste.html', {
@@ -462,7 +498,8 @@ def detail(request, slug, pk):
         tableaux.append({
             'l': l, 'entetes': [libelle_colonne(getattr(obj, l.attr).model, c) for c in l.colonnes],
             'objets': [(o, [a for a in l.actions if a_role(request.user, a.roles if a.roles is not None else r.roles)
-                            and (a.visible is None or a.visible(o))]) for o in getattr(obj, l.attr).all()],
+                            and (a.visible is None or a.visible(o))])
+                        for o in joindre(getattr(obj, l.attr).all(), l.colonnes, l.prefetch)],
             'editable': editable, 'form': formulaire})
     actions = [_lier(a, obj) for a in r.actions if a_role(request.user, a.roles if a.roles is not None else r.roles)
                and (a.visible is None or a.visible(obj)) and r.autorise(a, obj, request.user)]
@@ -471,7 +508,8 @@ def detail(request, slug, pk):
            'peut_agir': peut,
            'peut_modifier': peut and r.champs_pour(obj) and r.modifiable(obj) and r.peut_modifier(obj, request.user),
            'peut_supprimer': peut and r.suppression and r.modifiable(obj),
-           'historique': Historique.objects.filter(objet_type=obj._meta.verbose_name.capitalize(), objet_id=str(obj.pk))[:15]}
+           'historique': Historique.objects.filter(objet_type=obj._meta.verbose_name.capitalize(), objet_id=str(obj.pk))
+                                           .select_related('utilisateur')[:15]}
     if r.pieces:
         ctx.update(pieces=PieceJointe.de(obj).select_related('auteur'), types_piece=PieceJointe.TYPES,
                    formats=param_texte('EXTENSIONS_PIECES'))

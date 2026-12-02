@@ -50,3 +50,32 @@ class Cellules(Demo):
         self.assertTrue(cellule(contexte, cmd, 'statut').startswith('<td class="">'))
         self.assertIn('Validée — en réception', cellule(contexte, cmd, 'statut'))
         self.assertIn(f'/e/colis/{colis.pk}/', cellule(contexte, colis, 'numero_serie', True))
+
+
+class Jointures(Demo):
+    def test_chemins_a_joindre(self):
+        from compta.models import LigneFactureClient
+        from core.crud import chemins_a_joindre
+        from production.ecrans import LesColis
+        self.assertEqual(chemins_a_joindre(Colis, LesColis.colonnes), ['of', 'article', 'entrepot', 'equivalent'])
+        self.assertEqual(chemins_a_joindre(LigneFactureClient, ('facture', 'facture__client', 'montant')), ['facture__client'])
+        self.assertEqual(chemins_a_joindre(Colis, ('eudr', 'poids')), [])
+
+    def test_les_cles_etrangeres_ne_coutent_plus_une_requete_par_ligne(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from achats.models import CommandeAchat
+        from core.crud import REGISTRE
+
+        def compter():
+            with CaptureQueriesContext(connection) as q:
+                self.assertEqual(self.client.get('/e/commandes-achat/').status_code, 200)
+            return len(q)
+        colonnes = ('numero', 'date', 'fournisseur', 'demande', 'entrepot', 'devise', 'statut')
+        with mock.patch.object(REGISTRE['commandes-achat'], 'colonnes', colonnes):
+            avant = compter()
+            modele = CommandeAchat.objects.exclude(demande=None).first()
+            for _ in range(4):
+                CommandeAchat.objects.create(fournisseur=modele.fournisseur, date=modele.date, entrepot=modele.entrepot,
+                                             demande=modele.demande)
+            self.assertEqual(compter(), avant)
