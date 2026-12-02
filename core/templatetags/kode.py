@@ -33,6 +33,8 @@ def _rendre(context, obj, chemin, v, brute, lien=False):
         return format_html('<span class="badge {}">{}</span>', 'ok' if v else 'ko', 'EUDR' if v else 'NON EUDR')
     if isinstance(v, bool) and nom in ('quarantaine',) and v:
         return format_html('<span class="badge ko">Quarantaine</span>')
+    if nom == 'taux_change' and brute not in (None, ''):
+        return taux(brute)
     if isinstance(v, models.Model):
         r = ressource_de(v, user)
         return format_html('<a href="{}">{}</a>', r.url(v), v) if r else str(v)
@@ -112,12 +114,12 @@ def par(a, b):
 
 
 @register.simple_tag
-def ecart(valeur, reference, au_franc=False):
-    """Écart signé entre deux nombres (« — » si l'un manque ou s'il est nul), arrondi au franc sur demande."""
+def ecart(valeur, reference, arrondir=False):
+    """Écart signé entre deux nombres (« — » si l'un manque ou s'il est nul), arrondi à la devise de tenue sur demande."""
     if valeur is None or reference is None or valeur == reference:
         return '—'
     difference = valeur - reference
-    return ('+' if difference > 0 else '') + (fcfa(difference) if au_franc else nombre(difference))
+    return ('+' if difference > 0 else '') + (montant(difference) if arrondir else nombre(difference))
 
 
 @register.filter(name='id')
@@ -127,17 +129,23 @@ def identifiant(v):
 
 
 @register.filter
-def fcfa(v):
-    """Montant arrondi au franc, pour les états de gestion."""
-    from decimal import Decimal
-    return '—' if v in (None, '') else nombre(Decimal(v).quantize(Decimal('1')))
+def montant(v, devise=None):
+    """Montant arrondi aux décimales de sa devise, la devise de tenue par défaut : 1 234 568 en XOF, 1 234,50 en EUR."""
+    from core.models import arrondi
+    return '—' if v in (None, '') else nombre(arrondi(v, devise or None))
 
 
 @register.filter
-def en_lettres(montant, devise='XOF'):
-    """Montant en toutes lettres : « un million quatre cent seize mille francs CFA »."""
+def taux(v):
+    """Cours de change sans zéros inutiles, virgule décimale : 655,957 ; 0,00152449."""
+    return '—' if v in (None, '') else f'{Decimal(v).normalize():f}'.replace('.', ',')
+
+
+@register.filter
+def en_lettres(montant, devise=None):
+    """Montant en toutes lettres, dans la devise de tenue par défaut : « un million quatre cent seize mille francs CFA »."""
     from core.lettres import en_lettres as lettres
-    return lettres(montant or 0, devise or 'XOF')
+    return lettres(montant or 0, devise or None)
 
 
 @register.simple_tag

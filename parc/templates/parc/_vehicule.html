@@ -2,15 +2,15 @@
 <div class="kpis">
 <div class="kpi"><div class="v"><span class="badge {% if objet.etat == 'Disponible' %}ok{% elif objet.etat == 'Hors parc' %}attente{% else %}ko{% endif %}">{{ objet.etat }}</span></div><div class="l">État</div></div>
 <div class="kpi"><div class="v">{{ objet.releve_affiche }}</div><div class="l">Dernier relevé du compteur</div></div>
-<div class="kpi"><div class="v">{{ cout.total|fcfa }}</div><div class="l">Coût depuis le 1er janvier (FCFA)</div><div class="d">{% if cout.par_unite is not None %}{{ cout.par_unite|num }} FCFA par {{ cout.unite }}{% else %}—{% endif %}</div></div>
+<div class="kpi"><div class="v">{{ cout.total|montant }}</div><div class="l">Coût depuis le 1er janvier (FCFA)</div><div class="d">{% if cout.par_unite is not None %}{{ cout.par_unite|num }} FCFA par {{ cout.unite }}{% else %}—{% endif %}</div></div>
 </div>
 {% if non_conformites %}<p class="note"><span class="badge ko">Non conforme</span> {% for n in non_conformites %}{{ n }}{% if not forloop.last %} ; {% endif %}{% endfor %} — à régulariser : le véhicule ne part plus en mission.</p>{% endif %}
 <h2>Coût de revient depuis le 1er janvier</h2>
 <div class="tableau"><table><thead><tr><th class="num">Carburant</th><th class="num">Entretien et réparations</th><th class="num">Pneumatiques et consommables</th><th class="num">Amortissement</th><th class="num">Assurance et taxes</th><th class="num">Total</th><th class="num">Parcouru</th></tr></thead>
-<tr><td class="num">{{ cout.carburant|fcfa }}</td><td class="num">{{ cout.entretien|fcfa }}</td><td class="num">{{ cout.consommables|fcfa }}</td><td class="num">{{ cout.amortissement|fcfa }}</td><td class="num">{{ cout.assurance_taxes|fcfa }}</td><td class="num">{{ cout.total|fcfa }}</td><td class="num">{{ cout.distance|qte }} {{ cout.unite }}</td></tr></table></div>
+<tr><td class="num">{{ cout.carburant|montant }}</td><td class="num">{{ cout.entretien|montant }}</td><td class="num">{{ cout.consommables|montant }}</td><td class="num">{{ cout.amortissement|montant }}</td><td class="num">{{ cout.assurance_taxes|montant }}</td><td class="num">{{ cout.total|montant }}</td><td class="num">{{ cout.distance|qte }} {{ cout.unite }}</td></tr></table></div>
 <h2>Derniers pleins</h2>
 <div class="tableau"><table><thead><tr><th>Plein</th><th>Date</th><th class="num">Compteur</th><th class="num">Litres</th><th>Source</th><th class="num">Montant</th><th class="num">Consommation ({{ unite_conso }})</th></tr></thead>
-{% for p, conso, derive in pleins %}<tr><td><a href="{% url 'detail' 'pleins' p.pk %}">{{ p.numero }}</a></td><td>{{ p.date|date:'d/m/Y' }}</td><td class="num">{{ p.compteur|qte }}</td><td class="num">{{ p.quantite|qte }}</td><td>{{ p.get_source_display }}</td><td class="num">{{ p.montant|fcfa }}</td>
+{% for p, conso, derive in pleins %}<tr><td><a href="{% url 'detail' 'pleins' p.pk %}">{{ p.numero }}</a></td><td>{{ p.date|date:'d/m/Y' }}</td><td class="num">{{ p.compteur|qte }}</td><td class="num">{{ p.quantite|qte }}</td><td>{{ p.get_source_display }}</td><td class="num">{{ p.montant|montant }}</td>
 <td class="num">{% if conso is not None %}{% if derive %}<span class="badge ko">{{ conso|floatformat:1 }} — dérive</span>{% else %}{{ conso|floatformat:1 }}{% endif %}{% else %}—{% endif %}</td></tr>
 {% empty %}<tr><td colspan="7" class="vide">Aucun plein validé.</td></tr>{% endfor %}</table></div>
 <h2>Plans d'entretien</h2>
@@ -19,5 +19,5 @@
 {% empty %}<tr><td colspan="5" class="vide">Aucun plan d'entretien : le responsable maintenance les crée au kilométrage ou aux heures-moteur.</td></tr>{% endfor %}</table></div>
 <h2>Historique d'entretien</h2>
 <div class="tableau"><table><thead><tr><th>OT</th><th>Date</th><th>Type</th><th>Travaux</th><th class="num">Coût (FCFA)</th><th>Statut</th></tr></thead>
-{% for ot in ordres %}<tr><td><a href="{% url 'detail' 'ordres-travail' ot.pk %}">{{ ot.numero }}</a></td><td>{{ ot.date|date:'d/m/Y' }}</td><td>{{ ot.type }}</td><td>{{ ot.description|truncatechars:70 }}</td><td class="num">{{ ot.cout_total|fcfa }}</td><td>{% valeur ot 'statut' %}</td></tr>
+{% for ot in ordres %}<tr><td><a href="{% url 'detail' 'ordres-travail' ot.pk %}">{{ ot.numero }}</a></td><td>{{ ot.date|date:'d/m/Y' }}</td><td>{{ ot.type }}</td><td>{{ ot.description|truncatechars:70 }}</td><td class="num">{{ ot.cout_total|montant }}</td><td>{% valeur ot 'statut' %}</td></tr>
 {% empty %}<tr><td colspan="6" class="vide">Aucune intervention enregistrée.</td></tr>{% endfor %}</table></div>

@@ -4,21 +4,21 @@
 <div class="actions"><a class="btn" href="{% url 'liste' 'plan-formation' %}">Actions du plan</a><a class="btn" href="{% url 'liste' 'sessions-formation' %}">Sessions</a></div></div>
 <form class="filtres" method="get"><select name="annee">{% for a in annees %}<option value="{{ a|id }}" {% if a == annee %}selected{% endif %}>{{ a|id }}</option>{% endfor %}</select><button class="btn">Afficher</button></form>
 <div class="kpis"><div class="kpi"><div class="v">{% if plan.taux is not None %}{{ plan.taux }} %{% else %}—{% endif %}</div><div class="l">Taux de réalisation ({{ plan.realisees }} / {{ plan.prevues }})</div></div>
-<div class="kpi"><div class="v">{{ plan.cout_prevu|fcfa }}</div><div class="l">Coût prévu</div></div>
-<div class="kpi"><div class="v">{{ plan.cout_reel|fcfa }}</div><div class="l">Coût réel</div></div>
+<div class="kpi"><div class="v">{{ plan.cout_prevu|montant }}</div><div class="l">Coût prévu</div></div>
+<div class="kpi"><div class="v">{{ plan.cout_reel|montant }}</div><div class="l">Coût réel</div></div>
 <div class="kpi"><div class="v">{{ plan.heures|jours }}</div><div class="l">Heures de formation réalisées</div></div></div>
 <div class="tableau"><table><thead><tr><th>Action</th><th>Période</th><th>Origine</th><th>Type</th><th class="num">Bénéficiaires</th><th class="num">Coût prévu</th><th class="num">Coût réel</th><th>FDFP</th><th>Réalisée</th></tr></thead>
 {% for l in plan.actions %}<tr><td><a href="{% url 'detail' 'plan-formation' l.action.pk %}">{{ l.action.intitule }}</a></td><td>{{ l.action.get_trimestre_display|default:'—' }}</td><td>{{ l.action.get_origine_display }}</td><td>{{ l.action.get_type_display }}</td>
-<td class="num">{{ l.beneficiaires }}</td><td class="num">{{ l.action.cout_prevu|fcfa }}</td><td class="num">{{ l.cout_reel|fcfa }}</td><td>{% if l.action.eligible_fdfp %}Éligible{% else %}—{% endif %}</td><td>{% if l.realisee %}<span class="badge ok">Oui</span>{% else %}<span class="badge attente">Non</span>{% endif %}</td></tr>
+<td class="num">{{ l.beneficiaires }}</td><td class="num">{{ l.action.cout_prevu|montant }}</td><td class="num">{{ l.cout_reel|montant }}</td><td>{% if l.action.eligible_fdfp %}Éligible{% else %}—{% endif %}</td><td>{% if l.realisee %}<span class="badge ok">Oui</span>{% else %}<span class="badge attente">Non</span>{% endif %}</td></tr>
 {% empty %}<tr><td colspan="9" class="vide">Aucune action au plan de cette année.</td></tr>{% endfor %}</table></div>
 <h2>FDFP — contributions et financements</h2>
 <div class="deux"><div class="carte"><h2>Taxes versées sur les paies validées</h2>
-<table class="serre">{% for rubrique, montant in fdfp.taxes %}<tr><td>{{ rubrique.libelle }}</td><td class="num">{{ montant|fcfa }}</td></tr>{% endfor %}
-<tr class="total"><td>Total des contributions</td><td class="num">{{ fdfp.contributions|fcfa }}</td></tr></table>
+<table class="serre">{% for rubrique, montant in fdfp.taxes %}<tr><td>{{ rubrique.libelle }}</td><td class="num">{{ montant|montant }}</td></tr>{% endfor %}
+<tr class="total"><td>Total des contributions</td><td class="num">{{ fdfp.contributions|montant }}</td></tr></table>
 <p class="note">Une entreprise à jour de ses cotisations peut soumettre au FDFP un projet de formation pour en obtenir le financement partiel.</p></div>
 <div class="carte"><h2>Actions éligibles au financement</h2>
 <table class="serre"><thead><tr><th>Action</th><th>Dossier</th><th class="num">Demandé</th><th class="num">Obtenu</th></tr></thead>
-{% for a in fdfp.eligibles %}<tr><td>{{ a.intitule }}</td><td>{{ a.dossier_fdfp|default:'—' }}</td><td class="num">{{ a.financement_demande|fcfa }}</td><td class="num">{{ a.financement_obtenu|fcfa }}</td></tr>
+{% for a in fdfp.eligibles %}<tr><td>{{ a.intitule }}</td><td>{{ a.dossier_fdfp|default:'—' }}</td><td class="num">{{ a.financement_demande|montant }}</td><td class="num">{{ a.financement_obtenu|montant }}</td></tr>
 {% empty %}<tr><td colspan="4" class="vide">Aucune action éligible.</td></tr>{% endfor %}
-<tr class="total"><td colspan="2">Total</td><td class="num">{{ fdfp.demande|fcfa }}</td><td class="num">{{ fdfp.obtenu|fcfa }}</td></tr></table></div></div>
+<tr class="total"><td colspan="2">Total</td><td class="num">{{ fdfp.demande|montant }}</td><td class="num">{{ fdfp.obtenu|montant }}</td></tr></table></div></div>
 {% endblock %}

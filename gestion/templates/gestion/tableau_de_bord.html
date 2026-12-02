@@ -21,9 +21,9 @@ Période précédente : {{ i.precedent|num }}{% if i.variation is not None %} ({
 <tr class="fort"><td>Marge nette</td><td class="num">{{ cascade.marge|num }}</td></tr></table>
 <p class="note">{{ cascade.kg_produits|num }} kg produits, {{ cascade.kg_vendus|num }} kg vendus, {{ cascade.kg_fdt|num }} kg de fond de tasse traités. <a href="{% url 'gestion-couts' %}?{{ request.GET.urlencode }}">Reporting des coûts</a></p></div>
 <div class="carte"><h2>Résultat de gestion — FCFA</h2><table>
-<tr><td>Chiffre d'affaires</td><td class="num">{{ resultat.CA|fcfa }}</td></tr>
-<tr><td>Marge sur coût de production</td><td class="num">{{ resultat.MARGE_PRODUCTION|fcfa }}</td></tr>
-<tr><td>Marge sur coût de revient FOB</td><td class="num">{{ resultat.MARGE_FOB|fcfa }}</td></tr>
-<tr class="total"><td>Résultat de gestion</td><td class="num">{{ resultat.RESULTAT|fcfa }}</td></tr></table>
+<tr><td>Chiffre d'affaires</td><td class="num">{{ resultat.CA|montant }}</td></tr>
+<tr><td>Marge sur coût de production</td><td class="num">{{ resultat.MARGE_PRODUCTION|montant }}</td></tr>
+<tr><td>Marge sur coût de revient FOB</td><td class="num">{{ resultat.MARGE_FOB|montant }}</td></tr>
+<tr class="total"><td>Résultat de gestion</td><td class="num">{{ resultat.RESULTAT|montant }}</td></tr></table>
 <p class="note"><a href="{% url 'gestion-resultat' %}?{{ request.GET.urlencode }}">Compte de résultat de gestion</a> · <a href="{% url 'gestion-suivi-budget' %}">Suivi budget / réalisé</a> · <a href="{% url 'gestion-tresorerie' %}">Trésorerie glissante</a></p></div>
 </div>{% endblock %}

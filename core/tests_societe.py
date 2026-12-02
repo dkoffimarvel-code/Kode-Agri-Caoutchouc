@@ -83,7 +83,7 @@ class Identite(TestCase):
         self.client.force_login(utilisateur('chef', ADMIN))
         reponse = self.client.post(f'/e/societe/{s.pk}/modifier/', {
             'raison_sociale': 'Kode Agri Caoutchouc', 'pays': 'Côte d\'Ivoire', 'ncc': '1512345A', 'regime_imposition': 'RNI',
-            'logo': SimpleUploadedFile('logo.png', PNG, content_type='image/png')})
+            'devise': 'XOF', 'logo': SimpleUploadedFile('logo.png', PNG, content_type='image/png')})
         self.assertEqual(reponse.status_code, 302)
         s.refresh_from_db()
         self.assertEqual((s.raison_sociale, s.ncc), ('Kode Agri Caoutchouc', '1512345A'))

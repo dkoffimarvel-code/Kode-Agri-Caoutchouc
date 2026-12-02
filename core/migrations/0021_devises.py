@@ -50,11 +50,19 @@ class Migration(migrations.Migration):
             name="Devise",
             fields=[
                 (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
+                (
                     "code",
                     models.CharField(
                         max_length=3,
-                        primary_key=True,
-                        serialize=False,
+                        unique=True,
                         validators=[
                             django.core.validators.RegexValidator(
                                 "^[A-Z]{3}$", "Trois lettres majuscules (code ISO)."
@@ -187,6 +195,7 @@ class Migration(migrations.Migration):
                 help_text="Se choisit librement tant que la comptabilité n'a aucune écriture.",
                 on_delete=django.db.models.deletion.PROTECT,
                 to="core.devise",
+                to_field="code",
                 verbose_name="Devise de tenue de la comptabilité",
             ),
         ),

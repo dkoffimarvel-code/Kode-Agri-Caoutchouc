@@ -25,7 +25,7 @@
 <p class="note"><a href="{% url 'liste' 'demandes-absence' %}">Toutes mes demandes</a></p>
 <div class="deux">
 <div class="carte"><h2>Mes bulletins de paie</h2>
-<table class="serre">{% for b in bulletins %}<tr><td><a href="{% url 'rh-bulletin' b.pk %}">{{ b.periode.libelle }}</a></td><td class="num">{{ b.net_a_payer|fcfa }} FCFA nets</td><td><a href="{% url 'detail' 'bulletins' b.pk %}">Détail</a></td></tr>
+<table class="serre">{% for b in bulletins %}<tr><td><a href="{% url 'rh-bulletin' b.pk %}">{{ b.periode.libelle }}</a></td><td class="num">{{ b.net_a_payer|montant }} FCFA nets</td><td><a href="{% url 'detail' 'bulletins' b.pk %}">Détail</a></td></tr>
 {% empty %}<tr><td class="vide">Aucun bulletin validé pour l'instant.</td></tr>{% endfor %}</table></div>
 <div class="carte"><h2>Mes missions</h2>
 <table class="serre">{% for m in missions %}<tr><td><a href="{% url 'detail' 'missions' m.pk %}">{{ m.numero }}</a></td><td>{{ m.objet }}</td><td>{{ m.date_debut|date:'d/m/Y' }}</td><td>{% valeur m 'statut' %}</td></tr>

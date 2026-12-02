@@ -3,10 +3,13 @@ devise."""
 from datetime import date
 from decimal import Decimal
 
+from django.contrib.auth.models import Group, User
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
+from django.template import Context, Template
 from django.test import TestCase
 
+from core.ecrans import ADMIN
 from core.lettres import en_lettres
 from core.models import (Compte, CompteTresorerie, Devise, Societe, Tiers, arrondi, charger_devises, code_devise_societe,
                          completer_referentiel, devise_societe, ecrire, en_devise_societe, est_locale, montant_affiche,
@@ -123,3 +126,111 @@ class Lettres(TestCase):
         self.assertEqual(en_lettres(D('1.01'), 'USD'), 'un dollar US et un cent')
         self.assertEqual(en_lettres(D('1500.4'), 'JPY'), 'mille cinq cents yens')
         self.assertEqual(en_lettres(D('1000')), 'mille francs CFA')
+
+
+class Affichage(TestCase):
+    def rendre(self, gabarit, **contexte):
+        return Template('{% load kode %}' + gabarit).render(Context(contexte))
+
+    def test_filtre_montant(self):
+        self.assertEqual(self.rendre('{{ v|montant }}', v=D('1234567.5')), '1\u202f234\u202f568')
+        self.assertEqual(self.rendre("{{ v|montant:'USD' }}", v=D('1234.5')), '1\u202f234,50')
+        self.assertEqual(self.rendre('{{ v|montant }}', v=None), '—')
+        passer_en('EUR')
+        self.assertEqual(self.rendre('{{ v|montant }}', v=D('1234567.5')), '1\u202f234\u202f567,50')
+
+    def test_filtre_taux(self):
+        self.assertEqual(self.rendre('{{ v|taux }}', v=D('655.95700000')), '655,957')
+        self.assertEqual(self.rendre('{{ v|taux }}', v=D('0.00152449')), '0,00152449')
+
+    def test_en_lettres_dans_la_devise_de_tenue_par_defaut(self):
+        passer_en('EUR')
+        self.assertEqual(self.rendre('{{ v|en_lettres }}', v=D('1180')), 'mille cent quatre-vingts euros')
+
+    def test_les_fiches_affichent_le_cours_sans_zeros_inutiles(self):
+        from types import SimpleNamespace
+
+        from django.contrib.auth.models import AnonymousUser
+        offre = SimpleNamespace(taux_change=D('0.00152449'), total=D('655.957'))
+        self.assertEqual(self.rendre("{% valeur o 'taux_change' %} · {% valeur o 'total' %}", o=offre,
+                                     request=SimpleNamespace(user=AnonymousUser())), '0,00152449 · 655,96')
+
+
+class Ecrans(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command('initialiser', verbosity=0)
+        cls.admin = User.objects.create_user('admin', password='x')
+        cls.admin.groups.add(Group.objects.get(name=ADMIN))
+
+    def setUp(self):
+        self.client.force_login(self.admin)
+
+    def test_le_symbole_est_dans_le_contexte(self):
+        self.assertEqual(self.client.get('/').context['devise_societe'].symbole, 'FCFA')
+        passer_en('EUR')
+        self.assertEqual(self.client.get('/').context['devise_societe'].symbole, '€')
+
+    def test_le_referentiel_se_complete_a_l_ecran(self):
+        champs = dict(libelle='Dollar australien', symbole='$ AU', decimales=2, unite='dollar australien',
+                      unites='dollars australiens', sous_unite='cent', sous_unites='cents', apres_million='de')
+        self.assertEqual(self.client.post('/e/devises/nouveau/', dict(champs, code='AUD')).status_code, 302)
+        aud = Devise.objects.get(code='AUD')
+        self.assertEqual((aud.libelle, aud.symbole, aud.decimales), ('Dollar australien', '$ AU', 2))
+        reponse = self.client.post('/e/devises/nouveau/', dict(champs, code='aud'))
+        self.assertContains(reponse, 'Trois lettres majuscules (code ISO).')
+        self.assertEqual(list(Devise.objects.filter(code__iexact='aud').values_list('code', flat=True)), ['AUD'])
+        fiche = self.client.get(f'/e/devises/{aud.pk}/modifier/').context['form']
+        self.assertNotIn('code', fiche.fields)                  # le code se saisit à la création, il ne se change plus
+
+    def identite(self, **valeurs):
+        societe = Societe.courante()
+        return societe, self.client.post(f'/e/societe/{societe.pk}/modifier/', dict(
+            raison_sociale='Kode Agri Caoutchouc', pays='Côte d\'Ivoire', regime_imposition='RNI', **valeurs))
+
+    def test_l_identite_propose_la_devise_de_tenue(self):
+        societe = Societe.courante()
+        champ = self.client.get(f'/e/societe/{societe.pk}/modifier/').context['form'].fields['devise']
+        self.assertFalse(champ.disabled)
+        societe, reponse = self.identite(devise='EUR')
+        self.assertEqual(reponse.status_code, 302)
+        self.assertEqual(Societe.objects.get().devise_id, 'EUR')
+
+    def test_le_verrou_resiste_a_un_envoi_force(self):
+        ouvrir_la_comptabilite()
+        societe = Societe.courante()
+        champ = self.client.get(f'/e/societe/{societe.pk}/modifier/').context['form'].fields['devise']
+        self.assertTrue(champ.disabled)
+        self.assertEqual(champ.help_text, societe.verrou_devise())
+        societe, reponse = self.identite(devise='EUR')
+        self.assertEqual(reponse.status_code, 302)
+        self.assertEqual(Societe.objects.get().devise_id, 'XOF')
+
+    def test_les_devises_se_choisissent_dans_le_referentiel(self):
+        from core.crud import SelectDevise
+        form = self.client.get('/e/clients/nouveau/').context['form']
+        self.assertIsInstance(form.fields['devise'].widget, SelectDevise)
+        self.assertIn('<option value="EUR"', str(form['devise']))
+        self.assertIn('<option value="">—</option>', str(form['devise']))         # la devise d'un tiers est facultative
+
+    def test_un_code_inconnu_reste_affiche_et_se_refuse(self):
+        tiers = Tiers.objects.create(type='CLIENT', nom='Client australien', devise='AUD')
+        form = self.client.get(f'/e/clients/{tiers.pk}/modifier/').context['form']
+        self.assertIn('<option value="AUD" selected>', str(form['devise']))
+        donnees = {nom: valeur for nom, valeur in form.initial.items() if nom in form.fields and valeur is not None}
+        reponse = self.client.post(f'/e/clients/{tiers.pk}/modifier/', donnees)
+        self.assertContains(reponse, 'Devise inconnue : AUD. Ajoutez-la au référentiel des devises (Paramétrage).')
+        tiers.refresh_from_db()
+        self.assertEqual(tiers.devise, 'AUD')
+
+
+class Installation(TestCase):
+    def test_une_installation_en_euros(self):
+        passer_en('EUR')
+        call_command('initialiser', verbosity=0)
+        comptes = {c.code: (c.compte.numero, c.devise) for c in CompteTresorerie.objects.select_related('compte')}
+        self.assertEqual(comptes, {'CAISSE': ('571', 'EUR'), 'BQ-EUR': ('521', 'EUR'), 'BQ-USD': ('5212', 'USD'),
+                                   'MOMO': ('5215', 'EUR')})
+        self.assertEqual(Tiers.objects.get(nom__startswith='Fournisseur à désigner').devise, 'EUR')
+        call_command('initialiser', verbosity=0)
+        self.assertEqual(CompteTresorerie.objects.count(), 4)

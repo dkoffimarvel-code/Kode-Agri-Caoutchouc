@@ -4,5 +4,5 @@
 {% if apercu.erreur %}<p class="note">{{ apercu.erreur }}</p>{% else %}
 <div class="tableau"><table class="serre"><thead><tr><th>Compte</th><th>Tiers</th><th>Compte analytique</th><th class="num">Débit</th><th class="num">Crédit</th></tr></thead>
 {% for l in apercu.lignes %}<tr><td>{{ l.compte }}</td><td>{{ l.tiers.nom|default:'—' }}</td><td>{{ l.centre_cout|default:'—' }}</td>
-<td class="num">{% if l.debit %}{{ l.debit|fcfa }}{% endif %}</td><td class="num">{% if l.credit %}{{ l.credit|fcfa }}{% endif %}</td></tr>{% endfor %}
-<tfoot><tr><td colspan="3">Total</td><td class="num">{{ apercu.debit|fcfa }}</td><td class="num">{{ apercu.credit|fcfa }}</td></tr></tfoot></table></div>{% endif %}{% endif %}
+<td class="num">{% if l.debit %}{{ l.debit|montant }}{% endif %}</td><td class="num">{% if l.credit %}{{ l.credit|montant }}{% endif %}</td></tr>{% endfor %}
+<tfoot><tr><td colspan="3">Total</td><td class="num">{{ apercu.debit|montant }}</td><td class="num">{{ apercu.credit|montant }}</td></tr></tfoot></table></div>{% endif %}{% endif %}

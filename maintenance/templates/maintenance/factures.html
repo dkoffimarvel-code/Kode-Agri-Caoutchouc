@@ -6,16 +6,16 @@
 <h2>Factures bloquées par un écart</h2>
 <div class="tableau"><table><thead><tr><th>Facture</th><th>Prestataire</th><th>Référence</th><th>Date</th><th class="num">Montant HT</th><th class="num">Écart</th><th>Validation</th></tr></thead>
 {% for f in s.bloquees %}<tr><td>{% if voir_factures %}<a href="{% url 'detail' 'factures-fournisseurs' f.pk %}">{{ f.numero }}</a>{% else %}{{ f.numero }}{% endif %}</td><td>{{ f.fournisseur.nom }}</td><td>{{ f.reference }}</td><td>{{ f.date|date:'d/m/Y' }}</td>
-<td class="num">{{ f.total_ht|fcfa }}</td><td class="num">{{ f.ecart|fcfa }}</td>
+<td class="num">{{ f.total_ht|montant }}</td><td class="num">{{ f.ecart|montant }}</td>
 <td>{% if responsable %}<form method="post" class="ligne-action">{% csrf_token %}<input type="hidden" name="facture" value="{{ f.pk|id }}"><input type="text" name="motif" placeholder="Ce qui justifie l'écart" required><button class="btn primaire">Valider l'écart</button></form>{% else %}<span class="badge attente">En attente du responsable maintenance</span>{% endif %}</td></tr>
-{% for l in f.lignes.all %}<tr class="detail"><td></td><td colspan="3">{{ l.origine }} — {{ l.libelle }}</td><td class="num">{{ l.montant|fcfa }}</td><td class="num">{{ l.ecart|fcfa }}</td><td class="note">Attendu : {{ l.attendu|fcfa }} (commande × reçu)</td></tr>{% endfor %}
+{% for l in f.lignes.all %}<tr class="detail"><td></td><td colspan="3">{{ l.origine }} — {{ l.libelle }}</td><td class="num">{{ l.montant|montant }}</td><td class="num">{{ l.ecart|montant }}</td><td class="note">Attendu : {{ l.attendu|montant }} (commande × reçu)</td></tr>{% endfor %}
 {% empty %}<tr><td colspan="7" class="vide">Aucune facture de maintenance n'est bloquée.</td></tr>{% endfor %}</table></div>
 <h2>Prestations à l'intervention</h2>
 <div class="tableau"><table><thead><tr><th>OT</th><th>Équipement</th><th>Prestataire</th><th>Commande</th><th class="num">Engagé</th><th>Facture</th><th class="num">Facturé HT</th><th class="num">Écart</th><th>Étape</th></tr></thead>
 {% for l in s.interventions %}<tr><td><a href="{% url 'detail' 'ordres-travail' l.ot.pk %}">{{ l.ot.numero }}</a></td><td>{{ l.ot.equipement.designation }}</td><td>{{ l.commande.fournisseur.nom }}</td>
-<td>{% if voir_commandes %}<a href="{% url 'detail' 'commandes-achat' l.commande.pk %}">{{ l.commande.numero }}</a>{% else %}{{ l.commande.numero }}{% endif %}</td><td class="num">{{ l.engage|fcfa }}</td>
+<td>{% if voir_commandes %}<a href="{% url 'detail' 'commandes-achat' l.commande.pk %}">{{ l.commande.numero }}</a>{% else %}{{ l.commande.numero }}{% endif %}</td><td class="num">{{ l.engage|montant }}</td>
 <td>{% for f in l.factures %}{% if voir_factures %}<a href="{% url 'detail' 'factures-fournisseurs' f.pk %}">{{ f.numero }}</a>{% else %}{{ f.numero }}{% endif %}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
-<td class="num">{% if l.factures %}{{ l.facture_ht|fcfa }}{% else %}—{% endif %}</td><td class="num">{% if l.ecart is not None %}{{ l.ecart|fcfa }}{% else %}—{% endif %}</td>
+<td class="num">{% if l.factures %}{{ l.facture_ht|montant }}{% else %}—{% endif %}</td><td class="num">{% if l.ecart is not None %}{{ l.ecart|montant }}{% else %}—{% endif %}</td>
 <td><span class="badge {% if l.bloquee %}ko{% elif l.etape == 'Facturé' %}ok{% else %}attente{% endif %}">{{ l.etape }}</span></td></tr>
 {% empty %}<tr><td colspan="9" class="vide">Aucune prestation à l'intervention sur la période.</td></tr>{% endfor %}</table></div>
 <h2>Forfaits</h2>

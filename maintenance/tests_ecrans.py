@@ -17,7 +17,7 @@ from achats.models import DemandeAchat
 from core.models import Article, CentreCout, Tiers, Usine
 from maintenance import indicateurs as ind
 from compta.models import FactureFournisseur
-from core.templatetags.kode import fcfa
+from core.templatetags.kode import montant
 from maintenance.models import (ContratMaintenance, DemandeIntervention, Equipement, OrdreTravail, PieceCritique, PlanPreventif, Releve,
                                 Technicien, TempsPasse, TypeMaintenance)
 
@@ -342,7 +342,7 @@ class SousTraitance(Demo):
         self.assertNotContains(page, '/e/factures-fournisseurs/')          # il ne les ouvre pas : le détail est ici
         self.assertNotContains(page, '/e/commandes-achat/')
         self.assertContains(page, 'Intervention de maintenance sur séchoir')
-        self.assertContains(page, f'Attendu : {fcfa(450000)}')            # la ligne : commandé × reçu, face au facturé
+        self.assertContains(page, f'Attendu : {montant(450000)}')            # la ligne : commandé × reçu, face au facturé
         ligne = next(l for l in page.context['s']['interventions'] if l['ot'].equipement.code == 'SECH-02')
         self.assertEqual((ligne['engage'], ligne['facture_ht'], ligne['ecart'], ligne['etape']),
                          (450000, 495000, 45000, 'Facture bloquée : écart à valider'))

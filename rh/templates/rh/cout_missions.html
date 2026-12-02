@@ -4,7 +4,7 @@
 <div class="actions"><a class="btn" href="{% url 'liste' 'missions' %}">Ordres de mission</a></div></div>
 <form class="filtres" method="get"><label class="plage">Du <input type="date" name="du" value="{{ du|date:'Y-m-d' }}"></label><label class="plage">au <input type="date" name="au" value="{{ au|date:'Y-m-d' }}"></label><button class="btn">Afficher</button></form>
 <div class="tableau"><table><thead><tr><th>Collaborateur</th><th>Activité</th><th>Zone de collecte</th><th class="num">Missions</th><th class="num">Jours</th><th class="num">Coût</th></tr></thead>
-{% for l in lignes %}<tr><td>{{ l.missionnaire.nom }}</td><td>{{ l.activite|default:'Non imputée' }}</td><td>{{ l.zone|default:'—' }}</td><td class="num">{{ l.missions }}</td><td class="num">{{ l.jours }}</td><td class="num"><strong>{{ l.cout|fcfa }}</strong></td></tr>
+{% for l in lignes %}<tr><td>{{ l.missionnaire.nom }}</td><td>{{ l.activite|default:'Non imputée' }}</td><td>{{ l.zone|default:'—' }}</td><td class="num">{{ l.missions }}</td><td class="num">{{ l.jours }}</td><td class="num"><strong>{{ l.cout|montant }}</strong></td></tr>
 {% empty %}<tr><td colspan="6" class="vide">Aucune mission décomptée sur cette période.</td></tr>{% endfor %}
-{% if lignes %}<tfoot><tr><td colspan="5">Total</td><td class="num">{{ total|fcfa }}</td></tr></tfoot>{% endif %}</table></div>
+{% if lignes %}<tfoot><tr><td colspan="5">Total</td><td class="num">{{ total|montant }}</td></tr></tfoot>{% endif %}</table></div>
 {% endblock %}

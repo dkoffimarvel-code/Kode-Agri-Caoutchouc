@@ -1,20 +1,20 @@
 {% load kode %}{% if attendus %}<p class="note"><span class="badge attente">En attente</span> Décision attendue : {{ attendus }}.</p>{% endif %}
 <div class="deux">
 <div class="carte"><h2>Indemnités prévues</h2><dl class="fiche">
-<div><dt>Per diem</dt><dd>{{ jours }} jour{{ jours|pluralize }} × {{ per_diem|fcfa }}</dd></div>
-<div><dt>Hébergement</dt><dd>{{ nuits }} nuit{{ nuits|pluralize }} × {{ hebergement|fcfa }}</dd></div>
-<div><dt>Transport</dt><dd>{{ objet.frais_transport|fcfa }}</dd></div>
-<div><dt>Total prévu</dt><dd><strong>{{ prevues|fcfa }} FCFA</strong></dd></div>
-<div><dt>Avance demandée</dt><dd>{{ objet.avance_demandee|fcfa }}</dd></div></dl>
+<div><dt>Per diem</dt><dd>{{ jours }} jour{{ jours|pluralize }} × {{ per_diem|montant }}</dd></div>
+<div><dt>Hébergement</dt><dd>{{ nuits }} nuit{{ nuits|pluralize }} × {{ hebergement|montant }}</dd></div>
+<div><dt>Transport</dt><dd>{{ objet.frais_transport|montant }}</dd></div>
+<div><dt>Total prévu</dt><dd><strong>{{ prevues|montant }} FCFA</strong></dd></div>
+<div><dt>Avance demandée</dt><dd>{{ objet.avance_demandee|montant }}</dd></div></dl>
 {% if not per_diem %}<p class="note"><span class="badge ko">Barème</span> Aucune ligne du barème des missions ne correspond à cette destination : seul le transport est prévu.</p>
 {% elif objet.statut == 'BROUILLON' %}<p class="note">Selon le barème du jour ; il sera arrêté à la demande de la mission.</p>{% endif %}</div>
 <div class="carte"><h2>Avance et décompte</h2><dl class="fiche">
-<div><dt>Avance versée</dt><dd>{{ objet.avance_versee|fcfa }}</dd></div>
-{% if objet.statut == 'DECOMPTE' or objet.statut == 'CLOTURE' %}<div><dt>Indemnités dues</dt><dd>{{ objet.indemnites|fcfa }}</dd></div>
-<div><dt>Notes de frais imputées</dt><dd>{{ objet.frais_imputes|fcfa }}</dd></div>
-<div><dt>Coût de la mission</dt><dd><strong>{{ objet.cout|fcfa }} FCFA</strong></dd></div>{% endif %}
-{% if objet.regularise %}<div><dt>{% if objet.regularise > 0 %}Récupéré{% else %}Complément versé{% endif %}</dt><dd>{{ objet.regularise|fcfa }}</dd></div>{% endif %}</dl>
+<div><dt>Avance versée</dt><dd>{{ objet.avance_versee|montant }}</dd></div>
+{% if objet.statut == 'DECOMPTE' or objet.statut == 'CLOTURE' %}<div><dt>Indemnités dues</dt><dd>{{ objet.indemnites|montant }}</dd></div>
+<div><dt>Notes de frais imputées</dt><dd>{{ objet.frais_imputes|montant }}</dd></div>
+<div><dt>Coût de la mission</dt><dd><strong>{{ objet.cout|montant }} FCFA</strong></dd></div>{% endif %}
+{% if objet.regularise %}<div><dt>{% if objet.regularise > 0 %}Récupéré{% else %}Complément versé{% endif %}</dt><dd>{{ objet.regularise|montant }}</dd></div>{% endif %}</dl>
 {% if objet.statut == 'DECOMPTE' %}<p class="note"><span class="badge attente">RG-7.5</span>
-{% if solde > 0 %}Trop-perçu de {{ solde|fcfa }} FCFA à récupérer{% else %}Complément de {{ complement|fcfa }} FCFA à verser{% endif %}{% if paie_prevue %} : inscrit sur la paie de {{ paie_prevue }}, la mission sera clôturée quand cette paie sera comptabilisée.{% else %} — la mission ne sera clôturée qu'une fois son avance régularisée.{% endif %}</p>
+{% if solde > 0 %}Trop-perçu de {{ solde|montant }} FCFA à récupérer{% else %}Complément de {{ complement|montant }} FCFA à verser{% endif %}{% if paie_prevue %} : inscrit sur la paie de {{ paie_prevue }}, la mission sera clôturée quand cette paie sera comptabilisée.{% else %} — la mission ne sera clôturée qu'une fois son avance régularisée.{% endif %}</p>
 {% elif objet.statut == 'APPROUVE' and objet.avance_versee %}<p class="note">Avance à justifier au retour : le décompte comparera les indemnités dues et les notes de frais rattachées à l'avance versée.</p>
 {% elif objet.statut == 'CLOTURE' %}<p class="note"><span class="badge ok">Soldée</span> L'avance de cette mission est régularisée.</p>{% endif %}</div></div>

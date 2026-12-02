@@ -600,7 +600,7 @@ DEVISES_COURANTES = [
 class Devise(models.Model):
     """Référentiel des devises : la devise de tenue de la société, celles des tiers, des documents et des comptes."""
     APRES_MILLION = [('de', 'de — un million de francs'), ("d'", 'd\' — un million d\'euros')]
-    code = models.CharField('Code ISO', max_length=3, primary_key=True,
+    code = models.CharField('Code ISO', max_length=3, unique=True,
                             validators=[RegexValidator(r'^[A-Z]{3}$', 'Trois lettres majuscules (code ISO).')])
     libelle = models.CharField('Libellé', max_length=60)
     symbole = models.CharField('Symbole d\'affichage', max_length=10, help_text='FCFA, €, $ US…')
@@ -2014,7 +2014,7 @@ class Societe(models.Model):
                             help_text='PNG, JPEG ou SVG ; imprimé en tête des documents.')
     pied_de_page = models.TextField('Mentions de pied de page', blank=True,
                                     help_text='Vide : composées à partir de l\'identité ci-dessus.')
-    devise = models.ForeignKey(Devise, on_delete=models.PROTECT, default='XOF',
+    devise = models.ForeignKey(Devise, on_delete=models.PROTECT, to_field='code', default='XOF',
                                verbose_name='Devise de tenue de la comptabilité',
                                help_text='Se choisit librement tant que la comptabilité n\'a aucune écriture.')
 

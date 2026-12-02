@@ -249,7 +249,9 @@ class Command(BaseCommand):
             self.demo()
 
     def referentiel(self):
-        from core.models import CategorieArticle, CentreCout
+        from core.models import CategorieArticle, CentreCout, charger_devises, code_devise_societe, completer_referentiel
+        charger_devises()
+        devise = code_devise_societe()
         from production.models import CentreCharge, PosteCharge, SeuilGrade, StatutColis, TypeContaminant
         from ventes.models import Armateur
         for nom in ROLES:
@@ -276,7 +278,7 @@ class Command(BaseCommand):
         # Fournisseur générique des demandes d'achat (M2-3) : support du besoin en amont de l'appel d'offres.
         from achats.models import DemandeAchat
         generique = Tiers.objects.get_or_create(type='FRAIS_GENERAUX', nom='Fournisseur à désigner (demande d\'achat)',
-                                                defaults=dict(localite='—', devise='XOF'))[0]
+                                                defaults=dict(localite='—', devise=devise))[0]
         Parametre.objects.filter(cle='FOURNISSEUR_DEMANDE_ACHAT', valeur='').update(valeur=generique.code)
         DemandeAchat.objects.filter(fournisseur__isnull=True).update(fournisseur=generique)
         for code, lib, cat, suivi in ARTICLES:
@@ -337,12 +339,17 @@ class Command(BaseCommand):
         FormatReleve.objects.get_or_create(nom='Standard — débit et crédit séparés', defaults=dict(
             colonne_date=1, colonne_libelle=2, colonne_reference=3, mode_montant='DEBIT_CREDIT', colonne_debit=4,
             colonne_credit=5))
-        for code, lib, type_, num, devise, mode in (('CAISSE', 'Caisse principale', 'CAISSE', '571', 'XOF', 'CAISSE'),
-                                                    ('BQ-XOF', 'Banque — compte d\'exploitation', 'BANQUE', '521', 'XOF', 'VIREMENT'),
-                                                    ('BQ-USD', 'Banque — compte en devises', 'BANQUE', '5212', 'USD', ''),
-                                                    ('MOMO', 'Mobile money', 'MOBILE', '5215', 'XOF', 'MOBILE')):
+        # Comptes locaux dans la devise de tenue ; le compte bancaire d'exploitation (521) se crée sous le code BQ-<devise>
+        # tant qu'aucun compte de trésorerie ne porte le 521 (une base en XOF garde donc BQ-XOF).
+        for code, lib, type_, num, devise_compte, mode in (
+                ('CAISSE', 'Caisse principale', 'CAISSE', '571', devise, 'CAISSE'),
+                (f'BQ-{devise}', 'Banque — compte d\'exploitation', 'BANQUE', '521', devise, 'VIREMENT'),
+                ('BQ-USD', 'Banque — compte en devises', 'BANQUE', '5212', 'USD', ''),
+                ('MOMO', 'Mobile money', 'MOBILE', '5215', devise, 'MOBILE')):
+            if num == '521' and CompteTresorerie.objects.filter(compte__numero='521').exists():
+                continue
             CompteTresorerie.objects.get_or_create(code=code, defaults=dict(
-                libelle=lib, type=type_, compte=c(num), devise=devise, mode_defaut=mode,
+                libelle=lib, type=type_, compte=c(num), devise=devise_compte, mode_defaut=mode,
                 format_releve=None if type_ == 'CAISSE' else standard))
         for evt, journal, debit, credit in REGLES:
             RegleComptable.objects.get_or_create(evenement=evt, defaults=dict(
@@ -401,6 +408,8 @@ class Command(BaseCommand):
             Armateur.objects.get_or_create(nom=nom, defaults=dict(jours_detention=jours, bmc_obligatoire=bmc))
         self.referentiel_maintenance()
         self.referentiel_parc()
+        # Mise à jour d'une base existante : les codes de devise déjà employés rejoignent le référentiel (M6-1).
+        completer_referentiel()
 
     def referentiel_parc(self):
         """Module 11 : le gasoil de la cuve et les documents réglementaires des véhicules et des engins (§ 11.4)."""
