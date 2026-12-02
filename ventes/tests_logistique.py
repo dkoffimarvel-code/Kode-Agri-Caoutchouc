@@ -597,6 +597,7 @@ class MiseAJour(Demo):
         self.assertEqual([c.pk for c in self.client.get(tache[2]).context['page_obj']], [cmd.pk])
 
     def test_seul_le_prix_se_complete(self):
+        """Sur une commande d'appel, seul le prix d'une ligne se complète ; sur une commande libre, toute la ligne."""
         ContratLogistique.objects.update(statut='CLOS')
         [cmd] = commander_frais(self.transporteur, self.j, [Frais('VOYAGE_SIMPLE', 1, '')], voyage=self.voyage)
         ecran, ligne = REGISTRE['commandes-achat'], cmd.lignes.get()
@@ -604,6 +605,10 @@ class MiseAJour(Demo):
         self.client.force_login(self.achats)
         form = self.client.get(reverse('ligne_modifier', args=['commandes-achat', cmd.pk, 'lignes', ligne.pk])).context['form']
         self.assertEqual({n for n, f in form.fields.items() if not f.disabled}, {'prix_unitaire'})
+        libre = CommandeAchat.objects.create(fournisseur=self.transporteur, date=self.j, entrepot=cmd.entrepot)
+        l = LigneCommande.objects.create(commande=libre, article=ligne.article, quantite=1, prix_unitaire=1000)
+        url = reverse('ligne_modifier', args=['commandes-achat', libre.pk, 'lignes', l.pk])
+        self.assertEqual({n for n, f in self.client.get(url).context['form'].fields.items() if f.disabled}, set())
 
     def test_pas_de_ligne_ajoutee_a_une_commande_d_appel(self):
         ContratLogistique.objects.update(statut='CLOS')
