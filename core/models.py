@@ -1086,11 +1086,16 @@ class LigneEcriture(models.Model):
     libelle.short_description = 'Libellé'
 
 
+def periode_ouverte(d):
+    """Une écriture peut-elle être datée de ce jour (il suit la date du verrou de clôture) ?"""
+    verrou = param_texte('DATE_VERROU')
+    return not verrou or d > date_type.fromisoformat(verrou)
+
+
 def verifier_periode(d):
     """Refuse toute écriture datée dans une période verrouillée (clôture)."""
-    verrou = param_texte('DATE_VERROU')
-    if verrou and d <= date_type.fromisoformat(verrou):
-        raise ErreurMetier(f'La période est verrouillée jusqu\'au {date_type.fromisoformat(verrou):%d/%m/%Y} : '
+    if not periode_ouverte(d):
+        raise ErreurMetier(f'La période est verrouillée jusqu\'au {date_type.fromisoformat(param_texte("DATE_VERROU")):%d/%m/%Y} : '
                            f'aucune écriture ne peut être datée du {d:%d/%m/%Y}.')
 
 

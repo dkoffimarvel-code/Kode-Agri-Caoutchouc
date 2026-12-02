@@ -295,10 +295,17 @@ class Command(BaseCommand):
                 ('CONSO', 'Consommables non stockés', 'CONSOMMABLE', None, '605', 'ADMIN'),
                 ('TRAVAUX', 'Maintenance et travaux', 'SERVICE', None, '624', 'MAINT-U01'),
                 ('CARBURANT', 'Carburants et lubrifiants', 'STOCKABLE', '331', '6053', None),
-                ('TRANSPORTS', 'Transports confiés (tournées de collecte)', 'SERVICE', None, '611', None)):
+                ('TRANSPORTS', 'Transports confiés (tournées de collecte)', 'SERVICE', None, '611', None),
+                ('LOGISTIQUE', 'Frais logistiques export', 'SERVICE', None, '6181', 'EXPORT')):
             CategorieArticle.objects.get_or_create(code=code, defaults=dict(
                 libelle=lib, type_achat=type_, compte_stock=c(stock_) if stock_ else None, compte_charge=c(charge),
                 compte_variation=c('6033') if stock_ else None, centre_cout=CentreCout.objects.filter(code=centre).first()))
+        # Frais logistiques (M5-1) : les prestations commandées aux transporteurs et aux transitaires.
+        from ventes.frais import ARTICLES as ARTICLES_LOGISTIQUES
+        logistique = CategorieArticle.objects.get(code='LOGISTIQUE')
+        for code, designation, unite in ARTICLES_LOGISTIQUES.values():
+            Article.objects.get_or_create(code=code, defaults=dict(designation=designation, categorie='SERVICE',
+                                                                   famille=logistique, unite=unite))
         from core.models import CompteTresorerie, FormatReleve
         standard, _ = FormatReleve.objects.get_or_create(nom='Standard — montant signé', defaults=dict(
             colonne_date=1, colonne_libelle=2, colonne_reference=3, mode_montant='UNIQUE', colonne_montant=4))
@@ -551,6 +558,18 @@ class Command(BaseCommand):
                                             parc_terre_plein='Terre-plein SEPBA', conducteur='Koné Ibrahim', permis='CI-88421 / E',
                                             date_prise=auj - timedelta(days=2))
         Conteneur.objects.create(voyage=voyage, sous_contrat=sc, numero_serie='MSCU4471203', plomb='PL-99812', tare=2200)
+        # Contrats logistiques signés par la DG (M5-1) : leurs tarifs valident d'office les commandes d'appel.
+        from ventes.contrats import signer_contrat
+        from ventes.models import ContratLogistique, TarifLogistique
+        for prestataire, objet, tarifs in (
+                (transporteur, 'Transport des conteneurs export : voyages, transferts au port et terre-plein',
+                 (('VOYAGE_SIMPLE', 150000), ('VOYAGE_BITRAIN', 250000), ('TRANSFERT_PORT', 75000), ('FRANCHISE', 25000),
+                  ('HORS_FRANCHISE', 5000))),
+                (transitaire, 'Transit et formalités export', (('TRANSIT', 120000),))):
+            contrat = ContratLogistique.objects.create(prestataire=prestataire, objet=objet, date_debut=auj.replace(month=1, day=1),
+                                                       date_fin=auj.replace(month=12, day=31))
+            TarifLogistique.objects.bulk_create([TarifLogistique(contrat=contrat, prestation=p, prix_unitaire=v) for p, v in tarifs])
+            signer_contrat(contrat, User.objects.get(username='dg'))
         vs.affecter_conteneurs(voyage, admin)
         eq = EquivalentConteneur.objects.create(sous_contrat=sc, date=auj)
         vs.ajouter_colis(eq, [c.id for c in vs.colis_eligibles(eq)[:16]], admin)
