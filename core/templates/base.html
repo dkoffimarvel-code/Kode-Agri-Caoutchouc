@@ -1,6 +1,6 @@
 {% load static interface %}<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block titre %}ERP KODE{% endblock %} — ERP KODE</title>
+<title>{% titre_page %}{% block titre %}ERP KODE{% endblock %}{% endtitre_page %} — ERP KODE</title>
 <link rel="stylesheet" href="{% static 'kode.css' %}"><link rel="stylesheet" href="{% static 'icones.css' %}"></head>
 <body{% if request.COOKIES.kode_menu == 'replie' %} class="menu-replie"{% endif %}>
 <header class="haut">
@@ -28,6 +28,7 @@
   {% endfor %}
 </nav>
 <main>
+  {% onglets %}
   {% if messages %}<ul class="messages">{% for m in messages %}<li class="{{ m.tags }}">{{ m }}</li>{% endfor %}</ul>{% endif %}
   <div class="page">{% block contenu %}{% endblock %}</div>
 </main></div></body></html>

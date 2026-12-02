@@ -58,7 +58,8 @@ class Menu(Base):
         page = self.client.get(f'/e/souches/{self.souche.pk}/')
         self.assertEqual(page.context['actif'], '/e/souches/')
         self.assertContains(page, '<a class="item actif" href="/e/souches/" aria-current="page">')
-        self.assertEqual(page.content.decode().count('aria-current="page"'), 1)
+        menu = page.content.decode().split('<nav class="menu"')[1].split('</nav>')[0]
+        self.assertEqual(menu.count('aria-current="page"'), 1)
 
     def test_seul_le_groupe_de_l_ecran_courant_est_ouvert(self):
         fiche = self.client.get(f'/e/souches/{self.souche.pk}/').content.decode()

@@ -275,3 +275,12 @@ gabarits en fragments, les noms internes des fonctions tant qu'ils restent en fr
 - **Police** (§ 5.6) : Source Sans 3 (licence OFL, fichiers joints dans `core/static/polices/`), corps à 15 px ; sa
   hauteur d'x, plus petite que celle d'une police système, donne à 15 px la densité visée par les « 14 px ».
 - **Barre d'outils d'une vue** : la classe est `.barre-outils` ; `.outils` reste la barre des pages imprimables.
+- **Fermeture des onglets** (§ 5.1) : la barre porte un seul formulaire, `#onglets-commande` ; chaque croix et
+  « Tout fermer » sont des boutons qui s'y rattachent par l'attribut `form`. Une page à dix onglets porte ainsi un
+  jeton et non onze. Le menu contextuel (script) emploie le même formulaire.
+- **Onglet courant toujours en vue** (§ 5.1) : quand la barre déborde, elle défile et l'onglet courant se colle au bord
+  dont il sortirait (`position: sticky`) ; les autres onglets se resserrent jusqu'à 128 px, pas en deçà.
+- **Témoin des onglets** (§ 5.1) : il dure autant que le témoin de session, suit son réglage `Secure`, et n'est renvoyé
+  que si l'état a changé ; vide, il est retiré. Une seule entrée d'une forme inattendue fait ignorer le témoin entier.
+- **Adresse locale** : un chemin de l'ERP (`/…`), jamais une adresse complète, même vers le même hôte ;
+  `adresse_locale(url)` n'a donc pas besoin de la requête.

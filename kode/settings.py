@@ -62,6 +62,7 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "rh.middleware.BorneSeule",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "core.middleware.Onglets",
 ]
 
 ROOT_URLCONF = "kode.urls"

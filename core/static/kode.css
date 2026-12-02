@@ -13,7 +13,7 @@
   --doux:#5a6577;--accent:#3447c4;--accent-2:#27369b;--accent-f:#e8ebfb;
   --ok:#1b7a4b;--ok-f:#e1f3e8;--att:#8a5a06;--att-f:#fbedc9;--ko:#b3372b;--ko-f:#fae2de;--neutre-f:#e9edf2;
   --foret:var(--accent);--foret-2:var(--accent-2);--latex:var(--fond);
-  --haut:48px;--menu:252px;--rail:52px;--rayon:4px;--ombre:0 8px 28px #111a2726,0 1px 3px #111a271a}
+  --haut:48px;--onglets:36px;--menu:252px;--rail:52px;--rayon:4px;--ombre:0 8px 28px #111a2726,0 1px 3px #111a271a}
 
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -85,6 +85,34 @@ nav.menu a.item.actif{background:var(--accent-f);color:var(--accent-2);font-weig
   box-shadow:inset 3px 0 var(--accent)}
 main{min-width:0;padding-bottom:56px}
 .page{padding:18px 24px 0}
+
+/* Les onglets : les écrans ouverts, sous la barre du haut. L'onglet courant prend le fond de la page, s'y rattache,
+   et reste en vue quand la barre défile : il se colle au bord dont il sortirait */
+nav.onglets{position:sticky;top:var(--haut);z-index:10;display:flex;align-items:stretch;height:var(--onglets);
+  background:var(--papier);box-shadow:inset 0 -1px var(--trait);font-size:14px}
+nav.onglets a{color:var(--doux);white-space:nowrap;outline-offset:-2px}
+nav.onglets a:hover{color:var(--encre);text-decoration:none}
+nav.onglets button{outline-offset:-2px}
+nav.onglets a.accueil{display:flex;align-items:center;gap:7px;flex:none;padding:0 15px 0 17px;
+  border-right:1px solid var(--trait)}
+nav.onglets a.accueil .ic{font-size:15px}
+nav.onglets a.accueil[aria-current]{background:var(--fond);color:var(--encre);font-weight:600;
+  box-shadow:inset 0 2px var(--accent)}
+.ouverts{display:flex;flex:1;min-width:0;overflow:auto hidden;scrollbar-width:none}
+.ouverts::-webkit-scrollbar{display:none}
+.onglet{display:flex;align-items:center;flex:0 1 auto;min-width:128px;max-width:236px;
+  border-right:1px solid var(--trait)}
+.onglet a{flex:1;min-width:0;padding:0 4px 0 14px;line-height:var(--onglets);overflow:hidden;text-overflow:ellipsis}
+.onglet.courant{position:sticky;left:0;right:0;z-index:1;flex-shrink:0;background:var(--fond);
+  box-shadow:inset 0 2px var(--accent),-1px 0 var(--trait)}
+.onglet.courant a{color:var(--encre);font-weight:600}
+.onglet .croix{flex:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;
+  margin-right:7px;padding:0;border:0;border-radius:50%;background:none;color:var(--doux);font-size:10px;
+  cursor:pointer}
+.onglet .croix:hover{background:var(--ko-f);color:var(--ko)}
+.tout-fermer{flex:none;padding:0 14px 0 12px;border:0;border-left:1px solid var(--trait);background:none;
+  color:var(--doux);font:inherit;font-size:13px;white-space:nowrap;cursor:pointer}
+.tout-fermer:hover{color:var(--encre);text-decoration:underline}
 
 /* Menu replié en colonne d'icônes : il se déploie au survol ou au clavier, par-dessus la page */
 @media(min-width:901px){
@@ -224,11 +252,14 @@ nav.menu{position:static;width:auto;height:auto;border-right:0;border-bottom:1px
 .haut .marque small{display:none}
 .page{padding:14px 14px 0}
 .messages{margin:12px 14px 0}
+nav.onglets a.accueil{padding:0 13px}
+nav.onglets a.accueil span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.onglet{min-width:116px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 /* À l'impression d'une page de l'ERP, le cadre disparaît */
 @media print{
-.haut,nav.menu{display:none}
+.haut,nav.menu,nav.onglets{display:none}
 .cadre{display:block}
 body{background:#fff}
 main,.page{padding:0}

@@ -1,0 +1,12 @@
+{% if visible %}<nav class="onglets" aria-label="Écrans ouverts">
+<a class="accueil" href="{% url 'accueil' %}"{% if a_l_accueil %} aria-current="page"{% endif %}><i class="ic ic-maison" aria-hidden="true"></i><span>Accueil</span></a>
+<div class="ouverts">
+{% for o in onglets %}<div class="onglet{% if o.cle == courant %} courant{% endif %}" data-cle="{{ o.cle }}" title="{{ o.titre }}">
+<a href="{{ o.url }}"{% if o.cle == courant %} aria-current="page"{% endif %}>{{ o.titre }}</a>
+<button class="croix" form="onglets-commande" name="cle" value="{{ o.cle }}" aria-label="Fermer l'onglet {{ o.titre }}" title="Fermer"><i class="ic ic-croix" aria-hidden="true"></i></button>
+</div>
+{% endfor %}</div>
+{% if onglets|length >= 2 %}<button class="tout-fermer" form="onglets-commande" name="tous" value="1" title="Fermer tous les onglets">Tout fermer</button>
+{% endif %}<form id="onglets-commande" method="post" action="{% url 'onglet-fermer' %}" hidden>{% csrf_token %}
+<input type="hidden" name="courant" value="{{ courant }}"><input type="hidden" name="suivant" value="{{ suivant }}"></form>
+</nav>{% endif %}
