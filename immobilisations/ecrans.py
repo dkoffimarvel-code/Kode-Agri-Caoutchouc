@@ -1,13 +1,17 @@
 """Écrans du module 3 : immobilisations."""
+from django import forms
+from django.db.models import Q
 from django.urls import reverse
 
-from core.crud import Action, Choix, Lignes, Ressource, enregistrer, page
+from core.approbations import actions_circuit, autorise_circuit, roles_approbateurs
+from core.crud import Action, Choix, Lignes, Ressource, a_role, enregistrer, page
 from core.ecrans import ADMIN, CDG, COMPTA, DG
 from core.models import CentreCout, Usine
 from maintenance.models import Compteur
 from . import services as s
-from .models import (CategorieImmobilisation, DepreciationImmobilisation, EcheanceAmortissement, Immobilisation,
-                     InventaireImmobilisations, ReevaluationImmobilisation, SortieImmobilisation)
+from .models import (CategorieImmobilisation, DemandeAnnulationImmobilisation, DepreciationImmobilisation,
+                     EcheanceAmortissement, Immobilisation, InventaireImmobilisations, ReevaluationImmobilisation,
+                     SortieImmobilisation)
 
 G = 'Immobilisations'
 EQUIPE = [COMPTA, ADMIN]                 # saisie, mise en service, dotations, sorties
@@ -66,7 +70,9 @@ class Parc(Ressource):
               Lignes('Dépréciations', 'depreciations', ('numero', 'date', 'sens', 'montant', 'motif', 'statut')),
               Lignes('Réévaluations', 'reevaluations', ('numero', 'date', 'valeur_reevaluee', 'reference',
                                                          'amortissements_elimines', 'ecart', 'statut')),
-              Lignes('Sorties', 'sorties', ('numero', 'date', 'type', 'prix_cession', 'vnc', 'resultat', 'statut'))]
+              Lignes('Sorties', 'sorties', ('numero', 'date', 'type', 'prix_cession', 'vnc', 'resultat', 'statut')),
+              Lignes('Demandes d\'annulation', 'annulations', ('numero', 'date', 'nature', 'mois', 'motif', 'statut',
+                                                              'role_attendu'))]
     actions = [
         Action('service', 'Mettre en service', s.mettre_en_service, lambda i: i.statut == 'BROUILLON', style='primaire',
                champs=[('date', 'Date de mise en service (vide : celle de la fiche)', 'date', False)]),
@@ -113,12 +119,64 @@ class Parc(Ressource):
         if obj.statut == 'EN_SERVICE' and not obj.sorties.filter(statut='BROUILLON').exists():
             liens.append(('Céder ou mettre au rebut', reverse('creer', args=['sorties-immobilisations'])
                           + f'?immobilisation={obj.pk}'))
+        if obj.statut == 'EN_SERVICE':          # § 5.3.8 : par une demande approuvée selon son circuit
+            demande = reverse('creer', args=['annulations-immobilisations']) + f'?immobilisation={obj.pk}&nature='
+            if obj.echeances.filter(statut='COMPTABILISEE').exists():
+                liens.append(('Demander l\'annulation de dotations', demande + 'DOTATIONS'))
+            liens.append(('Demander l\'annulation de la mise en service', demande + 'MISE_EN_SERVICE'))
         return liens
 
     def contexte(self, obj, request):
         tableau = s.tableau_annuel(obj)
         return {'tableau': tableau, 'previsionnel': not tableau and bool(obj.date_mise_en_service) and s.tableau_previsionnel(obj),
                 'suivi': s.suivi_unites(obj) if obj.methode == 'UNITES' and obj.statut != 'BROUILLON' else None}
+
+
+@enregistrer
+class Annulations(Ressource):
+    """§ 5.3.8 — demandes d'annulation de dotations comptabilisées ou d'une mise en service, préparées depuis la fiche et
+    exécutées seulement à la dernière approbation de leur circuit ; elles montrent leurs écritures d'annulation."""
+    modele = DemandeAnnulationImmobilisation
+    slug = 'annulations-immobilisations'
+    groupe = G
+    titre = 'Annulations d\'immobilisations'
+    colonnes = ('numero', 'date', 'immobilisation', 'nature', 'mois', 'demandeur', 'statut', 'role_attendu')
+    recherche = ('numero', 'immobilisation__numero', 'immobilisation__designation', 'motif')
+    filtres = ('statut', 'nature')
+    champs = ['immobilisation', 'nature', 'mois', 'motif']
+    sections = [('', ['numero', 'immobilisation', 'nature', 'mois', 'date', 'motif', 'demandeur', 'statut', 'role_attendu',
+                      'motif_refus', 'ecriture_mise_en_service'])]
+    actions = actions_circuit(EQUIPE)
+    gabarit = '_circuit.html'
+    roles = EQUIPE
+    lecteurs = [CDG]
+
+    def peut_voir(self, user):
+        """Comme les fiches, plus les rôles qui décident des annulations (circuits ou demandes en attente)."""
+        return super().peut_voir(user) or a_role(user, list(roles_approbateurs(DemandeAnnulationImmobilisation)))
+
+    def modifiable(self, obj):
+        return obj.statut in ('BROUILLON', 'REFUSEE')
+
+    def autorise(self, action, obj, user):
+        return autorise_circuit(action, obj, user)
+
+    def formulaire(self, form, request, obj):
+        if 'immobilisation' in form.fields:      # un bien en service (celui de la demande, s'il ne l'est plus)
+            form.fields['immobilisation'].queryset = Immobilisation.objects.filter(
+                Q(statut='EN_SERVICE') | Q(pk=getattr(obj, 'immobilisation_id', None)))
+        if 'mois' in form.fields:                # un mois se choisit comme tel (AAAA-MM)
+            champ = form.fields['mois']
+            champ.widget = forms.DateInput(attrs={'type': 'month', 'placeholder': 'AAAA-MM'}, format='%Y-%m')
+            champ.input_formats = ['%Y-%m', '%Y-%m-%d']
+
+    def apres_enregistrement(self, obj, request):
+        if not obj.demandeur_id:
+            obj.demandeur = request.user
+            obj.save(update_fields=['demandeur'])
+
+    def liens(self, obj):
+        return [(f'Écriture {e.numero} du {e.date:%d/%m/%Y}', reverse('detail', args=['ecritures', e.pk])) for e in obj.ecritures()]
 
 
 @enregistrer

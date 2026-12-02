@@ -56,7 +56,8 @@ EVENEMENTS = [({'echeances__statut': 'COMPTABILISEE'}, 'une dotation comptabilis
               ({'complements__isnull': False}, 'un complément de valeur'),
               ({'sorties__isnull': False}, 'une sortie'),
               ({'lignes_inventaire__isnull': False}, 'une ligne d\'inventaire'),
-              ({'lignes_facture__isnull': False}, 'une facture rattachée')]
+              ({'lignes_facture__isnull': False}, 'une facture rattachée'),
+              ({'annulations__isnull': False}, 'une demande d\'annulation')]
 HEURE = re.compile(r'(\S+)(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?')
 
 

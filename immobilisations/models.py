@@ -9,8 +9,8 @@ from django.db.models import DecimalField, OuterRef, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from core.models import (ZERO, CentreCout, Compte, CompteTresorerie, Document, Ecriture, ErreurMetier, Tiers, Usine,
-                         param_texte, periode_ouverte)
+from core.models import (ZERO, CentreCout, Compte, CompteTresorerie, DemandeApprouvable, Document, Ecriture, ErreurMetier,
+                         Tiers, Usine, param_texte, periode_ouverte)
 from .plan import coefficient_degressif, echeancier, fin_de_mois, prorata
 
 METHODES = [('LINEAIRE', 'Linéaire'), ('DEGRESSIF', 'Dégressif'), ('UNITES', 'Unités d\'œuvre')]
@@ -685,3 +685,50 @@ class ImportParc(models.Model):
     @property
     def reference(self):
         return f'IMPORT-{self.pk}'
+
+
+class DemandeAnnulationImmobilisation(Document, DemandeApprouvable):
+    """§ 5.3.8 — annulation des dotations comptabilisées à partir d'un mois, ou de la mise en service d'un bien avec
+    toutes ses dotations : soumise au circuit de sa nature, exécutée seulement à la dernière approbation. Ses écritures
+    d'annulation portent son numéro : c'est la référence qu'elle garde (voir `immobilisations.annulations`)."""
+    SOUCHE = 'DAI'
+    NATURES = [('DOTATIONS', 'Annulation de dotations comptabilisées'), ('MISE_EN_SERVICE', 'Annulation de la mise en service')]
+    CIRCUITS = ('ANNULATION_DOTATIONS', 'ANNULATION_MISE_EN_SERVICE')
+    immobilisation = models.ForeignKey(Immobilisation, on_delete=models.PROTECT, related_name='annulations',
+                                       verbose_name='Immobilisation')
+    nature = models.CharField('Nature', max_length=15, choices=NATURES, default='DOTATIONS')
+    mois = models.DateField('Annuler à partir du mois de', null=True, blank=True,
+                            help_text='Annulation de dotations : le premier mois annulé. Toutes les dotations comptabilisées '
+                                      'qui le suivent le sont avec lui : un mois intermédiaire ne s\'annule pas seul.')
+    date = models.DateField('Date de la demande', default=timezone.localdate, editable=False)
+    ecriture_mise_en_service = models.ForeignKey(Ecriture, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                                 editable=False, verbose_name='Écriture de mise en service inversée')
+
+    class Meta:
+        verbose_name = 'Demande d\'annulation d\'immobilisation'
+        verbose_name_plural = 'Demandes d\'annulation d\'immobilisations'
+        ordering = ['-id']
+
+    def clean(self):
+        if self.nature == 'DOTATIONS' and not self.mois:
+            raise ValidationError({'mois': 'Indiquez le premier mois dont la dotation est annulée.'})
+
+    def save(self, *args, **kwargs):
+        # Un mois se garde à son premier jour ; l'annulation d'une mise en service annule toutes les dotations.
+        self.mois = self.mois.replace(day=1) if self.mois and self.nature == 'DOTATIONS' else None
+        super().save(*args, **kwargs)
+
+    def type_circuit(self):
+        return 'ANNULATION_DOTATIONS' if self.nature == 'DOTATIONS' else 'ANNULATION_MISE_EN_SERVICE'
+
+    def controler(self):
+        from .annulations import controler
+        controler(self)
+
+    def executer(self, user):
+        from .annulations import executer
+        return executer(self, user)
+
+    def ecritures(self):
+        """Les écritures d'annulation : leur pièce est le numéro de la demande."""
+        return Ecriture.objects.filter(piece=self.numero).select_related('journal').order_by('date', 'id')

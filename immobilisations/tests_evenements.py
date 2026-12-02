@@ -12,18 +12,20 @@ from django.core.management import call_command
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
-from django.utils import timezone
-
-from core.ecrans import CDG, COMPTA, DG
 from django.db.models import Sum
+from django.utils import timezone
 
 from compta import services as cs
 from compta.models import FactureFournisseur, LigneFacture
-from core.models import (CentreCout, Compte, Ecriture, EcritureAnalytique, ErreurMetier, Historique, LigneEcriture,
-                         Parametre, Tiers, Usine)
+from core import approbations as ap
+from core.ecrans import ACHATS, ADMIN, CDG, COMPTA, DG
+from core.models import (CentreCout, CircuitApprobation, Compte, Ecriture, EcritureAnalytique, ErreurMetier, EtapeCircuit,
+                         Historique, LigneEcriture, Parametre, Tiers, Usine)
+from core.notifications import demandeurs
 from immobilisations import services as s
 from immobilisations.importation import COLONNES, importer_parc, modele_import, supprimer_import
-from immobilisations.models import (CategorieImmobilisation, ComplementValeur, DepreciationImmobilisation, Immobilisation,
+from immobilisations.models import (CategorieImmobilisation, ComplementValeur, DemandeAnnulationImmobilisation,
+                                    DepreciationImmobilisation, Immobilisation,
                                     ImportParc, InventaireImmobilisations, LigneInventaireImmobilisation,
                                     ReevaluationImmobilisation, SortieImmobilisation)
 from immobilisations.tests import AidesFacture, Base, solde
@@ -1224,8 +1226,9 @@ class Import(Base):
         self.assertEqual(Immobilisation.objects.count(), 1)
 
     def test_suppression_refusee_par_chaque_evenement(self):
-        """Une dépréciation, une réévaluation, un complément de valeur ou une facture rattachée, même en brouillon,
-        interdisent la suppression de l'import, avec un message qui nomme le bien et l'événement."""
+        """Une dépréciation, une réévaluation, un complément de valeur, une facture rattachée ou une demande
+        d'annulation, même en brouillon, interdisent la suppression de l'import, avec un message qui nomme le bien et
+        l'événement."""
         imp = self.importer(self.LIGNE)
         i = imp.immobilisations.get()
         facture = FactureFournisseur.objects.create(fournisseur=Tiers.objects.create(type='FRAIS_GENERAUX', nom='Constructeur'),
@@ -1238,7 +1241,9 @@ class Import(Base):
                                                                    valeur_reevaluee=3000000, reference='Expertise'), 'une réévaluation'),
                 (lambda: ComplementValeur.objects.create(immobilisation=i, date=date(2026, 2, 15), montant=1000,
                                                          ligne_facture=ligne()), 'un complément de valeur'),
-                (lambda: ligne(immobilisation=i), 'une facture rattachée')):
+                (lambda: ligne(immobilisation=i), 'une facture rattachée'),
+                (lambda: DemandeAnnulationImmobilisation.objects.create(immobilisation=i, nature='MISE_EN_SERVICE',
+                                                                        motif='Reprise erronée'), 'une demande d\'annulation')):
             objet = creer()
             with self.assertRaisesMessage(ErreurMetier, f'Suppression impossible : {i.numero} a {evenement}.'):
                 supprimer_import(imp, self.compta)
@@ -1270,3 +1275,332 @@ class Import(Base):
         self.assertTrue(ImportParc.objects.exists())             # un lien suivi ne supprime rien
         self.client.post(reverse('immobilisations-import-supprimer', args=[imp.pk]))
         self.assertFalse(ImportParc.objects.exists())
+
+
+class Annulations(Base):
+    """§ 5.3.8 — annulation de dotations comptabilisées ou d'une mise en service : une demande soumise au circuit de sa
+    nature (la Direction par défaut), exécutée seulement à la dernière approbation ; ses écritures portent son numéro."""
+
+    def setUp(self):
+        self.compta, self.dg = utilisateur('compta', COMPTA), utilisateur('dg', DG)
+
+    def doter(self, mois=6):
+        """Bien en service au 01/01/2026 (100 000 F par mois), dotations comptabilisées jusqu'au mois donné."""
+        i = self.en_service()
+        s.comptabiliser_dotations(date(2026, mois, 1))
+        return i
+
+    def hangar(self):
+        """Bâtiment né d'une facture (en cours 239), 30 000 000 F sur 20 ans (125 000 F par mois), en service au
+        01/01/2026 : sa mise en service a viré sa valeur du 239 au 231."""
+        h = Immobilisation.objects.create(designation='Hangar de stockage', categorie=CategorieImmobilisation.objects.get(code='BATIMENTS'),
+                                          valeur=30000000, date_acquisition=date(2025, 12, 10),
+                                          compte_acquisition=Compte.objects.get(numero='239'))
+        s.mettre_en_service(h, None, {'date': '2026-01-01'})
+        return h
+
+    def unites(self):
+        """Unités d'œuvre (10 000 h prévues), départ 1 000 h au 01/01/2026 : 1 500 h fin janvier et 2 100 h fin février,
+        soit 600 000 F et 720 000 F de dotations comptabilisées."""
+        i = self.immobilisation(methode='UNITES', unites_prevues=10000, releve_depart=1000)
+        eq = Equipement.objects.create(code='SECH-A', designation='Séchoir A', usine=Usine.objects.get(code='U01'),
+                                       centre_cout=i.centre_cout, immobilisation=i)
+        i.compteur = Compteur.objects.create(equipement=eq, type='HEURES')
+        i.save()
+        s.mettre_en_service(i, None, {'date': '2026-01-01'})
+        for jour, valeur in ((date(2026, 1, 31), 1500), (date(2026, 2, 28), 2100)):
+            Releve.objects.create(compteur=i.compteur, date=jour, valeur=valeur)
+        s.comptabiliser_dotations(date(2026, 2, 1))
+        return i
+
+    def demander(self, i, nature='DOTATIONS', mois=date(2026, 4, 1), par=None):
+        par = par or self.compta
+        d = DemandeAnnulationImmobilisation.objects.create(immobilisation=i, nature=nature, mois=mois, demandeur=par,
+                                                           motif='Plan d\'amortissement erroné')
+        ap.soumettre(d, par)
+        return d
+
+    def annuler(self, i, **demande):
+        d = self.demander(i, **demande)
+        message = ap.approuver(d, self.dg)
+        d.refresh_from_db()
+        i.refresh_from_db()
+        return d, message
+
+    def test_annule_les_dotations_a_partir_d_un_mois(self):
+        """Dotations de janvier à juin passées ; demande à partir d'avril, soumise par le comptable, approuvée par la
+        DG : trois écritures 2841 / 6813 de 100 000 F datées des 30/04, 31/05 et 30/06, mêmes axes que les dotations
+        (même si le bien a changé de rattachement depuis, et sans ceux d'un autre bien de la même pièce), listées par
+        `demande.ecritures()` ; les trois échéances redeviennent PREVUE ; amortissements cumulés 300 000 F. La routine
+        les repasse, sur le nouveau rattachement."""
+        i = self.en_service()
+        self.en_service(designation='Groupe électrogène', centre_cout=CentreCout.objects.get(code='ADMIN'))
+        s.comptabiliser_dotations(date(2026, 6, 1))
+        s.rattacher(i, None, {'centre_cout': CentreCout.objects.get(code='MAINT-U01').pk})
+        d, message = self.annuler(i)
+        self.assertEqual(d.statut, 'APPROUVEE')
+        self.assertIn('3 dotations annulées à partir de 04/2026', message)
+        mois = [date(2026, 4, 30), date(2026, 5, 31), date(2026, 6, 30)]
+        ecritures = list(d.ecritures())
+        self.assertEqual([(e.date, e.piece, e.journal.code, lignes(e)) for e in ecritures],
+                         [(jour, d.numero, 'OD', [('2841', 100000, 0), ('6813', 0, 100000)]) for jour in mois])
+        self.assertEqual(sorted((a.date, a.centre_cout.code, a.montant)
+                                for a in EcritureAnalytique.objects.filter(ligne__ecriture__in=ecritures)),
+                         [(jour, 'PROD-U01', -100000) for jour in mois])
+        self.assertEqual(list(i.echeances.filter(date__lte=mois[-1]).values_list('statut', flat=True)),
+                         ['COMPTABILISEE'] * 3 + ['PREVUE'] * 3)
+        self.assertFalse(i.echeances.filter(statut='PREVUE', ecriture__isnull=False).exists())
+        self.assertEqual((i.amortissements_cumules(), i.vnc(), solde('2841'), solde('6813')),
+                         (300000, 11700000, -900000, 900000))
+        self.assertTrue(Historique.objects.filter(objet_type='Immobilisation', objet_id=str(i.pk),
+                                                  action='Annulation de dotations', detail__startswith=d.numero).exists())
+        s.comptabiliser_dotations(date(2026, 6, 1))
+        self.assertEqual(i.amortissements_cumules(), 600000)
+        avril = EcritureAnalytique.objects.filter(compte__numero='6813', date=mois[0]).order_by()
+        self.assertEqual(dict(avril.values_list('centre_cout__code').annotate(t=Sum('montant'))),
+                         {'PROD-U01': 0, 'MAINT-U01': 100000, 'ADMIN': 100000})
+
+    def test_axes_de_la_fiche_a_defaut(self):
+        """Une dotation passée sans journal analytique (base reprise d'avant le module 9) est contre-passée sur les axes
+        de la fiche : son compte analytique et son site, même quand ce compte n'est pas celui d'un site."""
+        i = self.doter()
+        EcritureAnalytique.objects.filter(compte__numero='6813').delete()
+        s.rattacher(i, None, {'centre_cout': CentreCout.objects.get(code='ADMIN').pk, 'usine': Usine.objects.get(code='U01').pk})
+        d, _ = self.annuler(i, mois=date(2026, 6, 1))
+        self.assertEqual([(a.centre_cout.code, a.usine.code if a.usine else None, a.montant)
+                          for a in EcritureAnalytique.objects.filter(ligne__ecriture__in=d.ecritures())],
+                         [('ADMIN', 'U01', -100000)])
+
+    def test_rien_avant_la_derniere_approbation(self):
+        """Circuit en deux étapes (contrôle de gestion puis Direction) : après la première approbation, rien n'a bougé ;
+        une seconde demande sur le bien attend que la première soit décidée ; refusée, la demande laisse les dotations
+        en place, et se soumet à nouveau. Le mois demandé est gardé à son premier jour ; sans mois, pas de demande. Une
+        demande encore en brouillon sur le bien n'attend rien et ne bloque rien ; le demandeur est prévenu des décisions,
+        même s'il n'a pas soumis depuis l'écran."""
+        EtapeCircuit.objects.filter(circuit__code='ANNULATION_DOTATIONS').delete()
+        circuit = CircuitApprobation.objects.get(code='ANNULATION_DOTATIONS')
+        for rang, role in enumerate((CDG, DG), 1):
+            EtapeCircuit.objects.create(circuit=circuit, rang=rang, role=Group.objects.get(name=role))
+        i = self.doter()
+        ecritures = Ecriture.objects.count()
+        with self.assertRaisesMessage(ErreurMetier, 'Indiquez le premier mois dont la dotation est annulée.'):
+            self.demander(i, mois=None)
+        DemandeAnnulationImmobilisation.objects.create(immobilisation=i, nature='MISE_EN_SERVICE', demandeur=self.compta,
+                                                       motif='À l\'étude')
+        d = self.demander(i, mois=date(2026, 4, 15))
+        self.assertEqual((d.mois, demandeurs(d)), (date(2026, 4, 1), {self.compta}))
+        ap.approuver(d, utilisateur('cdg', CDG))
+        d.refresh_from_db()
+        self.assertEqual((d.statut, d.role_attendu(), Ecriture.objects.count()), ('SOUMISE', DG, ecritures))
+        self.assertEqual(i.echeances.filter(statut='COMPTABILISEE').count(), 6)
+        with self.assertRaisesMessage(ErreurMetier, f'Une demande d\'annulation est déjà en attente d\'approbation sur '
+                                                    f'{i.numero} : {d.numero}.'):
+            self.demander(i, nature='MISE_EN_SERVICE')
+        ap.refuser(d, self.dg, {'motif': 'Le plan est juste'})
+        d.refresh_from_db()
+        self.assertEqual((d.statut, Ecriture.objects.count(), i.echeances.filter(statut='COMPTABILISEE').count()),
+                         ('REFUSEE', ecritures, 6))
+        ap.soumettre(d, self.compta)
+        d.refresh_from_db()
+        self.assertEqual((d.statut, d.etape), ('SOUMISE', 1))
+
+    def test_annulation_datee_au_lendemain_du_verrou(self):
+        """DATE_VERROU au 31/05/2026 : avril et mai sont annulés le 01/06/2026, juin à sa date ; l'écriture de mise en
+        service d'un bâtiment, du 01/01/2026, est inversée le 01/06/2026."""
+        i, hangar = self.en_service(), self.hangar()
+        s.comptabiliser_dotations(date(2026, 6, 1))
+        Parametre.objects.update_or_create(cle='DATE_VERROU', defaults={'valeur': '2026-05-31'})
+        total = lambda e: sum(l.debit for l in e.lignes.all())                                            # noqa: E731
+        d, _ = self.annuler(i)
+        self.assertEqual([(e.date, total(e)) for e in d.ecritures()], [(date(2026, 6, 1), 200000), (date(2026, 6, 30), 100000)])
+        self.assertEqual(i.amortissements_cumules(), 300000)
+        d, _ = self.annuler(hangar, nature='MISE_EN_SERVICE')
+        self.assertEqual([(e.date, total(e)) for e in d.ecritures()],
+                         [(date(2026, 6, 1), 625000), (date(2026, 6, 1), 30000000), (date(2026, 6, 30), 125000)])
+
+    def test_refusee_apres_une_sortie_ou_une_depreciation(self):
+        """Une dépréciation validée au 31/05 bloque une annulation à partir d'avril et celle de la mise en service, pas
+        une annulation à partir de juin, que ni une dépréciation ni une sortie encore à valider ne bloquent ; sans
+        dotation comptabilisée à partir du mois, rien à annuler ; une sortie validée bloque tout."""
+        i = self.doter(mois=5)
+        dpi = DepreciationImmobilisation.objects.create(immobilisation=i, date=date(2026, 5, 31), sens='DOTATION',
+                                                        montant=1000000, motif='Choc')
+        s.valider_depreciation(dpi)
+        s.comptabiliser_dotations(date(2026, 6, 1))
+        with self.assertRaisesMessage(ErreurMetier, f'La dotation de dépréciation {dpi.numero} du 31/05/2026 ne s\'annule '
+                                                    'pas : les dotations comptabilisées avant cette opération non plus.'):
+            self.demander(i)
+        with self.assertRaisesMessage(ErreurMetier, f'La dotation de dépréciation {dpi.numero} du 31/05/2026 ne s\'annule '
+                                                    f'pas : la mise en service de {i.numero} non plus.'):
+            self.demander(i, nature='MISE_EN_SERVICE')
+        with self.assertRaisesMessage(ErreurMetier, f'Aucune dotation de {i.numero} n\'est comptabilisée à partir de '
+                                                    '07/2026 : il n\'y a rien à annuler.'):
+            self.demander(i, mois=date(2026, 7, 1))
+        brouillon = DepreciationImmobilisation.objects.create(immobilisation=i, date=date(2026, 6, 30), sens='DOTATION',
+                                                              montant=100000, motif='À l\'étude')
+        sortie = SortieImmobilisation.objects.create(immobilisation=i, date=date(2026, 7, 15), type='REBUT', motif='Incendie')
+        d, _ = self.annuler(i, mois=date(2026, 6, 1))
+        juin = [('2841', 91304, 0), ('6813', 0, 91304)]          # 10 500 000 F de valeur nette sur 115 mois
+        self.assertEqual([lignes(e) for e in d.ecritures()], [juin])
+        brouillon.delete()
+        s.valider_sortie(sortie)
+        for nature in ('DOTATIONS', 'MISE_EN_SERVICE'):
+            with self.assertRaisesMessage(ErreurMetier, f'{i.numero} est sorti du parc (mise au rebut {sortie.numero} du '
+                                                        '15/07/2026) : ses dotations et sa mise en service ne s\'annulent plus.'):
+                self.demander(i, nature=nature, mois=date(2026, 6, 1))
+
+    def test_refusee_apres_une_reevaluation_ou_un_complement(self):
+        """Le refus nomme la première opération qui a changé la valeur du bien à partir du premier mois annulé : une
+        réévaluation validée au 30/04 bloque à partir d'avril, un complément de valeur du 15/05 à partir de mai ; juin
+        reste annulable, même avec une réévaluation à valider au 30/06."""
+        i = self.doter()
+        rvi = ReevaluationImmobilisation.objects.create(immobilisation=i, date=date(2026, 4, 30), valeur_reevaluee=13000000,
+                                                        reference='Expertise', statut='VALIDEE')
+        facture = FactureFournisseur.objects.create(fournisseur=Tiers.objects.create(type='FRAIS_GENERAUX', nom='Constructeur'),
+                                                    date=date(2026, 5, 15), reference='F-1')
+        ComplementValeur.objects.create(immobilisation=i, date=date(2026, 5, 15), montant=500000, ligne_facture=LigneFacture.objects.create(
+            facture=facture, libelle='Révision', prix_unitaire=500000))
+        with self.assertRaisesMessage(ErreurMetier, f'La réévaluation {rvi.numero} du 30/04/2026 ne s\'annule pas'):
+            self.demander(i)
+        with self.assertRaisesMessage(ErreurMetier, f'Le complément de valeur de la facture {facture.numero} du 15/05/2026 '
+                                                    'ne s\'annule pas'):
+            self.demander(i, mois=date(2026, 5, 1))
+        ReevaluationImmobilisation.objects.create(immobilisation=i, date=date(2026, 6, 30), valeur_reevaluee=14000000,
+                                                  reference='Contre-expertise')
+        self.assertEqual(self.demander(i, mois=date(2026, 6, 1)).statut, 'SOUMISE')
+
+    def test_annulation_de_la_mise_en_service(self):
+        """Bâtiment né d'une facture (en cours 239), en service au 01/01/2026, trois dotations passées : elles sont
+        annulées, l'écriture de mise en service est inversée (239 / 231), les échéances disparaissent, la fiche revient
+        à mettre en service et redevient modifiable ; il n'y a plus de mise en service à annuler. Remis en service puis
+        annulé de nouveau, seule la seconde mise en service est inversée."""
+        i = self.hangar()
+        s.comptabiliser_dotations(date(2026, 3, 1))
+        d, message = self.annuler(i, nature='MISE_EN_SERVICE')
+        self.assertIn(f'{i.numero} revient à mettre en service', message)
+        dotation = [('2831', 125000, 0), ('6813', 0, 125000)]
+        self.assertEqual([(e.date, lignes(e)) for e in d.ecritures()],
+                         [(date(2026, 1, 1), [('231', 0, 30000000), ('239', 30000000, 0)]), (date(2026, 1, 31), dotation),
+                          (date(2026, 2, 28), dotation), (date(2026, 3, 31), dotation)])
+        self.assertEqual([solde(c) for c in ('231', '239', '2831', '6813')], [0, 0, 0, 0])
+        self.assertEqual((i.statut, i.echeances.count(), i.base_plan, i.date_effet_plan, i.date_mise_en_service, d.mois),
+                         ('BROUILLON', 0, None, None, date(2026, 1, 1), None))
+        self.assertEqual(d.ecriture_mise_en_service.piece, i.numero)
+        self.assertTrue(Historique.objects.filter(objet_type='Immobilisation', objet_id=str(i.pk), detail__startswith=d.numero,
+                                                  action='Annulation de la mise en service').exists())
+        with self.assertRaisesMessage(ErreurMetier, f'{i.numero} n\'est pas en service : il n\'y a pas de mise en service '
+                                                    'à annuler.'):
+            self.demander(i, nature='MISE_EN_SERVICE')
+        i.duree = 25                                                       # de nouveau modifiable
+        i.save()
+        s.mettre_en_service(i, None, {'date': '2026-02-01'})
+        self.assertEqual((solde('231'), solde('239'), i.echeances.first().montant), (30000000, -30000000, 100000))
+        d2, _ = self.annuler(i, nature='MISE_EN_SERVICE')
+        self.assertEqual([(e.date, lignes(e)) for e in d2.ecritures()],
+                         [(date(2026, 2, 1), [('231', 0, 30000000), ('239', 30000000, 0)])])
+        self.assertEqual((solde('231'), solde('239')), (0, 0))
+
+    def test_une_mise_en_service_n_est_inversee_qu_une_fois(self):
+        """La mise en service du hangar, annulée, a été inversée ; remis en service sans écriture (son compte
+        d'immobilisation est devenu celui de son acquisition), le hangar s'annule sans inverser la première de nouveau."""
+        hangar = self.hangar()
+        self.annuler(hangar, nature='MISE_EN_SERVICE')
+        hangar.compte_immobilisation = Compte.objects.get(numero='239')
+        hangar.save()
+        s.mettre_en_service(hangar, None, {'date': '2026-01-01'})
+        d, _ = self.annuler(hangar, nature='MISE_EN_SERVICE')
+        self.assertEqual((d.ecritures().count(), d.ecriture_mise_en_service, solde('231'), solde('239')), (0, None, 0, 0))
+
+    def test_unites_les_echeances_annulees_disparaissent(self):
+        """Unités d'œuvre : l'annulation de février supprime son échéance au lieu de la remettre à comptabiliser ; la
+        routine la recalcule sur le relevé corrigé. L'annulation de la mise en service supprime toutes les échéances ;
+        les relevés du compteur restent."""
+        i = self.unites()
+        d, message = self.annuler(i, mois=date(2026, 2, 1))
+        self.assertIn('1 dotation annulée à partir de 02/2026', message)
+        self.assertEqual([lignes(e) for e in d.ecritures()], [[('2841', 720000, 0), ('6813', 0, 720000)]])
+        self.assertEqual(list(i.echeances.values_list('date', 'statut')), [(date(2026, 1, 31), 'COMPTABILISEE')])
+        Releve.objects.filter(compteur=i.compteur, date=date(2026, 2, 28)).update(valeur=2000)
+        s.comptabiliser_dotations(date(2026, 2, 1))
+        self.assertEqual(list(i.echeances.values_list('date', 'montant', 'statut')),
+                         [(date(2026, 1, 31), 600000, 'COMPTABILISEE'), (date(2026, 2, 28), 600000, 'COMPTABILISEE')])
+        d2, _ = self.annuler(i, nature='MISE_EN_SERVICE')
+        self.assertEqual((i.statut, i.echeances.count(), d2.ecritures().count(), i.compteur.releves.count()),
+                         ('BROUILLON', 0, 2, 3))
+        self.assertEqual(solde('6813'), 0)
+
+    def test_le_demandeur_n_approuve_pas_sa_demande(self):
+        """Ni le demandeur, même administrateur, ni l'auteur de la soumission ne décident de la demande : l'écran leur
+        refuse l'approbation ; la Direction, elle, décide."""
+        i = self.doter()
+        admin = utilisateur('admin', COMPTA, ADMIN)
+        d = self.demander(i, par=admin)
+        self.assertFalse(ap.peut_decider(d, admin))
+        self.client.force_login(admin)
+        self.assertEqual(self.client.post(reverse('action', args=['annulations-immobilisations', d.pk, 'approuver'])).status_code,
+                         403)
+        d.refresh_from_db()
+        self.assertEqual(d.statut, 'SOUMISE')
+        self.assertTrue(ap.peut_decider(d, self.dg))
+
+    def test_l_approbateur_du_circuit_voit_la_demande(self):
+        """Un rôle étranger au module, que le circuit désigne (Achats), voit la demande qui l'attend et la décide."""
+        EtapeCircuit.objects.filter(circuit__code='ANNULATION_MISE_EN_SERVICE').update(role=Group.objects.get(name=ACHATS))
+        d = self.demander(self.en_service(), nature='MISE_EN_SERVICE')
+        self.client.force_login(utilisateur('acheteur', ACHATS))
+        self.assertEqual(self.client.get(reverse('detail', args=['annulations-immobilisations', d.pk])).status_code, 200)
+        self.client.post(reverse('action', args=['annulations-immobilisations', d.pk, 'approuver']))
+        d.refresh_from_db()
+        self.assertEqual(d.statut, 'APPROUVEE')
+
+    def test_depuis_la_fiche(self):
+        """La fiche en service propose l'annulation de la mise en service et, si des dotations sont comptabilisées,
+        celle de dotations, une fiche à mettre en service aucune ; la demande préremplie, sans mois, est refusée ; créée
+        par le comptable, elle se soumet ; la Direction la trouve dans ses tâches, la voit et l'approuve depuis l'écran ;
+        exécutée, elle montre ses écritures, son demandeur est prévenu de la décision et elle ne se modifie plus."""
+        i = self.doter()
+        neuve = self.en_service(designation='Presse neuve')
+        self.client.force_login(self.compta)
+        creer = reverse('creer', args=['annulations-immobilisations'])
+        fiche = self.client.get(reverse('detail', args=['immobilisations', i.pk])).content.decode()
+        for nature in ('DOTATIONS', 'MISE_EN_SERVICE'):
+            self.assertIn(f'{creer}?immobilisation={i.pk}&amp;nature={nature}', fiche)
+        fiche = self.client.get(reverse('detail', args=['immobilisations', neuve.pk])).content.decode()
+        self.assertIn(f'{creer}?immobilisation={neuve.pk}&amp;nature=MISE_EN_SERVICE', fiche)
+        self.assertNotIn('nature=DOTATIONS', fiche)
+        brouillon = self.immobilisation(designation='Presse à l\'étude')
+        fiche = self.client.get(reverse('detail', args=['immobilisations', brouillon.pk])).content.decode()
+        self.assertNotIn(f'{creer}?immobilisation={brouillon.pk}', fiche)
+        self.assertContains(self.client.get(f'{creer}?immobilisation={i.pk}&nature=DOTATIONS'), 'type="month"')
+        sans_mois = self.client.post(creer, {'immobilisation': i.pk, 'nature': 'DOTATIONS', 'motif': 'Plan erroné'})
+        self.assertContains(sans_mois, 'Indiquez le premier mois dont la dotation est annulée.')
+        self.client.post(creer, {'immobilisation': i.pk, 'nature': 'DOTATIONS', 'mois': '2026-04', 'motif': 'Plan erroné'})
+        d = DemandeAnnulationImmobilisation.objects.get()
+        self.assertEqual((d.statut, d.demandeur, d.mois), ('BROUILLON', self.compta, date(2026, 4, 1)))
+        self.client.post(reverse('action', args=['annulations-immobilisations', d.pk, 'soumettre']))
+        self.client.force_login(self.dg)
+        self.assertEqual(ap.taches(self.dg), [('Demandes à approuver', 1,
+                                               reverse('liste', args=['annulations-immobilisations']) + '?statut=SOUMISE')])
+        page = reverse('detail', args=['annulations-immobilisations', d.pk])
+        self.assertEqual(self.client.get(page).status_code, 200)
+        self.client.post(reverse('action', args=['annulations-immobilisations', d.pk, 'approuver']))
+        d.refresh_from_db()
+        self.assertEqual((d.statut, d.ecritures().count()), ('APPROUVEE', 3))
+        contenu = self.client.get(page).content.decode()
+        for e in d.ecritures():
+            self.assertIn(reverse('detail', args=['ecritures', e.pk]), contenu)
+        self.assertEqual(demandeurs(d), {self.compta})
+        self.client.force_login(self.compta)
+        self.assertRedirects(self.client.get(reverse('modifier', args=['annulations-immobilisations', d.pk])), page)
+
+    def test_une_demande_refusee_garde_son_bien(self):
+        """Une demande refusée se modifie encore, sur son bien même s'il n'est plus en service (sa mise en service a été
+        annulée entre-temps) : le formulaire le garde."""
+        i = self.doter()
+        d = self.demander(i)
+        ap.refuser(d, self.dg, {'motif': 'Le plan est juste'})
+        self.annuler(i, nature='MISE_EN_SERVICE')
+        self.client.force_login(self.compta)
+        page = self.client.get(reverse('modifier', args=['annulations-immobilisations', d.pk])).content.decode()
+        self.assertIn(f'<option value="{i.pk}" selected>', page)
+        self.assertIn('value="2026-04"', page)
