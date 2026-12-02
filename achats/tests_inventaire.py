@@ -545,9 +545,12 @@ class Page(Base):
         self.assertEqual(mode_inventaire('PF'), 'PERMANENT')
 
     def test_la_fiche_du_parametre_mene_a_la_page(self):
+        """Seules les fiches des modes d'inventaire mènent à la page (le menu y mène aussi : on lit les liens de la fiche)."""
         self.client.force_login(User.objects.create_superuser('admin7', password='x'))
-        p = Parametre.objects.get(cle='MODE_INVENTAIRE_PF')
-        self.assertContains(self.client.get(reverse('detail', args=['parametres', p.pk])), reverse('regularisation_stocks'))
+        for cle, liens in (('MODE_INVENTAIRE_PF', [('Changer de mode d\'inventaire', reverse('regularisation_stocks'))]),
+                           ('FOURNISSEUR_DEMANDE_ACHAT', [])):
+            p = Parametre.objects.get(cle=cle)
+            self.assertEqual(self.client.get(reverse('detail', args=['parametres', p.pk])).context['liens'], liens, cle)
 
 
 class Annuler(Exception):
