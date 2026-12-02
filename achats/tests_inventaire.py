@@ -15,8 +15,10 @@ from django.urls import reverse
 from compta import services as cs
 from compta.models import FactureClient
 from core.models import (FAMILLES_STOCK, Article, CategorieArticle, CentreCout, Compte, ConfigurationFNE, Ecriture,
-                         EcritureAnalytique, Entrepot, ErreurMetier, LigneEcriture, Parametre, RegleComptable, Tiers, Usine,
-                         comptabiliser_stock, entrepot, famille_stock, mode_inventaire, mouvement)
+                         EcritureAnalytique, Entrepot, ErreurMetier, LigneEcriture, MouvementStock, Parametre, RegleComptable,
+                         Tiers, Usine, ZoneCollecte, comptabiliser_stock, entrepot, famille_stock, mode_inventaire, mouvement)
+from core.fabrique import colis_en_stock, fdt_en_stock
+from planteurs.models import TypePrime
 from production.models import CentreCharge
 from . import services as acs
 from .models import CommandeAchat, LigneCommande, LigneSortie, SortieStock
@@ -195,3 +197,26 @@ class Ecritures(Base):
         with self.assertRaises(ErreurMetier):
             comptabiliser_stock('CONSO_FDT', 'INTERMITTENT', J, 'Consommation', 1000, piece='P-7')
         self.assertFalse(EcritureAnalytique.objects.filter(piece='P-7').exists())
+
+
+class FondDeTasse(Base):
+    def test_reception_et_prime_au_compte_d_achat(self):
+        self.regler('FDT', 'INTERMITTENT')
+        TypePrime.objects.create(code='KG', libelle='Prime kg', forme='KG', montant_kg=5, date_debut=date(2026, 1, 1))
+        zone = ZoneCollecte.objects.create(code='ZT', libelle='Zone du test')
+        fdt_en_stock(3000, zone=zone)                     # 1 050 000 F reçus le 5 mars, 15 000 F de primes le 28
+        self.assertEqual((self.solde('6021'), self.solde('321')), (1065000, 0))
+        self.assertEqual(self.analytique('origine', centre_cout__code='STK-FDT', zone=zone, compte__numero='6021'),
+                         {'PRIME_FDT': 15000, 'RECEPTION_FDT': 1050000})
+        self.assertEqual(set(MouvementStock.objects.values_list('mode', flat=True)), {'INTERMITTENT'})
+
+    def test_consommation_par_deversement(self):
+        self.regler('FDT', 'INTERMITTENT')
+        colis_en_stock({})                                 # 2 100 kg consommés : 735 000 F
+        conso = EcritureAnalytique.objects.filter(origine='CONSO_FDT')
+        self.assertFalse(LigneEcriture.objects.filter(compte__numero__in=('321', '6032')).exists())
+        self.assertEqual(self.analytique('activite', origine='CONSO_FDT'), {'': -735000, 'ACHAT_FDT': 735000})
+        quantites = {centre: q for centre, _, q in conso.order_by().values_list('centre_cout__code', 'activite')
+                     .annotate(q=Sum('quantite'))}
+        self.assertEqual(quantites, {'STK-FDT': -2100, None: 2100})          # −2 100 kg en stock, +2 100 kg consommés
+        self.assertEqual({(e.compte.numero, e.deversement_direct) for e in conso}, {('6032', True)})

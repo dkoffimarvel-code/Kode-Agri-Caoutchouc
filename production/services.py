@@ -4,8 +4,8 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 
-from core.models import (ZERO, Article, ErreurMetier, comptabiliser, date_saisie, entrepot, journaliser, mouvement, param,
-                         prochain_numero, stock)
+from core.models import (ZERO, Article, ErreurMetier, comptabiliser, comptabiliser_stock, date_saisie, entrepot, journaliser,
+                         mode_inventaire, mouvement, param, prochain_numero, stock)
 from .models import (MOTIFS, TESTS, Colis, ColisPanier, ControlePanier, HistoriqueSpec, OFMelange, OFProduction,
                      SeuilGrade, statut_defaut)
 
@@ -65,9 +65,11 @@ def _consommer(melange, quantite, d, reference):
             valeur += val
     if valeur:
         # Analytique : le fond de tasse consommé devient le coût d'achat de l'usine et quitte le centre de stock.
+        # En inventaire intermittent, les mêmes lignes analytiques sans écriture de stock (voir comptabiliser_stock).
         axes = {'usine': melange.usine, 'article': Article.objects.get(code='FDT')}
-        comptabiliser('CONSO_FDT', d, f'Consommation fond de tasse — {reference}', valeur, piece=reference,
-                      analytique_debit={**axes, 'quantite': pris}, analytique_credit={**axes, 'quantite': -pris})
+        comptabiliser_stock('CONSO_FDT', mode_inventaire('FDT'), d, f'Consommation fond de tasse — {reference}', valeur,
+                            piece=reference, analytique_debit={**axes, 'quantite': pris},
+                            analytique_credit={**axes, 'quantite': -pris})
     return pris, valeur, max(restant, ZERO)
 
 
