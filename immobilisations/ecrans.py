@@ -46,8 +46,8 @@ class Parc(Ressource):
     slug = 'immobilisations'
     groupe = G
     titre = 'Fiches immobilisations'
-    colonnes = ('numero', 'designation', 'categorie', 'usine', 'date_mise_en_service', 'valeur', 'amortissements_cumules', 'vnc',
-                'statut')
+    colonnes = ('numero', 'designation', 'categorie', 'usine', 'date_mise_en_service', 'valeur_brute', 'amortissements_cumules',
+                'depreciation', 'vnc', 'statut')
     recherche = ('numero', 'designation', 'numero_serie')
     filtres = ('statut', 'categorie', 'usine')
     totaux = ('valeur',)

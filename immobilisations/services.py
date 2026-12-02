@@ -280,6 +280,8 @@ def valider_depreciation(dpi, user=None, data=None):
     except ValidationError as e:
         raise ErreurMetier(' '.join(e.messages))
     immo = dpi.immobilisation
+    # Compte 29x repris de la catégorie par `controler` : la fiche le garde, figé dès lors.
+    Immobilisation.objects.filter(pk=immo.pk, compte_depreciation__isnull=True).update(compte_depreciation=immo.compte_depreciation)
     nature = 'Dépréciation' if dpi.sens == 'DOTATION' else 'Reprise de dépréciation'
     axes = {'centre_cout': immo.centre_cout, 'usine': immo.usine, 'libelle': f'{nature} {immo.numero} — {immo.designation}'}
     if dpi.sens == 'DOTATION':
@@ -426,7 +428,9 @@ def valider_sortie(sortie, user=None, data=None):
     libelle = f'{sortie.get_type_display()} — {immo.numero} {immo.designation}'
     ecrire(journal_regle('SORTIE_IMMOBILISATION'), jour, libelle, [
         (immo.compte_amortissement, None, sortie.amortissements, 0),
-        (immo.compte_depreciation, None, depreciation, 0),               # le solde de dépréciation est soldé (§ 5.3.2)
+        # Le solde de dépréciation est soldé (§ 5.3.2) ; sans dépréciation, pas de ligne : le bien d'une catégorie sans
+        # compte 29x sort comme avant.
+        *([(immo.compte_depreciation, None, depreciation, 0)] if depreciation else []),
         (compte_regle('SORTIE_IMMOBILISATION', 'debit'), None, sortie.vnc, 0, {'usine': immo.usine}),
         (immo.compte_immobilisation, None, 0, brute)], sortie.numero, 'SORTIE_IMMOBILISATION')
     if sortie.prix_cession:

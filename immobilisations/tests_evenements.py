@@ -29,7 +29,7 @@ from immobilisations.importation import COLONNES, importer_parc, modele_import, 
 from immobilisations.models import (CategorieImmobilisation, ComplementValeur, DemandeAnnulationImmobilisation,
                                     DepreciationImmobilisation, Immobilisation,
                                     ImportParc, InventaireImmobilisations, LigneInventaireImmobilisation,
-                                    ReevaluationImmobilisation, SortieImmobilisation)
+                                    ReevaluationImmobilisation, SortieImmobilisation, fcfa)
 from immobilisations.tests import AidesFacture, Base, solde
 from maintenance.models import Compteur, Equipement, Releve
 from parc.models import Vehicule
@@ -200,7 +200,8 @@ class Depreciations(Base):
         acheteur = Tiers.objects.create(type='CLIENT', nom='Repreneur de matériel', devise='XOF')
         sortie = SortieImmobilisation.objects.create(immobilisation=i, date=date(2026, 4, 30), type='CESSION',
                                                      prix_cession=10000000, acquereur=acheteur)
-        self.assertEqual(sortie.apercu(), {'complement': 90000, 'amortissements': 390000, 'vnc': 10440000,
+        self.assertEqual(sortie.apercu(), {'brute': 12000000, 'complement': 90000, 'amortissements': 390000,
+                                           'depreciation': 1170000, 'vnc': 10440000,
                                            'resultat': -440000})
         s.valider_sortie(sortie)
         sortie.refresh_from_db()
@@ -215,6 +216,62 @@ class Depreciations(Base):
         sortie = SortieImmobilisation.objects.create(immobilisation=i, date=date(2026, 3, 20), type='REBUT')
         with self.assertRaisesMessage(ErreurMetier, 'dépréciation'):
             s.valider_sortie(sortie)
+
+    def test_sortie_d_un_bien_sans_compte_de_depreciation(self):
+        """Catégorie créée par l'utilisateur, sans compte 29x, et bien jamais déprécié : la mise au rebut passe, sans
+        ligne de dépréciation."""
+        i = self.en_service()
+        s.comptabiliser_dotations(date(2026, 3, 1))
+        Immobilisation.objects.filter(pk=i.pk).update(compte_depreciation=None)
+        CategorieImmobilisation.objects.filter(pk=self.materiel.pk).update(compte_depreciation=None)
+        sortie = SortieImmobilisation.objects.create(immobilisation=Immobilisation.objects.get(pk=i.pk),
+                                                     date=date(2026, 3, 31), type='REBUT', motif='Casse')
+        s.valider_sortie(sortie)
+        self.assertEqual(lignes(Ecriture.objects.get(piece=sortie.numero)),
+                         [('2411', 0, 12000000), ('2841', 300000, 0), ('812', 11700000, 0)])
+
+    def test_le_compte_de_la_categorie_rejoint_la_fiche_en_service(self):
+        """Compte 29x renseigné sur la catégorie après la mise en service : la fiche le reprend à sa première
+        dépréciation ; tant qu'il manque, le message renvoie à la catégorie, la fiche en service n'étant plus modifiable."""
+        i = self.en_service()
+        s.comptabiliser_dotations(date(2026, 3, 1))
+        Immobilisation.objects.filter(pk=i.pk).update(compte_depreciation=None)
+        CategorieImmobilisation.objects.filter(pk=self.materiel.pk).update(compte_depreciation=None)
+        with self.assertRaisesMessage(ErreurMetier, f'catégorie {self.materiel}'):
+            s.valider_depreciation(self.depreciation(Immobilisation.objects.get(pk=i.pk), 1170000))
+        CategorieImmobilisation.objects.filter(pk=self.materiel.pk).update(compte_depreciation=Compte.objects.get(numero='2941'))
+        d = self.depreciation(Immobilisation.objects.get(pk=i.pk), 1170000)
+        s.valider_depreciation(d)
+        d.refresh_from_db()
+        self.assertEqual(lignes(d.ecriture), [('2941', 0, 1170000), ('6914', 1170000, 0)])
+        i.refresh_from_db()
+        self.assertEqual(i.compte_depreciation.numero, '2941')
+
+    def test_l_apercu_de_sortie_se_recoupe(self):
+        """Rebut au 30/04/2026 après 1 170 000 F de dépréciation : valeur brute 12 000 000, amortissements 390 000,
+        dépréciation soldée 1 170 000, valeur nette 10 440 000, avant comme après la validation."""
+        i, _ = self.deprecie()
+        sortie = SortieImmobilisation.objects.create(immobilisation=i, date=date(2026, 4, 30), type='REBUT', motif='Casse')
+        self.client.force_login(utilisateur('comptable', COMPTA))
+        for etat in ('aperçu', 'validée'):
+            page = self.client.get(reverse('detail', args=['sorties-immobilisations', sortie.pk])).content.decode()
+            for libelle, montant in (('Valeur brute', 12000000), ('Amortissements cumulés à la sortie', 390000),
+                                     ('Dépréciation soldée', 1170000), ('Valeur nette comptable', 10440000)):
+                self.assertIn(f'<td>{libelle}</td><td class="num">{fcfa(montant)}</td>', page, f'{etat} : {libelle}')
+            if etat == 'aperçu':
+                self.assertIn('la dépréciation soldée', page)
+                s.valider_sortie(sortie)
+
+    def test_le_parc_se_recoupe_apres_une_depreciation(self):
+        """Page du parc et liste des fiches : valeur brute − amortissements − dépréciation = valeur nette."""
+        self.deprecie()                         # brute 12 000 000, amortissements 300 000, dépréciation 1 170 000
+        self.client.force_login(utilisateur('comptable', COMPTA))
+        parc = self.client.get(reverse('immobilisations-parc')).content.decode()
+        self.assertIn(f'<div class="v">{fcfa(1170000)}</div><div class="l">Dépréciations</div>', parc)
+        self.assertIn(''.join(f'<td class="num">{fcfa(m)}</td>' for m in (12000000, 300000, 1170000, 10530000)), parc)
+        self.assertIn('FCFA de valeur brute', parc)
+        liste = self.client.get(reverse('liste', args=['immobilisations']))
+        self.assertEqual(liste.context['entetes'][5:8], ['Valeur brute', 'Amortissements cumulés', 'Dépréciation'])
 
     def test_initialiser_complete_le_compte_de_depreciation(self):
         i = self.en_service()

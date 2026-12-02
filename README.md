@@ -233,8 +233,10 @@ restent à facturer ; celles du DUS et de la parafiscalité reprennent le numér
 À l'arrivée des corrections du module 3, `initialiser` crée les comptes de dépréciation (2931, 2941, 2944, 2945), les
 comptes 6914, 7914 et 106 « Écarts de réévaluation », les règles de la dépréciation, de sa reprise et de la
 réévaluation, et les souches des dépréciations, réévaluations, inventaires physiques et demandes d'annulation (DPI,
-RVI, INI, DAI). Chaque catégorie reçoit son compte de dépréciation, puis chaque fiche qui n'en a pas celui de sa
-catégorie : à adapter au plan de comptes avant la première dépréciation. Les deux circuits d'annulation (mise en
+RVI, INI, DAI). Les quatre catégories livrées reçoivent leur compte de dépréciation, et leurs fiches qui n'en ont pas
+celui de leur catégorie : à adapter au plan de comptes avant la première dépréciation. Une catégorie créée par
+l'utilisateur reçoit le sien dans « Catégories d'immobilisations » ; ses fiches, même en service, le reprennent à leur
+première dépréciation. Un bien jamais déprécié sort du parc sans compte de dépréciation. Les deux circuits d'annulation (mise en
 service, dotations) sont créés avec ceux des commandes, la Direction seule. Les fiches gardent leurs factures d'origine
 et leur tableau. Pour amortir un bien sur un compteur, reliez sa fiche machine au bien (module 10) et choisissez le
 compteur sur la fiche avant sa mise en service.
@@ -519,7 +521,9 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
 - **Limites connues** : ni amortissement dérogatoire ni approche par composants ; l'écart de réévaluation reste au
   106, son virement en réserves étant une décision de clôture passée à la main. Une dépréciation, une réévaluation ou
   un complément de valeur ne s'annulent pas : une erreur se corrige par l'opération inverse (une reprise de
-  dépréciation) ou par une écriture manuelle.
+  dépréciation) ou par une écriture manuelle. Le compteur d'un bien amorti en unités d'œuvre ne se remplace pas : un
+  compteur physique changé se relève en cumul (ancien total plus nouvel index), la maintenance refusant un relevé en
+  baisse.
 
 ### Module 6 — Notes de frais
 

@@ -177,10 +177,10 @@ class Immobilisation(Regles, Document):
         return f'{self.numero} — {self.designation}'
 
     def heriter(self):
-        """Règles laissées vides : celles de la catégorie, tant que la fiche n'est pas en service."""
-        if self.statut != 'BROUILLON':
-            return
-        for regle in self.REGLES:
+        """Règles laissées vides : celles de la catégorie, tant que la fiche n'est pas en service. Le compte de
+        dépréciation fait exception : vide, il reprend celui de la catégorie à tout moment, puisqu'aucun solde 29x n'existe
+        sans lui ; une catégorie créée par l'utilisateur le reçoit souvent après la mise en service de ses fiches."""
+        for regle in self.REGLES if self.statut == 'BROUILLON' else ('compte_depreciation',):
             if getattr(self, regle) in (None, ''):
                 setattr(self, regle, getattr(self.categorie, regle))
 
@@ -215,7 +215,9 @@ class Immobilisation(Regles, Document):
         if ancienne and ancienne.compte_acquisition_id and ancienne.valeur != self.valeur:
             raise ErreurMetier(f'{self.numero} vient d\'une facture fournisseur : sa valeur d\'acquisition est celle que la '
                                'facture a portée à l\'actif.')
-        if ancienne and ancienne.statut != 'BROUILLON' and any(getattr(ancienne, c) != getattr(self, c) for c in self.FIGES):
+        # Seul un compte de dépréciation encore vide peut être renseigné sur une fiche en service (`heriter`).
+        figes = [c for c in self.FIGES if c != 'compte_depreciation' or (ancienne and ancienne.compte_depreciation_id)]
+        if ancienne and ancienne.statut != 'BROUILLON' and any(getattr(ancienne, c) != getattr(self, c) for c in figes):
             raise ErreurMetier(f'{self.numero} est {self.get_statut_display().lower()} : sa valeur, ses dates et ses règles '
                                'd\'amortissement sont figées. Seul son rattachement (site, compte analytique, '
                                'emplacement) reste modifiable.')
@@ -509,14 +511,18 @@ class SortieImmobilisation(Document):
 
     def apercu(self):
         """Valeurs de la sortie si elle était validée aujourd'hui telle quelle (avant validation), ou valeurs figées."""
-        if self.statut == 'VALIDEE':
-            return {'complement': None, 'amortissements': self.amortissements, 'vnc': self.vnc, 'resultat': self.resultat}
         immo = self.immobilisation
-        complement = sum((montant for _, montant in immo.dotations_jusqu_au(self.date)), ZERO)
         sommes = immo.sommes()
+        brute = immo.valeur_brute(sommes)
+        if self.statut == 'VALIDEE':                  # la dépréciation soldée se déduit des valeurs figées à la sortie
+            return {'brute': brute, 'complement': None, 'amortissements': self.amortissements,
+                    'depreciation': brute - self.amortissements - self.vnc, 'vnc': self.vnc, 'resultat': self.resultat}
+        complement = sum((montant for _, montant in immo.dotations_jusqu_au(self.date)), ZERO)
         amortissements = immo.amortissements_cumules(sommes) + complement
-        vnc = immo.valeur_brute(sommes) - immo.depreciation(sommes) - amortissements
-        return {'complement': complement, 'amortissements': amortissements, 'vnc': vnc, 'resultat': self.prix_cession - vnc}
+        depreciation = immo.depreciation(sommes)
+        vnc = brute - depreciation - amortissements
+        return {'brute': brute, 'complement': complement, 'amortissements': amortissements, 'depreciation': depreciation,
+                'vnc': vnc, 'resultat': self.prix_cession - vnc}
 
 
 class DepreciationImmobilisation(Document):
@@ -545,8 +551,10 @@ class DepreciationImmobilisation(Document):
         immo.controler_evenement(self.date, 'dépréciation')
         if self.montant is None or self.montant <= 0:
             raise ValidationError({'montant': 'Le montant d\'une dépréciation ou d\'une reprise est positif.'})
+        immo.heriter()
         if not immo.compte_depreciation_id:
-            raise ValidationError(f'Renseignez le compte de dépréciation (29) de {immo.numero} ou de sa catégorie.')
+            raise ValidationError(f'Renseignez le compte de dépréciation (29) de la catégorie {immo.categorie} : '
+                                  f'{immo.numero} le reprendra.')
         if self.sens == 'DOTATION':
             plafond = immo.valeur_nette_au(self.date)
             if self.montant > plafond:
