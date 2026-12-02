@@ -7,6 +7,7 @@ dernière approbation. Ce qui est déjà reçu reste acquis.
 from decimal import Decimal as D
 
 from django.contrib.auth.models import Group, User
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.test import TestCase
 from django.utils import timezone
@@ -409,6 +410,38 @@ class Ecrans(Base):
         cmd.refresh_from_db()
         self.assertEqual(cmd.statut, 'ANNULEE')
         self.assertEqual(ap.taches(self.direction)[0][1], avant - 1)
+
+
+class ProfilsAuNomLong(Base):
+    """Un profil se nomme sur 150 caractères (auth.Group) : le circuit figé et les décisions gardent son nom entier. Sous
+    PostgreSQL, un champ trop court refuserait la soumission ou la décision ; SQLite ne contrôle pas les longueurs, d'où la
+    validation des champs à la fin."""
+
+    def test_un_circuit_de_profils_aux_noms_longs_se_soumet_et_se_decide(self):
+        noms = [f'{debut} — engagements supérieurs à 50 millions FCFA'.ljust(150, '.')
+                for debut in ('Direction administrative et financière', 'Direction technique', 'Direction générale adjointe')]
+        circuit = CircuitApprobation.objects.get(code='AVENANT_COMMANDE')
+        circuit.etapes.all().delete()
+        approbateurs = []
+        for rang, nom in enumerate(noms, 1):
+            EtapeCircuit.objects.create(circuit=circuit, rang=rang, role=Group.objects.create(name=nom))
+            approbateurs.append(utilisateur(f'approbateur{rang}', nom))
+        a = self.avenant(self.commande())
+        self.regler(a, self.a, quantite=12)
+        ap.soumettre(a, self.acheteur)
+        for u in approbateurs:
+            ap.approuver(AvenantCommande.objects.get(pk=a.pk), u)
+        a = AvenantCommande.objects.get(pk=a.pk)
+        self.assertEqual((a.statut, a.roles()), ('APPROUVEE', noms))
+        decisions = list(a.decisions())
+        self.assertEqual([d.role for d in decisions], noms)
+        erreurs = []
+        for objet, champ in [(a, 'roles_circuit')] + [(d, 'role') for d in decisions]:
+            try:
+                objet.clean_fields(exclude=[f.name for f in objet._meta.fields if f.name != champ])
+            except ValidationError as e:
+                erreurs += [f'{champ} : {m}' for m in e.messages]
+        self.assertEqual(erreurs, [])
 
 
 class Relecture(Base):

@@ -1926,7 +1926,7 @@ class Approbation(models.Model):
     objet_type = models.CharField(max_length=60)
     objet_id = models.PositiveIntegerField()
     etape = models.PositiveSmallIntegerField('Étape')
-    role = models.CharField('Rôle', max_length=80)
+    role = models.CharField('Rôle', max_length=150)                  # le nom entier du profil (auth.Group)
     utilisateur = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+',
                                     verbose_name='Par')
     date = models.DateTimeField('Le', auto_now_add=True)
@@ -1955,8 +1955,8 @@ class DemandeApprouvable(models.Model):
     motif = models.TextField('Motif de la demande')
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
     etape = models.PositiveSmallIntegerField('Étape en cours', default=0, editable=False)
-    roles_circuit = models.CharField('Circuit', max_length=300, blank=True, editable=False,
-                                     help_text='Rôles des étapes, figés à la soumission.')
+    roles_circuit = models.TextField('Circuit', blank=True, editable=False,
+                                     help_text='Rôles des étapes, figés à la soumission.')   # sans limite : un nom par étape
     date_soumission = models.DateTimeField('Soumise le', null=True, editable=False)
     date_decision = models.DateTimeField('Décidée le', null=True, editable=False)
     motif_refus = models.TextField('Motif du refus', blank=True, editable=False)
