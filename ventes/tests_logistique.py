@@ -451,6 +451,12 @@ class DusParafiscalite(Demo):
         generer_parafiscalite(self.sc, self.logistique)
         self.assertNotIn('transitaire', ecran.champs_pour(self.sc))
 
+    def test_une_autre_charge_ne_fige_pas_le_transitaire(self):
+        """Seuls le DUS et la parafiscalité, générés au compte du transitaire, le figent : pas un transfert au port."""
+        ChargeLogistique.objects.create(type='TRANSFERT_PORT', date=timezone.localdate(), sous_contrat=self.sc,
+                                        libelle='Transfert terre-plein → port', montant=150000)
+        self.assertIn('transitaire', REGISTRE['sous-contrats'].champs_pour(self.sc))
+
     def test_ecran_des_prix_caf(self):
         self.client.force_login(self.logistique)
         self.assertEqual(self.client.get('/e/prix-reference-caf/').status_code, 200)

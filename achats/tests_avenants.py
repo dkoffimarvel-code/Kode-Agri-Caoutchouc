@@ -451,6 +451,18 @@ class Relecture(Base):
         self.assertEqual(cmd.lignes.get().prix_unitaire, nouveau_prix)
         self.assertLess(bon.engage(), bon.dotation)
 
+    def test_une_ligne_nouvelle_compte_pour_son_montant_sur_le_bon_capex(self):
+        """Une prestation ajoutée à une commande d'investissement engage quantité × prix : au-delà du disponible du bon,
+        l'avenant est refusé."""
+        from gestion.models import BonCapex
+        bon = BonCapex.objects.get()
+        moitie = (bon.disponible() / 2).quantize(D('1'))
+        cmd = self.commande([(self.service, 1, moitie)], bon_capex=bon)
+        a = self.avenant(cmd)
+        LigneAvenant.objects.create(avenant=a, article=self.service, quantite=2, prix_unitaire=moitie)
+        with self.assertRaisesMessage(ErreurMetier, f'le disponible du bon {bon.numero}'):
+            ap.soumettre(a, self.acheteur)
+
     def test_une_reduction_reste_possible_sur_un_bon_deja_depasse(self):
         from gestion.models import BonCapex
         bon = BonCapex.objects.get()
