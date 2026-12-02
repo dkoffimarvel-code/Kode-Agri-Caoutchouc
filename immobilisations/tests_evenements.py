@@ -6,13 +6,15 @@ from decimal import Decimal
 
 import openpyxl
 
+from django.conf import settings
 from django.contrib.auth.models import Group, User
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
-from django.db.models import Sum
+from django.db.models import Count, Sum
+from django.test import TestCase
 from django.utils import timezone
 
 from compta import services as cs
@@ -1604,3 +1606,51 @@ class Annulations(Base):
         page = self.client.get(reverse('modifier', args=['annulations-immobilisations', d.pk])).content.decode()
         self.assertIn(f'<option value="{i.pk}" selected>', page)
         self.assertIn('value="2026-04"', page)
+
+
+class Demonstration(TestCase):
+    """Le jeu de démonstration montre chaque correction du module 3."""
+    @classmethod
+    def setUpTestData(cls):
+        cls.sortie = io.StringIO()
+        call_command('initialiser', demo=True, verbosity=0, stdout=cls.sortie)
+
+    def test_la_demonstration_montre_chaque_nouveaute(self):
+        auj = timezone.localdate()
+        precedent = auj.replace(day=1) - timedelta(days=1)                  # le mois dernier, laissé à comptabiliser
+        dernier = precedent.replace(day=1) - timedelta(days=1)             # la fin du dernier mois comptabilisé
+        dpi = DepreciationImmobilisation.objects.get(statut='VALIDEE')
+        rvi = ReevaluationImmobilisation.objects.get(statut='VALIDEE')
+        self.assertEqual((dpi.immobilisation.designation, dpi.date, rvi.immobilisation.designation, rvi.date),
+                         ('Presse à balles', dernier, 'Magasin de produits finis', dernier))
+        # Le séchoir 1 s'amortit sur les heures de son compteur, relevé depuis la reprise : les mois relevés sont dotés ;
+        # août de l'an dernier, oublié, est signalé « relevé manquant » et ses heures sont dotées avec septembre.
+        sechoir = Immobilisation.objects.get(designation='Séchoir 1')
+        self.assertEqual((sechoir.methode, sechoir.statut, sechoir.compteur.type, sechoir.compteur.equipement.code,
+                          sechoir.releve_depart, sechoir.depart()),
+                         ('UNITES', 'EN_SERVICE', 'HEURES', 'SECH-01', 0, date(auj.year - 1, 1, 1)))
+        # Chaque mois clos depuis la reprise est doté sur ses relevés, sauf août dernier, sans relevé.
+        dotes = {e.date.replace(day=1) for e in sechoir.echeances.filter(statut='COMPTABILISEE')}
+        juillet, aout, septembre = (date(auj.year - 1, m, 1) for m in (7, 8, 9))
+        mois, clos = date(auj.year - 1, 1, 1), set()
+        while mois <= dernier:
+            clos.add(mois)
+            mois = (mois + timedelta(days=31)).replace(day=1)
+        self.assertEqual(dotes, clos - {aout})
+        self.assertEqual([sechoir in s.releves_manquants(m) for m in (juillet, aout, septembre)], [False, True, False])
+        # Les relevés du technicien, que la maintenance exploite, gardent leurs dates, leurs valeurs et leur auteur.
+        self.assertEqual(sorted((r.date, r.valeur) for r in sechoir.compteur.releves.filter(saisi_par__username='technicien')),
+                         [(auj - timedelta(days=jours), valeur) for jours, valeur in ((60, 4820), (30, 5380), (2, 5935))])
+        # Une fiche, deux factures : l'équipement, puis son installation.
+        pont = Immobilisation.objects.annotate(n=Count('lignes_facture')).get(n=2)
+        self.assertEqual((pont.designation, pont.statut, pont.valeur), ('Pont-bascule 60 t', 'EN_SERVICE', 24500000))
+        # Une campagne d'inventaire clôturée : un manquant, un bien non répertorié, un bien hors service.
+        e = s.ecarts_inventaire(InventaireImmobilisations.objects.get(statut='CLOTURE'))
+        self.assertEqual(([l.immobilisation.designation for l in e['manquants']], [l.designation for l in e['non_repertories']],
+                          [l.immobilisation.designation for l in e['hors_service']]),
+                         (['Camion de collecte VH0001'], ['Compresseur d\'air mobile'], ['Presse à balles']))
+        # Le fichier d'exemple de l'import, annoncé à la fin de la démonstration, s'importe tel quel.
+        chemin = settings.BASE_DIR / 'exemples' / 'parc_a_importer.xlsx'
+        self.assertIn(f'Fichier du parc à importer : {chemin}', self.sortie.getvalue())
+        imp = importer_parc(io.BytesIO(chemin.read_bytes()), chemin.name, User.objects.get(username='compta'))
+        self.assertEqual(imp.nombre, 3)

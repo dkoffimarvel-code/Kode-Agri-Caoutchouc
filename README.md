@@ -8,7 +8,7 @@ planteur au conteneur embarqué et à sa traduction comptable :
 | Données de référence | Tiers (planteurs, coopératives, clients, transitaires), parcelles géolocalisées, articles, entrepôts, souches de numérotation, centres de gestion, paramètres |
 | Module 1 — Planteurs et coopératives | Import des tickets de pesée (CSV / Excel), commandes, réceptions par lot, prix Apromac mensuel, avances et récupérations, primes, retenues, décomptes, ordres de paiement, lettrage, encours et risque crédit, traçabilité EUDR |
 | Module 2 — Achats et stock | Articles et catégories de frais généraux, centres de coûts, demandes d'achat, appels d'offres avec tableau comparatif, commandes, réceptions partielles et bons de réception de travaux, dossiers d'import avec ventilation des frais d'approche, transferts, bons de sortie magasin, inventaires, pièces jointes, inventaire permanent ou intermittent |
-| Module 3 — Immobilisations | Catégories portant les règles par défaut (méthode, durée, comptes, compte analytique), fiche créée à la main ou par une ligne de facture fournisseur marquée immobilisable, immobilisations en cours, tableau d'amortissement linéaire ou dégressif sur toute la durée d'utilité, reprise d'un parc existant, comptabilisation mensuelle des dotations avec leur rattachement analytique, cession et mise au rebut (valeur nette comptable, plus ou moins-value, facture de cession), vue d'ensemble du parc et indicateurs |
+| Module 3 — Immobilisations | Catégories portant les règles par défaut (méthode, durée, comptes, compte analytique), fiche créée à la main ou par une ligne de facture fournisseur marquée immobilisable, immobilisations en cours, tableau d'amortissement linéaire ou dégressif sur toute la durée d'utilité, reprise d'un parc existant, comptabilisation mensuelle des dotations avec leur rattachement analytique, cession et mise au rebut (valeur nette comptable, plus ou moins-value, facture de cession), dépréciation et réévaluation, amortissement par unités d'œuvre sur le compteur d'une machine, fiche regroupant plusieurs factures, inventaire physique avec état des écarts, import en masse du parc existant, annulation d'une mise en service ou de dotations par demande approuvée, vue d'ensemble du parc et indicateurs |
 | Module 4 — Production et qualité | OF de mélange, de production et d'essai, paniers, colis sérialisés de 1 260 kg, consommation au DRC de référence et magasin « Écart DRC », laboratoire et classement TSR10 / TSR20 / OFFSPECS, déclassement, reconditionnement, clôture et coût de revient, contrôles qualité |
 | Module 5 — Logistique et vente | Contrats Spot / Long terme, sous-contrats, ordres de voyage et conteneurs, empotage, contrôle à libération, bon d'expédition, transfert au port, départ navire, contrats logistiques signés par la direction et commandes d'appel aux transporteurs et aux transitaires, DUS sur le prix de référence CAF du mois et parafiscalité au compte du transitaire, facture export, clôture documentaire |
 | Module 6 — Notes de frais | Fiches des collaborateurs avec leur hiérarchie, catégories de dépenses rattachées à un compte de charge, saisie de la note et de ses justificatifs, soumission, approbation par le responsable hiérarchique, refus motivé, comptabilisation de la charge, de la TVA récupérable et de la dette envers le salarié, imputation analytique par centre de coûts, zone ou campagne, correction d'imputation propagée, remboursement groupé par collaborateur, confidentialité des données RH |
@@ -39,17 +39,22 @@ Puis ouvrir http://localhost:8000. Comptes de démonstration (mot de passe `kode
 `technicien`, `parc`, et `borne`, le compte d'une borne de pointage, qui n'ouvre que la borne. Des fichiers d'essai
 sont créés dans `exemples/` : `pesees_a_importer.csv` (pont-bascule), `releve_bancaire.csv` et
 `releve_bancaire_debit_credit.csv` (le même relevé dans deux formats de banque, pour le rapprochement bancaire),
-`budget_a_importer.xlsx` (le budget de l'exercice au format d'import).
+`budget_a_importer.xlsx` (le budget de l'exercice au format d'import) et `parc_a_importer.xlsx` (trois biens d'un parc
+existant à reprendre, au format de l'import des immobilisations, dont un amorti en unités d'œuvre).
 
 Pour le contrôle de gestion, le jeu de démonstration contient deux exercices d'historique (repris par un compte
 d'attente, sans toucher aux comptes de tiers ni à la banque), un camion dont le dernier mois reste à répartir, un
 budget validé et sa révision en préparation, un bon CAPEX et un business plan. L'ordre de fabrication du mois en cours
 n'est pas clôturé : sa production n'est valorisée, et n'entre dans les coûts au kilo, qu'à sa clôture.
 
-Pour les immobilisations, il contient un parc de huit biens repris en cours de vie ou mis en service récemment (dont
-un groupe électrogène en dégressif et un camion rattaché à une charge indirecte), leurs dotations comptabilisées mois
-par mois sauf celles du mois dernier, un investissement commandé sur le bon CAPEX, reçu et facturé, dont la fiche
-attend sa mise en service, et la cession d'un vieux chariot à valider.
+Pour les immobilisations, il contient un parc de neuf biens repris en cours de vie ou mis en service récemment (dont
+un groupe électrogène en dégressif, un camion rattaché à une charge indirecte, le séchoir 1 amorti sur les heures de
+son compteur — août dernier, oublié par le relevé, n'est pas doté — et un pont-bascule réunissant deux factures,
+l'équipement puis son installation), leurs dotations comptabilisées mois par mois sauf celles du mois dernier, la
+dépréciation de la presse à balles et la réévaluation du magasin de produits finis à la fin du mois d'avant, un
+inventaire physique clôturé avec ses écarts (un bien manquant, un non répertorié, un hors service), un investissement
+commandé sur le bon CAPEX, reçu et facturé, dont la fiche attend sa mise en service, et la cession d'un vieux chariot à
+valider.
 
 Pour les notes de frais, cinq collaborateurs sont rattachés à leur responsable (la direction, `collecte`, `logistique`
 et `compta` ont une fiche ; un chauffeur n'a pas de compte et le service RH, `rh`, saisit pour lui), avec six notes : une
@@ -224,6 +229,15 @@ référence CAF) et, sur le sous-contrat, le poids déclaré à l'export ; le tr
 soumission du sous-contrat. Un sous-contrat déjà expédié sans transitaire le reçoit par « Modifier » sur sa fiche (le
 champ reste proposé tant qu'il est vide), puis génère son DUS et sa parafiscalité. Les réceptions de frais déjà générées
 restent à facturer ; celles du DUS et de la parafiscalité reprennent le numéro de déclaration de leur sous-contrat.
+
+À l'arrivée des corrections du module 3, `initialiser` crée les comptes de dépréciation (2931, 2941, 2944, 2945), les
+comptes 6914, 7914 et 106 « Écarts de réévaluation », les règles de la dépréciation, de sa reprise et de la
+réévaluation, et les souches des dépréciations, réévaluations, inventaires physiques et demandes d'annulation (DPI,
+RVI, INI, DAI). Chaque catégorie reçoit son compte de dépréciation, puis chaque fiche qui n'en a pas celui de sa
+catégorie : à adapter au plan de comptes avant la première dépréciation. Les deux circuits d'annulation (mise en
+service, dotations) sont créés avec ceux des commandes, la Direction seule. Les fiches gardent leurs factures d'origine
+et leur tableau. Pour amortir un bien sur un compteur, reliez sa fiche machine au bien (module 10) et choisissez le
+compteur sur la fiche avant sa mise en service.
 
 ```bash
 python manage.py test
@@ -425,6 +439,13 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
     5 ou 6 ans, 2,5 au-delà ; modifiable sur la catégorie ou la fiche) ; le mois de mise en service compte en entier
     et le linéaire sur les années restantes prend le relais dès qu'il est plus fort. Un seul plan est tenu : l'écart entre
     amortissement fiscal et amortissement économique (amortissement dérogatoire) n'est pas géré.
+  - *Unités d'œuvre* : sur les relevés du compteur d'une machine reliée au bien (heures, tonnes, cycles ou kilomètres ;
+    un véhicule par sa fiche machine). La fiche porte les unités qui restent à consommer à partir de son relevé de
+    départ : le dernier relevé du compteur à la mise en service, ou à la date de reprise d'un bien repris ; sans relevé,
+    la valeur saisie sur la fiche devient le premier relevé. Pas d'échéancier d'avance : chaque mois, la dotation vaut
+    la valeur nette du début du mois × unités du mois ÷ unités restantes. Un mois sans relevé n'est pas doté — ses
+    unités passent au mois du relevé suivant — et l'écran des dotations le signale « relevé manquant ». La fiche montre
+    les unités consommées et une projection au rythme des douze derniers mois.
 - **Reprise du parc existant** : la fiche créée à la main porte ses amortissements antérieurs et la date de reprise ;
   le reste s'amortit sur la durée d'utilité qui reste à courir. Elle ne génère aucune écriture d'acquisition : le bien
   est réputé déjà à l'actif (bilan d'ouverture ou apport comptabilisé par ailleurs).
@@ -457,9 +478,48 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   Une sortie ne se date pas dans le futur.
 - **Trésorerie** : le paiement d'une facture d'investissement et l'encaissement d'une cession sont classés en flux
   d'investissement, hors charges fournisseurs et hors ventes locales.
-- **Limites connues** : pas de dépréciation ni de réévaluation, pas d'amortissement par unités d'œuvre, pas de
-  regroupement de plusieurs factures dans une même fiche, pas d'inventaire physique des immobilisations ni d'import en
-  masse du parc existant. Une mise en service ou une dotation comptabilisée ne s'annule pas depuis le module.
+- **Dépréciation** (Immobilisations → Dépréciations d'immobilisations) : dotation (6914 / 29x) ou reprise (29x / 7914)
+  sur un bien en service, au compte de dépréciation de sa catégorie et avec les axes analytiques de ses dotations. Une
+  dotation ne dépasse pas la valeur nette du jour, une reprise le solde de dépréciation. Elle ne se date ni dans le
+  futur ni dans une période verrouillée, les dotations aux amortissements doivent être à jour à sa date (celle du mois
+  aussi, si elle est datée du dernier jour), et elle ne précède ni la dernière opération validée sur le bien ni le mois
+  de sa dernière dotation comptabilisée. À la validation, le plan est recalculé sur la nouvelle valeur nette à partir
+  du mois suivant, sans changer la date de fin ; une sortie solde aussi la dépréciation.
+- **Réévaluation** (Réévaluations d'immobilisations) : la valeur réévaluée, à l'appui d'une expertise dont la référence
+  est exigée, dépasse la valeur nette — une baisse passe par une dépréciation, et un solde de dépréciation se reprend
+  d'abord. L'écriture élimine les amortissements cumulés (28x / 2x) et porte l'écart au compte 106 « Écarts de
+  réévaluation » (2x / 106), sans analytique : le brut devient la valeur réévaluée, le cumul repart de zéro et le plan
+  est recalculé sur la durée restante. Mêmes conditions de date que la dépréciation.
+- **Plusieurs factures sur une fiche** : une ligne de facture immobilisable peut être rattachée à une fiche de même
+  catégorie, ni cédée ni au rebut (champ « Rattacher à l'immobilisation »). Fiche à mettre en service : sa valeur
+  augmente de celle de la ligne, et la mise en service virera le tout. Fiche en service : c'est un complément de valeur,
+  débité directement au compte d'immobilisation, qui recalcule le plan à partir du mois de la facture ; il est refusé
+  quand le plan est terminé (une nouvelle fiche s'impose). La fiche liste ses « Factures d'origine ».
+- **Inventaire physique** (Inventaires physiques) : « Préparer » charge les biens en service du site (ou de tous les
+  sites) ; pour chacun se notent trouvé ou non, la localisation constatée, l'état (bon, usagé, hors service) et une
+  observation, et les biens non répertoriés s'ajoutent. La feuille de comptage s'imprime par localisation. La clôture
+  reporte les localisations constatées sur les fiches et fige l'état des écarts : manquants, non répertoriés, hors
+  service et biens déplacés. Chaque manquant y a un lien vers sa mise au rebut ; aucune sortie n'est automatique. La
+  comptabilité agit, le contrôle de gestion et la direction consultent.
+- **Import du parc existant** (Importer le parc existant) : un classeur Excel ou un CSV sur le modèle téléchargeable
+  (feuille « Parc » et mode d'emploi avec les codes catégorie et site). Chaque ligne est contrôlée et les erreurs sont
+  listées avec leur numéro ; à la moindre erreur, rien n'est importé. Un bien dont la mise en service est passée est
+  créé en service avec son plan repris (date de reprise exigée), sans écriture : sa valeur et ses amortissements
+  arrivent avec la balance d'ouverture. Les autres sont créés à mettre en service. Un import se supprime tant qu'aucun
+  de ses biens n'a de dotation comptabilisée ni d'autre événement.
+- **Annulation d'une mise en service ou de dotations** : depuis la fiche, la comptabilité demande l'annulation des
+  dotations comptabilisées à partir d'un mois (toutes les suivantes avec), ou celle de la mise en service (toutes ses
+  dotations avec). La demande suit son circuit (Paramétrage → Circuits d'approbation, la Direction seule par défaut) ;
+  rien ne bouge avant la dernière approbation. Chaque dotation est contre-passée avec ses axes analytiques, à sa date si
+  la période est ouverte, sinon au lendemain du verrou ; les échéances redeviennent à comptabiliser (en unités d'œuvre,
+  la routine les recalcule sur les relevés). L'annulation de la mise en service inverse aussi son écriture de transfert,
+  supprime le tableau et rend la fiche modifiable. Elle est refusée après une sortie validée et par-dessus une
+  dépréciation, une réévaluation ou un complément de valeur (pour des dotations, ceux datés à partir du premier mois
+  annulé).
+- **Limites connues** : ni amortissement dérogatoire ni approche par composants ; l'écart de réévaluation reste au
+  106, son virement en réserves étant une décision de clôture passée à la main. Une dépréciation, une réévaluation ou
+  un complément de valeur ne s'annulent pas : une erreur se corrige par l'opération inverse (une reprise de
+  dépréciation) ou par une écriture manuelle.
 
 ### Module 6 — Notes de frais
 

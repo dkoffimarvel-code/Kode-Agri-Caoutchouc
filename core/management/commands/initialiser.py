@@ -18,6 +18,9 @@ from core.ecrans import ADMIN, CDG, COLLECTE, COMPTA, DG, LABO, LOG, MAG, PROD, 
 from core.models import (PARAMS_DEFAUT, Article, Campagne, CentreCout, CentreGestion, Compte, Entrepot, Journal, Parametre,
                          Parcelle, PositionFiscale, RegleComptable, Souche, Tiers, Usine, ZoneCollecte, ecrire)
 
+# Relevés du compteur d'heures du séchoir 1 par le technicien : (il y a N jours, heures cumulées).
+RELEVES_SECHOIR = ((60, 4820), (30, 5380), (2, 5935))
+
 SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('PLT', 'Fiche planteur', 'PLT-', '', 5, 'JAMAIS'), ('COO', 'Fiche coopérative', 'COO-', '', 5, 'JAMAIS'),
     ('CLI', 'Fiche client', 'CLI-', '', 4, 'JAMAIS'), ('FRN', 'Fiche fournisseur', 'FRN-', '', 4, 'JAMAIS'),
@@ -627,7 +630,8 @@ class Command(BaseCommand):
             f'Données de démonstration créées. Comptes (mot de passe « {mdp} ») : admin, collecte, production, labo, '
             f'logistique, magasin, compta, dg, achats, magasinier, controle, rh, maintenance, technicien, parc, '
             f'borne (borne de pointage).\n'
-            f'Fichier de pesées à importer : {exemples / "pesees_a_importer.csv"}'))
+            f'Fichier de pesées à importer : {exemples / "pesees_a_importer.csv"}\n'
+            f'Fichier du parc à importer : {exemples / "parc_a_importer.xlsx"}'))
 
     def demo_parc(self, mdp):
         """Module 11 : la flotte de l'usine 1 — deux camions de collecte, un 4×4 de liaison et un chariot élévateur —, leurs
@@ -890,10 +894,12 @@ class Command(BaseCommand):
         # Le parc : deux lignes et le groupe électrogène.
         ls1 = Equipement.objects.create(code='LS1', designation='Ligne de séchage et de pressage', niveau='LIGNE', usine=u1,
                                         atelier=atelier('CC03'), centre_cout=prod_u1)
-        sechoir = Equipement.objects.create(code='SECH-01', designation='Séchoir 1', parent=ls1, poste_charge=poste('PCC03-01'),
-                                            criticite='CRITIQUE', immobilisation=immo('Séchoir 1'), marque='Rubbertec', modele='RT-2500',
-                                            puissance='110 kW', capacite='2,5 t/h', annee_mise_en_service=auj.year - 6,
-                                            numero_serie='RT25-1188')
+        sechoir = Equipement.objects.get(code='SECH-01')          # né avec la fiche du séchoir 1 et son compteur (module 3)
+        for champ, valeur in dict(parent=ls1, poste_charge=poste('PCC03-01'), criticite='CRITIQUE', marque='Rubbertec', modele='RT-2500',
+                                  puissance='110 kW', capacite='2,5 t/h', annee_mise_en_service=auj.year - 6,
+                                  numero_serie='RT25-1188').items():
+            setattr(sechoir, champ, valeur)
+        sechoir.save()
         bruleur = Equipement.objects.create(code='SECH-01-BRU', designation='Brûleur du séchoir 1', niveau='SOUS_ENSEMBLE', parent=sechoir,
                                             criticite='CRITIQUE', marque='Riello', puissance='450 kW')
         ventilateur = Equipement.objects.create(code='SECH-01-VEN', designation='Ventilateur de soufflage du séchoir 1',
@@ -911,11 +917,11 @@ class Command(BaseCommand):
                                              criticite='IMPORTANT', puissance='55 kW')
         groupe = Equipement.objects.create(code='GE-01', designation='Groupe électrogène 250 kVA', usine=u1, centre_cout=maint_u1,
                                            criticite='CRITIQUE', immobilisation=immo('Groupe électrogène 250 kVA'), puissance='250 kVA')
-        heures_sechoir = Compteur.objects.create(equipement=sechoir, type='HEURES')
+        heures_sechoir = sechoir.compteurs.get(type='HEURES')          # relevé dès le module 3, qui l'amortit sur ses heures
+        heures_sechoir.releves.filter(date__in=[auj - timedelta(days=jours) for jours, _ in RELEVES_SECHOIR]).update(saisi_par=tech)
         heures_groupe = Compteur.objects.create(equipement=groupe, type='HEURES')
         cycles_presse = Compteur.objects.create(equipement=presse, type='CYCLES')
-        for compteur, releves in ((heures_sechoir, ((60, 4820), (30, 5380), (2, 5935))), (heures_groupe, ((40, 1180),)),
-                                  (cycles_presse, ((3, 182400),))):
+        for compteur, releves in ((heures_groupe, ((40, 1180),)), (cycles_presse, ((3, 182400),))):
             for jours, valeur in releves:
                 Releve.objects.create(compteur=compteur, date=auj - timedelta(days=jours), valeur=valeur, saisi_par=tech)
 
@@ -1945,7 +1951,7 @@ class Command(BaseCommand):
                                                date_fin=date(annee, 12, 31))
             CoutStandard.objects.create(campagne=campagne, prix_fdt=prix, rendement=rendement, usinage=82, mise_a_fob=34,
                                         frais_vente=8, administratif=42)
-        self.demo_immobilisations(admin, an, camion)
+        self.demo_immobilisations(admin, auj, camion)
 
         def charge(d, piece, libelle, compte, montant, axes=None):
             ecrire('OD', d, f'Historique — {libelle}', [(compte, None, montant, 0, axes), ('4711', None, 0, montant)], piece)
@@ -2004,6 +2010,7 @@ class Command(BaseCommand):
                 if (annee, mois) != (precedent.year, precedent.month):      # clôture du mois : dotations, puis répartition
                     ims.comptabiliser_dotations(date(annee, mois, 1), admin)
                     gs.repartir(date(annee, mois, 1), admin)
+        self.demo_evenements_immobilisations(admin, auj, precedent, exemples)
 
         # Budget de l'exercice : maquette des réalisés précédents + 6 %, un investissement, puis le circuit de validation.
         budget = Budget.objects.create(annee=an, libelle=f'Budget {an}', note_cadrage=(
@@ -2039,26 +2046,52 @@ class Command(BaseCommand):
             VolumePlan.objects.create(annee_plan=annee, grade=tsr10, part=80, prix_vente=1720)
             VolumePlan.objects.create(annee_plan=annee, grade=tsr20, part=20, prix_vente=1615)
 
-    def demo_immobilisations(self, admin, an, camion):
-        """Module 3 : un parc repris en cours de vie, des mises en service récentes, un amortissement dégressif et une
-        cession en préparation. Les dotations sont comptabilisées avec l'historique, le dernier mois restant à passer."""
+    def demo_immobilisations(self, admin, auj, camion):
+        """Module 3 : un parc repris en cours de vie, des mises en service récentes, un amortissement dégressif, le séchoir 1
+        amorti sur les heures de son compteur et une cession en préparation. Les dotations sont comptabilisées avec
+        l'historique, le dernier mois restant à passer."""
         from immobilisations import services as ims
         from immobilisations.models import CategorieImmobilisation, Immobilisation, SortieImmobilisation
+        from immobilisations.plan import fin_de_mois
+        from maintenance.models import Compteur, Equipement, Releve
+        an = auj.year
         u1, reprise = Usine.objects.get(code='U01'), date(an - 1, 1, 1)
         categorie = lambda code: CategorieImmobilisation.objects.get(code=code)          # noqa: E731
 
-        def parc(designation, code, valeur, service, anciennete=0, **champs):
-            """Immobilisation mise en service ; `anciennete` : années déjà amorties à la reprise, au 1er janvier dernier."""
+        def parc(designation, code, valeur, service, anciennete=0, preparer=None, **champs):
+            """Immobilisation mise en service ; `anciennete` : années déjà amorties à la reprise, au 1er janvier dernier ;
+            `preparer(immo)` complète la fiche avant sa mise en service."""
             cat = categorie(code)
             if anciennete:
                 champs.update(amortissements_anterieurs=D(valeur) * anciennete / cat.duree, date_reprise=reprise)
             champs.setdefault('usine', u1)
             immo = Immobilisation.objects.create(designation=designation, categorie=cat, valeur=valeur,
                                                  date_acquisition=service, date_mise_en_service=service, **champs)
+            if preparer:
+                preparer(immo)
             ims.mettre_en_service(immo, admin)
             return immo
 
-        parc('Séchoir 1', 'MATERIEL', 96000000, date(an - 6, 1, 1), 5, localisation='Zone sèche — ligne 1')
+        def compteur_d_heures(immo):
+            """La fiche machine du séchoir 1 et son compteur d'heures naissent avec la fiche (le module 10 les complète).
+            Compteur posé à la reprise (relevé de départ à zéro) ; les relevés du technicien, il y a 60, 30 et 2 jours, et
+            d'ici là un relevé à chaque fin de mois, sur la droite qui les relie, sauf en août dernier, oublié. Tous
+            précèdent la clôture des mois passés : chaque mois relevé est doté avec l'historique."""
+            machine = Equipement.objects.create(code='SECH-01', designation='Séchoir 1', usine=u1, immobilisation=immo,
+                                                centre_cout=CentreCout.objects.get(code='PROD-U01'))
+            immo.compteur = Compteur.objects.create(equipement=machine, type='HEURES')
+            immo.save()
+            points = [(reprise, 0)] + [(auj - timedelta(days=jours), valeur) for jours, valeur in RELEVES_SECHOIR]
+            releves, jour = dict(points[1:]), fin_de_mois(reprise.year, reprise.month)
+            while jour < points[-1][0]:
+                if (jour.year, jour.month) != (an - 1, 8) and jour not in releves:
+                    (debut, a), (fin, b) = next((p, q) for p, q in zip(points, points[1:]) if q[0] > jour)
+                    releves[jour] = a + (b - a) * (jour - debut).days // (fin - debut).days
+                jour = fin_de_mois(jour.year + jour.month // 12, jour.month % 12 + 1)
+            Releve.objects.bulk_create(Releve(compteur=immo.compteur, date=d, valeur=v) for d, v in sorted(releves.items()))
+
+        parc('Séchoir 1', 'MATERIEL', 96000000, date(an - 6, 1, 1), 5, preparer=compteur_d_heures, methode='UNITES',
+             unites_prevues=24000, releve_depart=0, localisation='Zone sèche — ligne 1')
         parc('Séchoir 2', 'MATERIEL', 120000000, date(an - 1, 7, 1), localisation='Zone sèche — ligne 2')
         parc('Presse à balles', 'MATERIEL', 36000000, date(an - 5, 1, 1), 4, localisation='Zone sèche — pressage')
         parc('Magasin de produits finis', 'BATIMENTS', 240000000, date(an - 11, 1, 1), 10)
@@ -2070,6 +2103,76 @@ class Command(BaseCommand):
         SortieImmobilisation.objects.create(
             immobilisation=chariot, date=timezone.localdate(), type='CESSION', prix_cession=1500000,
             acquereur=Tiers.objects.get(nom='Plastiques et Semelles du Sud'), motif='Remplacé par un chariot neuf')
+
+    def demo_evenements_immobilisations(self, admin, auj, precedent, exemples):
+        """Module 3, après l'historique : l'inventaire du site 1 trouve la presse à balles hors service, ne trouve pas le
+        camion de collecte (en tournée) et relève un compresseur sans fiche ; la presse est dépréciée et le magasin de
+        produits finis réévalué à la fin du dernier mois comptabilisé ; un pont-bascule réunit deux factures,
+        l'équipement puis son installation ; un fichier d'exemple attend l'import du parc existant."""
+        import openpyxl
+        from compta import services as cs
+        from compta.models import FactureFournisseur, LigneFacture
+        from immobilisations import services as ims
+        from immobilisations.importation import modele_import
+        from immobilisations.models import (CategorieImmobilisation, DepreciationImmobilisation, Immobilisation,
+                                            InventaireImmobilisations, LigneInventaireImmobilisation, ReevaluationImmobilisation)
+        an, u1 = auj.year, Usine.objects.get(code='U01')
+        dernier = precedent.replace(day=1) - timedelta(days=1)          # la fin du dernier mois comptabilisé
+        immo = lambda designation: Immobilisation.objects.get(designation=designation)          # noqa: E731
+
+        inv = InventaireImmobilisations.objects.create(date=dernier - timedelta(days=4), usine=u1, responsable=admin,
+                                                       observation='Comptage annuel du site 1 par l\'équipe du magasin.')
+        ims.preparer_inventaire(inv, admin)
+        constats = {'Camion de collecte VH0001': {'trouve': 'NON', 'observation': 'En tournée de collecte le jour du comptage'},
+                    'Presse à balles': {'trouve': 'OUI', 'etat': 'HORS_SERVICE', 'observation': 'Vérin principal hors d\'usage'}}
+        for ligne in inv.lignes.select_related('immobilisation'):
+            for champ, valeur in constats.get(ligne.immobilisation.designation, {'trouve': 'OUI', 'etat': 'BON'}).items():
+                setattr(ligne, champ, valeur)
+            ligne.save()
+        LigneInventaireImmobilisation.objects.create(inventaire=inv, designation='Compresseur d\'air mobile', etat='BON',
+                                                     localisation='Atelier de maintenance', observation='Sans plaque d\'inventaire')
+        ims.cloturer_inventaire(inv, admin)
+
+        dpi = DepreciationImmobilisation.objects.create(
+            immobilisation=immo('Presse à balles'), date=dernier, sens='DOTATION', montant=4500000,
+            motif=f'Vérin principal hors d\'usage (inventaire {inv.numero}) : cadence réduite jusqu\'à sa remise en état')
+        ims.valider_depreciation(dpi, admin)
+        rvi = ReevaluationImmobilisation.objects.create(immobilisation=immo('Magasin de produits finis'), date=dernier,
+                                                        valeur_reevaluee=160000000,
+                                                        reference=f'Rapport d\'expertise immobilière EXP-{dernier.year}-018')
+        ims.valider_reevaluation(rvi, admin)
+
+        materiel, pont = CategorieImmobilisation.objects.get(code='MATERIEL'), None
+        for fournisseur, reference, jours, libelle, montant in (
+                ('CFAO Équipement', 'CFAO-PB-0418', 18, 'Pont-bascule 60 t', 18000000),
+                ('Technibat Industrie', 'TBI-PB-0052', 9, 'Génie civil et installation du pont-bascule', 6500000)):
+            facture = FactureFournisseur.objects.create(fournisseur=Tiers.objects.get(nom=fournisseur), reference=reference,
+                                                        date=auj - timedelta(days=jours))
+            LigneFacture.objects.create(facture=facture, libelle=libelle, quantite=1, prix_unitaire=montant,
+                                        categorie_immobilisation=materiel, immobilisation=pont)
+            cs.valider_facture(facture, admin)
+            pont = pont or immo(libelle)
+        pont.refresh_from_db()
+        pont.usine, pont.localisation = u1, 'Entrée de l\'usine — pesage'
+        pont.save()
+        ims.mettre_en_service(pont, admin, {'date': f'{max(auj - timedelta(days=5), auj.replace(day=1)):%Y-%m-%d}'})
+
+        # Le parc existant d'un autre site se reprend par import : trois biens en service, dont un en unités d'œuvre.
+        classeur = openpyxl.load_workbook(io.BytesIO(modele_import()))
+        feuille, reprise = classeur['Parc'], date(an - 1, 1, 1)
+        for ligne in (['Pont élévateur de l\'atelier de maintenance', 'MATERIEL', 'U01', 'Atelier de maintenance', 'PE4-1187',
+                       '', date(an - 4, 3, 10), 6500000, date(an - 4, 4, 1), 1787500, reprise],
+                      ['Shredder à granuler', 'MATERIEL', 'U01', 'Zone humide — granulation', 'SH750-0466', '',
+                       date(an - 3, 1, 20), 45000000, date(an - 3, 2, 1), 8625000, reprise, '', '', '', '', 'SHRED-01'],
+                      ['Crêpeuse 3', 'MATERIEL', 'U01', 'Zone humide — crêpage', 'CR3-0912', '', date(an - 5, 9, 1), 28000000,
+                       date(an - 5, 10, 1), 9800000, reprise, 'UNITES', '', '', '', 'CREP-03', 'HEURES', 12400, 30000]):
+            feuille.append(ligne)
+            for cellule in feuille[feuille.max_row]:
+                if isinstance(cellule.value, (date, datetime)):
+                    cellule.number_format = 'DD/MM/YYYY'
+        contenu = io.BytesIO()
+        classeur.save(contenu)
+        (exemples / 'parc_a_importer.xlsx').write_bytes(contenu.getvalue())
 
     def demo_investissement(self, admin, auj, bon):
         """De la commande d'investissement à la fiche : la réception entre à l'actif, la facture crée l'immobilisation."""
