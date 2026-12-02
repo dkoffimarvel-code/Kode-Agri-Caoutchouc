@@ -159,6 +159,8 @@ class Immobilisation(Regles, Document):
                                                    'reprise, celles qui restent à fournir) : elles répartissent sa valeur.')
     compte_acquisition = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
                                            editable=False, verbose_name='Compte débité à l\'acquisition')
+    import_parc = models.ForeignKey('ImportParc', null=True, blank=True, on_delete=models.PROTECT, related_name='immobilisations',
+                                    editable=False, verbose_name='Import du parc existant')
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
     base_plan = models.DecimalField('Base du plan en cours', max_digits=18, decimal_places=2, null=True, blank=True,
                                     editable=False, help_text='Valeur nette à amortir depuis le dernier recalcul du plan.')
@@ -662,3 +664,24 @@ class LigneInventaireImmobilisation(models.Model):
         """Bien attendu trouvé ailleurs qu'à sa localisation attendue."""
         return bool(self.immobilisation_id and self.trouve == 'OUI' and self.localisation
                     and self.localisation != self.localisation_attendue)
+
+
+class ImportParc(models.Model):
+    """§ 5.3.7 — un import en masse du parc existant : ses biens se suppriment avec lui tant qu'aucun d'eux n'a vécu."""
+    date = models.DateTimeField('Importé le', auto_now_add=True)
+    utilisateur = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name='+', verbose_name='Importé par')
+    fichier = models.CharField('Fichier', max_length=200)
+    nombre = models.PositiveIntegerField('Nombre de biens', default=0)
+
+    class Meta:
+        verbose_name = 'Import du parc existant'
+        verbose_name_plural = 'Imports du parc existant'
+        ordering = ['-id']
+
+    def __str__(self):
+        return f'{self.reference} — {self.fichier}'
+
+    @property
+    def reference(self):
+        return f'IMPORT-{self.pk}'

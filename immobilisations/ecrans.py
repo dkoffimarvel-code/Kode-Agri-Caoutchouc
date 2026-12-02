@@ -52,7 +52,7 @@ class Parc(Ressource):
               'compteur']
     sections = [('Immobilisation', ['numero', 'designation', 'categorie', 'statut', 'usine', 'localisation', 'numero_serie']),
                 ('Acquisition', ['date_acquisition', 'valeur', 'valeur_brute', 'fournisseur', 'facture', 'bon_capex',
-                                 'compte_acquisition']),
+                                 'compte_acquisition', 'import_parc']),
                 ('Amortissement', ['date_mise_en_service', 'methode', 'duree', 'coefficient', 'taux', 'amortissements_anterieurs',
                                    'date_reprise', 'amortissements_cumules', 'depreciation', 'vnc', 'fin_amortissement',
                                    'date_effet_plan']),
@@ -279,3 +279,4 @@ class Inventaires(Ressource):
 
 page(G, 'Parc des immobilisations', 'immobilisations-parc', LECTURE)
 page(G, 'Dotations aux amortissements', 'immobilisations-dotations', LECTURE)
+page(G, 'Importer le parc existant', 'immobilisations-import', EQUIPE)

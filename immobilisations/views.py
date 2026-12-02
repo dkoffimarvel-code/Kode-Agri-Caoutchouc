@@ -4,16 +4,20 @@ from itertools import groupby
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db.models import Count, Q
 from django.core.exceptions import ValidationError
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 
 from core.crud import a_role, nombre, role_requis
-from core.models import Usine
-from . import services as s
+from core.models import ErreurMetier, Usine
+from . import importation, services as s
 from .ecrans import EQUIPE, LECTURE
-from .models import CategorieImmobilisation, Immobilisation, InventaireImmobilisations
+from .models import CategorieImmobilisation, Immobilisation, ImportParc, InventaireImmobilisations
+
+EXCEL = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre']
 
@@ -103,3 +107,50 @@ def ecarts_inventaire(request, pk):
     inv = _inventaire(request, pk)
     return render(request, 'immobilisations/ecarts_inventaire.html', {'inv': inv, 'e': s.ecarts_inventaire(inv),
                                                                       'peut_agir': a_role(request.user, EQUIPE)})
+
+
+@login_required
+def importer(request):
+    """§ 5.3.7 — import en masse du parc existant : modèle à télécharger, envoi du fichier, erreurs listées ligne par ligne,
+    imports passés et leur suppression."""
+    role_requis(request.user, EQUIPE)
+    erreurs = []
+    if request.method == 'POST':
+        fichier = request.FILES.get('fichier')
+        try:
+            if not fichier:
+                raise ErreurMetier('Choisissez le fichier à importer : le modèle rempli, en .xlsx ou en .csv.')
+            imp = importation.importer_parc(fichier, fichier.name, request.user)
+        except ValidationError as e:
+            erreurs = e.messages
+            messages.error(request, 'Rien n\'a été importé : corrigez le fichier, puis importez-le à nouveau.')
+        else:
+            en_service = imp.immobilisations.filter(statut='EN_SERVICE').count()
+            messages.success(request, f'{imp.reference} : {s._pluriel(imp.nombre, "bien importé", "biens importés")}, dont '
+                                      f'{en_service} en service avec leur tableau d\'amortissement, sans écriture.')
+            return redirect('immobilisations-import')
+    imports = ImportParc.objects.select_related('utilisateur').annotate(
+        biens=Count('immobilisations'), en_service=Count('immobilisations', filter=Q(immobilisations__statut='EN_SERVICE')))
+    return render(request, 'immobilisations/importer.html', {'imports': imports, 'erreurs': erreurs,
+                                                             'colonnes': importation.COLONNES})
+
+
+@login_required
+def modele_import(request):
+    role_requis(request.user, EQUIPE)
+    reponse = HttpResponse(importation.modele_import(), content_type=EXCEL)
+    reponse['Content-Disposition'] = 'attachment; filename="modele_import_parc.xlsx"'
+    return reponse
+
+
+@login_required
+def supprimer_import(request, pk):
+    role_requis(request.user, EQUIPE)
+    imp = get_object_or_404(ImportParc, pk=pk)
+    if request.method == 'POST':
+        try:
+            messages.success(request, importation.supprimer_import(imp, request.user))
+        except ValidationError as e:
+            for message in e.messages:
+                messages.error(request, message)
+    return redirect('immobilisations-import')

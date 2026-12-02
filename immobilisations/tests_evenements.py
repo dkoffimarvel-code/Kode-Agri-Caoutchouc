@@ -1,7 +1,10 @@
 """Tests du lot 4 (module 3, § 5.3) : valeurs issues des événements d'une fiche et recalcul du plan, dépréciation,
 réévaluation, unités d'œuvre, plusieurs factures, inventaire physique, import du parc et annulations."""
+import io
 from datetime import date, timedelta
 from decimal import Decimal
+
+import openpyxl
 
 from django.contrib.auth.models import Group, User
 from django.core.exceptions import ValidationError
@@ -19,9 +22,10 @@ from compta.models import FactureFournisseur, LigneFacture
 from core.models import (CentreCout, Compte, Ecriture, EcritureAnalytique, ErreurMetier, Historique, LigneEcriture,
                          Parametre, Tiers, Usine)
 from immobilisations import services as s
-from immobilisations.models import (CategorieImmobilisation, DepreciationImmobilisation, Immobilisation,
-                                    InventaireImmobilisations, LigneInventaireImmobilisation, ReevaluationImmobilisation,
-                                    SortieImmobilisation)
+from immobilisations.importation import COLONNES, importer_parc, modele_import, supprimer_import
+from immobilisations.models import (CategorieImmobilisation, ComplementValeur, DepreciationImmobilisation, Immobilisation,
+                                    ImportParc, InventaireImmobilisations, LigneInventaireImmobilisation,
+                                    ReevaluationImmobilisation, SortieImmobilisation)
 from immobilisations.tests import AidesFacture, Base, solde
 from maintenance.models import Compteur, Equipement, Releve
 from parc.models import Vehicule
@@ -965,3 +969,304 @@ class Inventaires(Base):
         inv.refresh_from_db()
         compte.refresh_from_db()
         self.assertEqual((inv.statut, compte.statut), ('EN_COURS', 'CLOTURE'))
+
+
+class Import(Base):
+    """§ 5.3.7 — import en masse du parc existant : modèle, contrôles ligne à ligne, biens repris sans écriture, suppression
+    d'un import tant qu'aucun de ses biens n'a vécu."""
+
+    LIGNE = {'Désignation': 'Séchoir 1', 'Code catégorie': 'MATERIEL', 'Code site': 'U01', 'Localisation': 'Atelier A',
+             'Date d\'acquisition': date(2018, 1, 1), 'Valeur': 12000000, 'Date de mise en service': date(2018, 1, 1),
+             'Amortissements antérieurs': 9600000, 'Date de reprise': date(2026, 1, 1)}
+
+    def setUp(self):
+        self.compta = utilisateur('compta', COMPTA)
+
+    def machine(self, code):
+        return Equipement.objects.create(code=code, designation=f'Séchoir {code[-1]}', usine=Usine.objects.get(code='U01'),
+                                         centre_cout=CentreCout.objects.get(code='MAINT-U01'))
+
+    def lignes(self, *lignes):
+        return [[ligne.get(c) for c in COLONNES] for ligne in lignes]
+
+    def classeur(self, *lignes, colonnes=COLONNES):
+        wb = openpyxl.Workbook()
+        wb.active.append(colonnes)
+        for ligne in self.lignes(*lignes):
+            wb.active.append(ligne)
+        sortie = io.BytesIO()
+        wb.save(sortie)
+        sortie.seek(0)
+        return sortie
+
+    def csv(self, *lignes):
+        texte = lambda v: v.strftime('%d/%m/%Y') if isinstance(v, date) else '' if v is None else str(v)   # noqa: E731
+        contenu = '\n'.join(';'.join(texte(v) for v in ligne) for ligne in [COLONNES] + self.lignes(*lignes))
+        return io.BytesIO(contenu.encode('utf-8-sig'))
+
+    def importer(self, *lignes, nom='parc.xlsx'):
+        return importer_parc(self.csv(*lignes) if nom.endswith('.csv') else self.classeur(*lignes), nom, self.compta)
+
+    def test_modele_a_telecharger(self):
+        classeur = openpyxl.load_workbook(io.BytesIO(modele_import()))
+        self.assertEqual(classeur.sheetnames, ['Parc', 'Mode d\'emploi'])
+        self.assertEqual([c.value for c in classeur['Parc'][1]], COLONNES)
+        self.assertGreater(classeur['Mode d\'emploi'].max_row, 5)
+        self.client.force_login(self.compta)
+        r = self.client.get(reverse('immobilisations-import-modele'))
+        self.assertEqual(openpyxl.load_workbook(io.BytesIO(r.content)).sheetnames, ['Parc', 'Mode d\'emploi'])
+
+    def test_import_cree_les_biens_sans_ecriture(self):
+        """Un bien en service depuis 2018 (9 600 000 F d'antérieurs, reprise au 01/01/2026) et un bien à mettre en
+        service : le premier est EN_SERVICE avec ses échéances dès janvier 2026, le second BROUILLON ; aucune écriture.
+        Un bien dont la mise en service est à venir est créé à mettre en service, avec sa date."""
+        fournisseur = Tiers.objects.create(type='FRAIS_GENERAUX', nom='Équipementier', code='F-EQUIP', devise='XOF')
+        ecritures = Ecriture.objects.count()
+        bientot = timezone.localdate() + timedelta(days=30)
+        imp = self.importer(self.LIGNE, {'Désignation': 'Broyeur neuf', 'Code catégorie': 'MATERIEL', 'Code site': 'U01',
+                                         'N° de série': 'BR-2026-01', 'Code fournisseur': 'F-EQUIP',
+                                         'Date d\'acquisition': date(2026, 11, 20), 'Valeur': 3000000},
+                            {**self.LIGNE, 'Désignation': 'Presse', 'Date de mise en service': bientot,
+                             'Amortissements antérieurs': None, 'Date de reprise': None})
+        self.assertEqual((imp.reference, imp.nombre, imp.fichier, imp.utilisateur),
+                         (f'IMPORT-{imp.pk}', 3, 'parc.xlsx', self.compta))
+        sechoir, broyeur, presse = imp.immobilisations.order_by('id')
+        self.assertEqual((sechoir.statut, sechoir.usine.code, sechoir.localisation, sechoir.methode, sechoir.duree),
+                         ('EN_SERVICE', 'U01', 'Atelier A', 'LINEAIRE', 10))
+        premiere = sechoir.echeances.order_by('date').first()
+        self.assertEqual((premiere.date, premiere.montant, premiere.statut), (date(2026, 1, 31), 100000, 'PREVUE'))
+        self.assertEqual((sechoir.amortissements_cumules(), sechoir.vnc()), (9600000, 2400000))
+        self.assertEqual((broyeur.statut, broyeur.echeances.count(), broyeur.fournisseur, broyeur.numero_serie),
+                         ('BROUILLON', 0, fournisseur, 'BR-2026-01'))
+        self.assertEqual((presse.statut, presse.date_mise_en_service), ('BROUILLON', bientot))
+        self.assertEqual(Ecriture.objects.count(), ecritures)
+        self.assertTrue(Historique.objects.filter(objet_type='Immobilisation', objet_id=str(sechoir.pk), action='Création',
+                                                  detail=f'Import du parc existant {imp.reference} (parc.xlsx), ligne 2').exists())
+        self.assertTrue(Historique.objects.filter(objet_type='Import du parc existant', objet_id=str(imp.pk), action='Import',
+                                                  detail='parc.xlsx — 3 biens créés').exists())
+        self.client.force_login(self.compta)
+        self.assertIn(imp.reference, self.client.get(reverse('detail', args=['immobilisations', sechoir.pk])).content.decode())
+
+    def test_une_erreur_refuse_tout_le_lot(self):
+        """Ligne 3 de catégorie inconnue : « Ligne 3 : catégorie inconnue « XYZ » », et aucun bien créé. Toutes les
+        erreurs sont listées, une par ligne, chacune avec son numéro."""
+        with self.assertRaises(ErreurMetier) as e:
+            self.importer(self.LIGNE, {**self.LIGNE, 'Code catégorie': 'XYZ'}, {**self.LIGNE, 'Valeur': -5},
+                          {**self.LIGNE, 'Date de reprise': None, 'Amortissements antérieurs': None},
+                          {**self.LIGNE, 'Date d\'acquisition': 'le 3 mars'},
+                          {**self.LIGNE, 'Code site': 'U09', 'Code fournisseur': 'F-INCONNU'})
+        messages = e.exception.messages
+        self.assertEqual(len(messages), 5, messages)
+        self.assertEqual(messages[0], 'Ligne 3 : catégorie inconnue « XYZ ».')
+        self.assertTrue(messages[1].startswith('Ligne 4 : ') and 'valeur' in messages[1].lower(), messages[1])
+        self.assertTrue(messages[2].startswith('Ligne 5 : ') and 'date de reprise' in messages[2], messages[2])
+        self.assertEqual(messages[3], 'Ligne 6 : date d\'acquisition illisible « le 3 mars » (jj/mm/aaaa).')
+        self.assertEqual(messages[4], 'Ligne 7 : site inconnu « U09 » ; fournisseur inconnu « F-INCONNU ».')
+        self.assertEqual((Immobilisation.objects.count(), ImportParc.objects.count()), (0, 0))
+        with self.assertRaisesMessage(ErreurMetier, 'colonnes'):
+            importer_parc(self.classeur(colonnes=['Désignation', 'Valeur']), 'autre.xlsx', self.compta)
+        with self.assertRaisesMessage(ErreurMetier, 'aucun bien'):
+            self.importer()
+        with self.assertRaisesMessage(ErreurMetier, '.xlsx ou .csv'):
+            importer_parc(self.classeur(self.LIGNE), 'parc.pdf', self.compta)
+
+    def test_csv(self):
+        imp = self.importer(self.LIGNE, {**self.LIGNE, 'Désignation': 'Séchoir 2', 'Valeur': '12 000 000,00',
+                                         'Méthode': 'Dégressif', 'Durée': 10, 'Coefficient': '2,5',
+                                         'Centre de coûts': 'MAINT-U01'}, nom='parc.csv')
+        self.assertEqual([(i.designation, i.valeur, i.methode, i.coefficient, i.centre_cout.code, i.statut)
+                          for i in imp.immobilisations.order_by('id')],
+                         [('Séchoir 1', 12000000, 'LINEAIRE', self.materiel.coefficient, 'PROD-U01', 'EN_SERVICE'),
+                          ('Séchoir 2', 12000000, 'DEGRESSIF', Decimal('2.5'), 'MAINT-U01', 'EN_SERVICE')])
+
+    def test_unites_d_oeuvre(self):
+        """Équipement et type de compteur : la fiche suit ce compteur, et l'équipement est relié à la fiche."""
+        eq = self.machine('SECH-1')
+        ligne = {**self.LIGNE, 'Méthode': 'UNITES', 'Équipement': 'SECH-1', 'Type de compteur': 'HEURES',
+                 'Relevé de départ': 20000, 'Unités prévues': 8000}
+        i = self.importer(ligne).immobilisations.get()
+        eq.refresh_from_db()
+        self.assertEqual((i.statut, i.compteur, eq.immobilisation), ('EN_SERVICE', eq.compteurs.get(type='HEURES'), i))
+        self.assertEqual(list(i.compteur.releves.values_list('date', 'valeur')), [(date(2026, 1, 1), 20000)])
+        with self.assertRaisesMessage(ErreurMetier, f'Ligne 2 : l\'équipement SECH-1 est déjà relié à {i}'):
+            self.importer(ligne)
+        with self.assertRaisesMessage(ErreurMetier, 'Ligne 2 : équipement inconnu « SECH-9 »'):
+            self.importer({**ligne, 'Équipement': 'SECH-9'})
+        with self.assertRaisesMessage(ErreurMetier, 'Ligne 2 : type de compteur inconnu « LITRES »'):
+            self.importer({**ligne, 'Équipement': 'SECH-1', 'Type de compteur': 'LITRES'})
+        self.machine('SECH-2')
+        with self.assertRaisesMessage(ErreurMetier, 'Ligne 3 : l\'équipement SECH-2 figure déjà ligne 2'):
+            self.importer({**ligne, 'Équipement': 'SECH-2'}, {**ligne, 'Équipement': 'SECH-2'})
+        with self.assertRaises(ErreurMetier) as e:                          # erreur de la mise en service elle-même
+            self.importer({**ligne, 'Équipement': 'SECH-2', 'Relevé de départ': None})
+        self.assertEqual(e.exception.messages, ['Ligne 2 : saisissez le relevé de départ du compteur au 01/01/2026 : les '
+                                                'dotations partent de ce relevé.'])
+        with self.assertRaisesMessage(ErreurMetier, 'Ligne 2 : unités d\'œuvre'):
+            self.importer({**ligne, 'Équipement': None, 'Type de compteur': None})
+        futur = self.importer({**ligne, 'Équipement': 'SECH-2', 'Date de mise en service': timezone.localdate() + timedelta(days=30),
+                               'Date de reprise': None, 'Amortissements antérieurs': None}).immobilisations.get()
+        self.assertEqual((futur.statut, futur.compteur), ('BROUILLON', Compteur.objects.get(equipement__code='SECH-2')))
+
+    def test_releve_de_depart_deja_au_compteur(self):
+        """Le relevé de départ que la mise en service a porté au compteur reste après la suppression de l'import (c'est
+        une lecture de la machine) : un nouvel import qui en donne un autre est refusé, plutôt que de prendre en silence
+        celui du compteur ; vide ou égal, il est admis."""
+        eq = self.machine('SECH-1')
+        ligne = {**self.LIGNE, 'Méthode': 'UNITES', 'Équipement': 'SECH-1', 'Type de compteur': 'HEURES',
+                 'Relevé de départ': 20000, 'Unités prévues': 8000}
+        supprimer_import(self.importer(ligne), self.compta)
+        self.assertEqual(list(eq.compteurs.get().releves.values_list('date', 'valeur')), [(date(2026, 1, 1), 20000)])
+        with self.assertRaises(ErreurMetier) as e:
+            self.importer({**ligne, 'Relevé de départ': 21000})
+        self.assertEqual(len(e.exception.messages), 1)
+        self.assertTrue(e.exception.messages[0].startswith('Ligne 2 : le compteur'), e.exception.messages)
+        self.assertIn('a déjà un relevé de 20\u202f000 h au 01/01/2026', e.exception.messages[0])
+        supprimer_import(self.importer(ligne), self.compta)
+        i = self.importer({**ligne, 'Relevé de départ': None}).immobilisations.get()
+        self.assertEqual((i.releve_depart, i.compteur.releves.count()), (20000, 1))
+
+    def test_lecture_du_classeur_enregistre_par_le_tableur(self):
+        """Le modèle rempli puis enregistré : la feuille « Parc » est lue même si le mode d'emploi est la feuille active,
+        les nombres issus d'une formule sont lus comme le tableur les affiche, les codes valent quelle que soit leur casse,
+        dans le fichier comme au référentiel, et une ligne vide ne décale pas les numéros des erreurs. Un CSV enregistré au jeu de caractères de Windows est lu aussi, avec ses
+        en-têtes en capitales, un séparateur en fin de ligne et une ligne arrêtée avant les colonnes facultatives."""
+        def classeur(*lignes):
+            wb = openpyxl.load_workbook(io.BytesIO(modele_import()))
+            for ligne in lignes:
+                wb['Parc'].append([ligne.get(c) for c in COLONNES])
+            wb.active = 1
+            sortie = io.BytesIO()
+            wb.save(sortie)
+            sortie.seek(0)
+            return sortie
+        Tiers.objects.create(type='FRAIS_GENERAUX', nom='Équipementier', code='F-Equip', devise='XOF')
+        calculee = {**self.LIGNE, 'Désignation': 'Séchoir 2', 'Code catégorie': 'materiel', 'Code site': 'u01',
+                    'Code fournisseur': 'F-EQUIP', 'Valeur': 12000000.0, 'Amortissements antérieurs': 0.1 * 3 * 32000000}     # 9 600 000,000000002
+        with self.assertRaises(ErreurMetier) as e:
+            importer_parc(classeur(self.LIGNE, {}, calculee, {**self.LIGNE, 'Code catégorie': 'XYZ'}), 'parc.xlsx', self.compta)
+        self.assertEqual(e.exception.messages, ['Ligne 5 : catégorie inconnue « XYZ ».'])
+        imp = importer_parc(classeur(self.LIGNE, {}, calculee), 'parc.xlsx', self.compta)
+        deuxieme = imp.immobilisations.get(designation='Séchoir 2')
+        self.assertEqual((deuxieme.amortissements_anterieurs, deuxieme.usine.code, deuxieme.fournisseur.code, deuxieme.vnc()),
+                         (9600000, 'U01', 'F-Equip', 2400000))
+        entete, ligne = self.csv({**self.LIGNE, 'Désignation': 'Presse à balles'}).getvalue().decode('utf-8-sig').split('\n')
+        courte = ';'.join(ligne.split(';')[:11]).replace('balles', 'paquets')     # sans les colonnes facultatives de la fin
+        texte = '\n'.join([entete.upper() + ';', ligne + ';', courte])
+        imp = importer_parc(io.BytesIO(texte.encode('cp1252')), 'parc.csv', self.compta)
+        self.assertEqual(sorted(imp.immobilisations.values_list('designation', flat=True)),
+                         ['Presse à balles', 'Presse à paquets'])
+
+    def test_controles_des_colonnes(self):
+        """Durée non entière, méthode inconnue, nombre illisible, catégorie inactive, colonnes des unités d'œuvre remplies
+        pour un bien amorti autrement, date impossible, désignation vide : chaque erreur est listée sur sa ligne, une seule
+        fois (une colonne illisible ne produit pas en plus les erreurs de la fiche qui en découlent)."""
+        ancienne = CategorieImmobilisation.objects.get(pk=self.materiel.pk)
+        ancienne.pk, ancienne.code, ancienne.actif = None, 'ANCIENNE', False
+        ancienne.save()
+        with self.assertRaises(ErreurMetier) as e:
+            self.importer({**self.LIGNE, 'Durée': '2,5'},
+                          {**self.LIGNE, 'Méthode': 'Annuités', 'Type de compteur': 'HEURES', 'Unités prévues': 8000},
+                          {**self.LIGNE, 'Valeur': 'douze millions'}, {**self.LIGNE, 'Code catégorie': 'ANCIENNE'},
+                          {**self.LIGNE, 'Type de compteur': 'HEURES', 'Unités prévues': 8000},
+                          {**self.LIGNE, 'Durée': 'Inf'}, {**self.LIGNE, 'Date de reprise': '31/02/2026'},
+                          {**self.LIGNE, 'Désignation': None})
+        self.assertEqual(e.exception.messages, [
+            'Ligne 2 : durée illisible « 2,5 » (nombre entier d\'années attendu).',
+            'Ligne 3 : méthode inconnue « Annuités » (LINEAIRE, DEGRESSIF ou UNITES).',
+            'Ligne 4 : valeur illisible « douze millions » (nombre attendu).',
+            'Ligne 5 : catégorie inactive « ANCIENNE ».',
+            'Ligne 6 : type de compteur, relevé de départ et unités prévues ne servent qu\'à l\'amortissement par unités '
+            'd\'œuvre (méthode UNITES).',
+            'Ligne 7 : durée illisible « Inf » (nombre entier d\'années attendu).',
+            'Ligne 8 : date de reprise illisible « 31/02/2026 » (jj/mm/aaaa).',
+            'Ligne 9 : Désignation — ce champ ne peut pas être vide.'])
+
+    def test_vehicule_relie(self):
+        """L'immatriculation d'un véhicule dans la colonne Équipement : le véhicule est relié au bien, et sa fiche machine
+        avec lui ; la suppression de l'import les délie tous deux."""
+        camion = Vehicule.objects.create(immatriculation='4521 JK 01', type='CAMION', categorie='COLLECTE',
+                                         usine=Usine.objects.get(code='U01'), centre_cout=CentreCout.objects.get(code='MAINT-U01'))
+        i = self.importer({**self.LIGNE, 'Désignation': 'Camion de collecte', 'Équipement': '4521 jk 01'}).immobilisations.get()
+        camion.refresh_from_db()
+        self.assertEqual((camion.immobilisation, camion.equipement.immobilisation), (i, i))
+        camion.save()                                       # une modification du véhicule garde le lien
+        self.assertEqual(Equipement.objects.get(pk=camion.equipement_id).immobilisation, i)
+        supprimer_import(i.import_parc, self.compta)
+        camion.refresh_from_db()
+        self.assertEqual((camion.immobilisation, Equipement.objects.get(pk=camion.equipement_id).immobilisation), (None, None))
+
+    def test_suppression_tant_qu_aucun_evenement(self):
+        """Supprimable juste après l'import, avec ses biens (l'équipement reste, délié) ; refusée dès qu'un bien a une
+        sortie, une ligne d'inventaire ou une dotation comptabilisée."""
+        eq = self.machine('SECH-1')
+        imp = self.importer({**self.LIGNE, 'Équipement': 'SECH-1'})
+        eq.refresh_from_db()
+        self.assertEqual(eq.immobilisation, imp.immobilisations.get())          # relié même hors unités d'œuvre
+        self.assertIn(imp.reference, supprimer_import(imp, self.compta))
+        eq.refresh_from_db()
+        self.assertEqual((Immobilisation.objects.count(), ImportParc.objects.count(), eq.immobilisation), (0, 0, None))
+        self.assertTrue(Historique.objects.filter(objet_type='Import du parc existant', action='Suppression',
+                                                  detail='1 bien supprimé').exists())
+        imp = self.importer(self.LIGNE)
+        i = imp.immobilisations.get()
+        sortie = SortieImmobilisation.objects.create(immobilisation=i, date=date(2026, 1, 15), type='REBUT')
+        with self.assertRaisesMessage(ErreurMetier, f'{i.numero} a une sortie'):
+            supprimer_import(imp, self.compta)
+        sortie.delete()
+        inv = InventaireImmobilisations.objects.create(date=date(2026, 6, 30), responsable=self.compta)
+        s.preparer_inventaire(inv, self.compta)
+        with self.assertRaisesMessage(ErreurMetier, f'{i.numero} a une ligne d\'inventaire'):
+            supprimer_import(imp, self.compta)
+        inv.delete()
+        s.comptabiliser_dotations(date(2026, 1, 1))
+        with self.assertRaisesMessage(ErreurMetier, f'{i.numero} a une dotation comptabilisée'):
+            supprimer_import(imp, self.compta)
+        self.assertEqual(Immobilisation.objects.count(), 1)
+
+    def test_suppression_refusee_par_chaque_evenement(self):
+        """Une dépréciation, une réévaluation, un complément de valeur ou une facture rattachée, même en brouillon,
+        interdisent la suppression de l'import, avec un message qui nomme le bien et l'événement."""
+        imp = self.importer(self.LIGNE)
+        i = imp.immobilisations.get()
+        facture = FactureFournisseur.objects.create(fournisseur=Tiers.objects.create(type='FRAIS_GENERAUX', nom='Constructeur'),
+                                                    date=date(2026, 2, 15), reference='F-1')
+        ligne = lambda **champs: LigneFacture.objects.create(facture=facture, libelle='Révision', prix_unitaire=1000, **champs)  # noqa: E731
+        for creer, evenement in (
+                (lambda: DepreciationImmobilisation.objects.create(immobilisation=i, date=date(2026, 2, 15), montant=1000,
+                                                                   motif='Choc'), 'une dépréciation'),
+                (lambda: ReevaluationImmobilisation.objects.create(immobilisation=i, date=date(2026, 2, 15),
+                                                                   valeur_reevaluee=3000000, reference='Expertise'), 'une réévaluation'),
+                (lambda: ComplementValeur.objects.create(immobilisation=i, date=date(2026, 2, 15), montant=1000,
+                                                         ligne_facture=ligne()), 'un complément de valeur'),
+                (lambda: ligne(immobilisation=i), 'une facture rattachée')):
+            objet = creer()
+            with self.assertRaisesMessage(ErreurMetier, f'Suppression impossible : {i.numero} a {evenement}.'):
+                supprimer_import(imp, self.compta)
+            objet.delete()
+        self.assertIn(imp.reference, supprimer_import(imp, self.compta))
+
+    def test_page_d_import(self):
+        """La page reçoit le fichier, liste les erreurs ligne par ligne et les imports passés, qu'elle supprime sur envoi du
+        formulaire seulement ; la fiche d'un bien importé montre son import ; CDG n'y a pas accès."""
+        url = reverse('immobilisations-import')
+        self.client.force_login(utilisateur('cdg', CDG))
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.client.force_login(self.compta)
+        fichier = self.classeur(self.LIGNE, {**self.LIGNE, 'Code catégorie': 'XYZ'})
+        fichier.name = 'parc.xlsx'
+        page = self.client.post(url, {'fichier': fichier}, follow=True).content.decode()
+        self.assertIn('Ligne 3 : catégorie inconnue « XYZ ».', page)
+        self.assertFalse(ImportParc.objects.exists())
+        fichier = self.classeur(self.LIGNE)
+        fichier.name = 'parc.xlsx'
+        page = self.client.post(url, {'fichier': fichier}, follow=True).content.decode()
+        imp = ImportParc.objects.get()
+        self.assertIn(imp.reference, page)
+        self.assertIn(reverse('immobilisations-import-supprimer', args=[imp.pk]), page)
+        fiche = imp.immobilisations.get()
+        self.assertIn(str(imp), self.client.get(reverse('detail', args=['immobilisations', fiche.pk])).content.decode())
+        self.assertInHTML(f'<td>{imp.reference}</td>', self.client.get(url).content.decode())    # sans le message de l'import
+        self.client.get(reverse('immobilisations-import-supprimer', args=[imp.pk]))
+        self.assertTrue(ImportParc.objects.exists())             # un lien suivi ne supprime rien
+        self.client.post(reverse('immobilisations-import-supprimer', args=[imp.pk]))
+        self.assertFalse(ImportParc.objects.exists())
