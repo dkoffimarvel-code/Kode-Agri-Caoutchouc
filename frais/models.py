@@ -7,7 +7,8 @@ from django.db import models
 from django.utils import timezone
 
 from core.models import (ZERO, Campagne, CentreCout, Compte, CompteTresorerie, Document, Ecriture, LigneEcriture,
-                         PositionFiscale, Tiers, ZoneCollecte)
+                         PositionFiscale, Tiers, ZoneCollecte, arrondi, code_devise_societe, en_devise_societe, est_locale,
+                         montant_affiche, valider_devise)
 
 CENT = Decimal('0.01')
 IMPUTABLES = {'type__in': ('PRINCIPAL', 'INDIRECT')}          # une dépense ne s'impute pas à un centre de stock
@@ -104,7 +105,11 @@ class DepenseFrais(models.Model):
     categorie = models.ForeignKey(CategorieFrais, on_delete=models.PROTECT, related_name='+', limit_choices_to={'actif': True},
                                   verbose_name='Catégorie')
     libelle = models.CharField('Libellé', max_length=150)
-    montant = models.DecimalField('Montant payé (TTC)', max_digits=14, decimal_places=2)
+    devise = models.CharField('Devise', max_length=3, default=code_devise_societe, validators=[valider_devise])
+    montant_devise = models.DecimalField('Montant payé (TTC, devise de la dépense)', max_digits=14, decimal_places=2)
+    taux_change = models.DecimalField('Cours (devise de la société pour 1 unité)', max_digits=18, decimal_places=8, null=True,
+                                      blank=True, help_text='Obligatoire hors devise de la société ; 1 sinon.')
+    montant = models.DecimalField('Montant (devise de la société)', max_digits=14, decimal_places=2, editable=False)
     tva = models.DecimalField('TVA récupérable', max_digits=14, decimal_places=2, null=True, blank=True,
                               help_text='Vide : calculée au taux de TVA sur les achats quand la catégorie la rend '
                                         'récupérable. Sinon, le montant lu sur le justificatif.')
@@ -133,7 +138,7 @@ class DepenseFrais(models.Model):
         return (self.montant * taux / (100 + taux)).quantize(CENT)
 
     def tva_deductible(self):
-        if not self.categorie.tva_recuperable:
+        if not self.categorie.tva_recuperable or not est_locale(self.devise):      # § 5.6.1 : pas de TVA hors de la devise
             return ZERO
         return self.tva if self.tva is not None else self.tva_maximale()
     tva_deductible.short_description = 'TVA récupérable'
@@ -154,18 +159,46 @@ class DepenseFrais(models.Model):
         return ' · '.join(p for p in parties if p) or None
     affectation.short_description = 'Imputation'
 
+    def _convertir(self):
+        """Le montant dans la devise de la société (§ 5.6.1) : au cours 1 dans cette devise, au cours saisi sinon.
+        Une dépense créée par son seul montant est dans la devise de la société."""
+        if self.montant_devise is None and self.montant is not None:
+            self.montant_devise, self.devise = self.montant, code_devise_societe()
+        self.devise = self.devise or code_devise_societe()
+        if est_locale(self.devise):
+            self.taux_change = Decimal(1)
+            if self.montant_devise is not None:
+                self.montant = arrondi(self.montant_devise)
+        elif self.montant_devise is not None and self.taux_change:
+            self.montant = en_devise_societe(self.montant_devise, self.taux_change)
+
+    def clean_fields(self, exclude=None):
+        self._convertir()
+        super().clean_fields(exclude)
+
+    def save(self, *args, **kwargs):
+        self._convertir()
+        super().save(*args, **kwargs)
+
     def clean(self):
-        erreurs = {}
+        erreurs, societe = {}, code_devise_societe()
+        locale = est_locale(self.devise)
         if self.date and self.date > timezone.localdate():
             erreurs['date'] = 'Une dépense déjà engagée ne se date pas dans le futur.'
-        if self.montant is not None and self.montant <= 0:
-            erreurs['montant'] = 'Le montant de la dépense doit être positif.'
+        if not locale and (self.taux_change is None or self.taux_change <= 0):
+            erreurs['taux_change'] = f'Indiquez le cours : unités de {societe} pour 1 {self.devise}.'
+        if self.montant_devise is not None and self.montant_devise <= 0:
+            erreurs['montant_devise'] = 'Le montant de la dépense doit être positif.'
+        elif not locale:
+            if self.tva:
+                erreurs['tva'] = f'La TVA ne se récupère que sur une dépense en {societe} : laissez ce champ vide.'
         elif self.tva is not None and self.categorie_id and self.montant is not None:
             if not self.categorie.tva_recuperable:
                 if self.tva:
                     erreurs['tva'] = f'La TVA des dépenses « {self.categorie.libelle} » n\'est pas récupérable : laissez ce champ vide.'
             elif not 0 <= self.tva <= self.tva_maximale():
-                erreurs['tva'] = f'La TVA récupérable est comprise entre 0 et {self.tva_maximale():.0f} (taux en vigueur sur ce montant).'
+                erreurs['tva'] = (f'La TVA récupérable est comprise entre 0 et {montant_affiche(self.tva_maximale())} (taux en '
+                                  'vigueur sur ce montant).')
         if erreurs:
             raise ValidationError(erreurs)
 
@@ -179,7 +212,7 @@ class RemboursementFrais(Document):
     date = models.DateField('Date du paiement')
     compte_tresorerie = models.ForeignKey(CompteTresorerie, on_delete=models.PROTECT, related_name='+',
                                           limit_choices_to={'actif': True}, verbose_name='Payé par',
-                                          help_text='Caisse, banque ou mobile money, en FCFA.')
+                                          help_text='Caisse, banque ou mobile money, dans la devise de la société.')
     mode = models.CharField('Moyen de paiement', max_length=10, choices=Tiers.MODES, default='VIREMENT')
     reference = models.CharField('Référence de paiement', max_length=40, blank=True,
                                  help_text='Vide : le numéro du remboursement. Elle sert au rapprochement bancaire.')

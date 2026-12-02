@@ -4,7 +4,7 @@ from django.utils import timezone
 
 from core.crud import Action, Choix, Lignes, Ressource, a_role, enregistrer, page
 from core.ecrans import ADMIN, CDG, COMPTA, DG
-from core.models import Campagne, CentreCout, CompteTresorerie, Tiers, ZoneCollecte
+from core.models import Campagne, CentreCout, CompteTresorerie, Tiers, ZoneCollecte, code_devise_societe
 from rh.models import OrdreMission
 from . import services as s
 from .models import CategorieFrais, NoteFrais, RemboursementFrais
@@ -34,8 +34,10 @@ class Notes(Ressource):
                 ('Suivi', ['saisie_par', 'approbateur', 'date_comptable', 'ecriture', 'remboursement'])]
     lignes = [Lignes(
         'Dépenses', 'depenses',
-        ('date', 'categorie', 'libelle', 'justificatif', 'montant', 'tva_deductible', 'charge', 'affectation'),
-        champs=['date', 'categorie', 'libelle', 'montant', 'tva', 'justificatif', 'centre_cout', 'zone', 'campagne'],
+        ('date', 'categorie', 'libelle', 'justificatif', 'montant_devise', 'devise', 'taux_change', 'montant', 'tva_deductible',
+         'charge', 'affectation'),
+        champs=['date', 'categorie', 'libelle', 'devise', 'montant_devise', 'taux_change', 'tva', 'justificatif', 'centre_cout',
+                'zone', 'campagne'],
         editable=lambda n: n.statut == 'BROUILLON',
         actions=[
             Action('requalifier', 'Catégorie et TVA', s.requalifier_depense, lambda d: d.note.statut == 'APPROUVEE',
@@ -156,14 +158,15 @@ class Remboursements(Ressource):
             if str(initial.get('collaborateur', '')).isdigit() else None
         if collaborateur is not None:               # payé comme le collaborateur le souhaite
             initial.setdefault('mode', collaborateur.mode_reglement)
-            compte = CompteTresorerie.objects.filter(actif=True, devise='XOF', mode_defaut=collaborateur.mode_reglement).first()
+            compte = CompteTresorerie.objects.filter(actif=True, devise=code_devise_societe(),
+                                                     mode_defaut=collaborateur.mode_reglement).first()
             if compte is not None:
                 initial.setdefault('compte_tresorerie', compte.pk)
         return initial
 
     def formulaire(self, form, request, obj):
         form.fields['collaborateur'].queryset = Tiers.objects.filter(type='SALARIE')
-        form.fields['compte_tresorerie'].queryset = CompteTresorerie.objects.filter(actif=True, devise='XOF')
+        form.fields['compte_tresorerie'].queryset = CompteTresorerie.objects.filter(actif=True, devise=code_devise_societe())
 
     def apres_enregistrement(self, obj, request):
         s.liberer_notes_etrangeres(obj)             # si le collaborateur vient d'être changé

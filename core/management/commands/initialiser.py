@@ -1318,9 +1318,10 @@ class Command(BaseCommand):
         def note(collaborateur, objet, n, depenses, saisie_par=None, justifiee=True, **champs):
             note = NoteFrais.objects.create(collaborateur=collaborateur, date=jour(n), objet=objet,
                                             saisie_par=saisie_par or collaborateur.utilisateur, **champs)
-            for i, (code, libelle, montant) in enumerate(depenses, start=1):
+            for i, (code, libelle, montant, *devise) in enumerate(depenses, start=1):     # devise : (code, cours)
                 DepenseFrais.objects.create(note=note, date=jour(n), categorie=CategorieFrais.objects.get(code=code),
-                                            libelle=libelle, montant=montant, justificatif=f'Reçu n° {i}' if justifiee else '')
+                                            libelle=libelle, montant_devise=montant, justificatif=f'Reçu n° {i}' if justifiee else '',
+                                            **(dict(zip(('devise', 'taux_change'), devise[0])) if devise else {}))
             if justifiee:
                 PieceJointe.objects.create(objet_type=note._meta.label, objet_id=note.pk, fichier=recu,
                                            libelle='Reçus de la note', auteur=note.saisie_par)
@@ -1338,10 +1339,13 @@ class Command(BaseCommand):
                                                      compte_tresorerie=CompteTresorerie.objects.get(code='MOMO'))
         fs.rattacher_notes(paiement)
         fs.valider_remboursement(paiement, admin)
-        # Comptabilisée, à rembourser : une mission au port, avec la TVA récupérable de l'hôtel.
+        # Comptabilisée, à rembourser : une mission au port, avec la TVA récupérable de l'hôtel, et l'envoi des
+        # documents au client payé en euros, converti au cours du jour (§ 5.6.1).
         mission = note(serge, 'Mission au port d\'Abidjan — embarquement', 6,
                        [('HEBERGEMENT', 'Hôtel — une nuit', 59000), ('RESTAURATION', 'Repas', 15000),
-                        ('TRANSPORT', 'Taxis port — hôtel', 8000)], centre_cout=centre('EXPORT'))
+                        ('TRANSPORT', 'Taxis port — hôtel', 8000),
+                        ('TRANSPORT', 'Envoi express des documents d\'embarquement au client', D('45.73'),
+                         ('EUR', D('655.957')))], centre_cout=centre('EXPORT'))
         fs.soumettre(mission, serge.utilisateur)
         fs.approuver(mission, directeur.utilisateur)
         fs.comptabiliser(mission, admin)

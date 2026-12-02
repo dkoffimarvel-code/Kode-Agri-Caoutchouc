@@ -21,6 +21,7 @@ from core.models import (FAMILLES_STOCK, Article, CategorieArticle, CentreCout, 
                          Entrepot, ErreurMetier, LigneEcriture, MouvementTresorerie, Parametre, Parcelle, Societe, Tiers, Usine,
                          montant_affiche)
 from core.tests_devises import passer_en
+from frais.models import CategorieFrais, DepenseFrais, NoteFrais
 from planteurs import services as ps
 from planteurs.models import CommandeAchatFDT, LotFDT, PrixApromac, TicketPesee
 from rh import missions as rm
@@ -384,3 +385,19 @@ class Paie(BasePaie):
             message = rm.verser_avance(mission, self.comptable, {'compte_tresorerie': CompteTresorerie.objects.get(code='CAISSE').pk,
                                                                  'date': '2026-03-09'})
         self.assertEqual(message, 'Avance de 150,50 € versée à Awa Koné.')
+
+
+class NotesDeFrais(EnEuros):
+    def test_depense_en_francs_cfa_dans_une_societe_en_euros(self):
+        awa = Tiers.objects.create(type='SALARIE', nom='Awa Koné')
+        n = NoteFrais.objects.create(collaborateur=awa, date=date(2026, 3, 10), objet='Mission à Abidjan')
+        d = DepenseFrais(note=n, date=date(2026, 3, 10), libelle='Hôtel à Abidjan',
+                         categorie=CategorieFrais.objects.get(code='HEBERGEMENT'), devise='XOF', montant_devise=D('65595.70'),
+                         taux_change=D('0.00152449'))
+        d.full_clean()
+        d.save()
+        d.refresh_from_db()
+        self.assertEqual((d.montant, d.tva_deductible()), (D('100.00'), 0))      # 65 595,70 × 0,00152449 = 99,99998…
+        contenu = self.page(f'/e/notes-frais/{n.pk}/')
+        for texte in ('65\u202f595,70', 'XOF', '0,00152449'):
+            self.assertIn(texte, contenu)
