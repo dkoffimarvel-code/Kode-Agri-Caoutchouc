@@ -88,6 +88,20 @@ class Avenant(Base):
         self.assertEqual(attendus, {self.a: (15, 10), self.b: (3, 3), self.c: (2, 2)})
         self.assertEqual(a.statut, 'APPROUVEE')
 
+    def test_une_ligne_attendue_en_double_ne_l_est_plus_qu_une_fois(self):
+        """Une ligne attendue deux fois en réception (données reprises) : l'avenant n'en garde qu'une attente, pour ce qui
+        reste à recevoir — ni plus ni moins."""
+        cmd = self.commande()
+        double = cmd.receptions.get(statut='A_RECEVOIR', type='ENTREPOT').lignes.get(ligne__article=self.a)
+        double.pk = None
+        double.save()
+        a = self.avenant(cmd)
+        self.regler(a, self.a, quantite=8)
+        ap.soumettre(a, self.acheteur)
+        ap.approuver(a, self.direction)
+        self.assertEqual([lr.quantite_attendue for r in cmd.receptions.filter(statut='A_RECEVOIR')
+                          for lr in r.lignes.filter(ligne__article=self.a)], [8])
+
     def test_qui_prepare_l_avenant_en_est_le_demandeur(self):
         """Le demandeur d'un avenant est qui le prépare, dès le brouillon (la liste et la fiche l'affichent) : si un
         autre le soumet, celui qui l'a préparé ne décide pas pour autant de l'avenant."""

@@ -559,7 +559,8 @@ class UnitesDOeuvre(Base):
         from gestion import services as gs
         self.en_marche()
         alerte = lambda: next((a['message'] for a in gs.alertes(date(2026, 3, 15)) if a['code'] == 'DOTATIONS'), '')  # noqa: E731
-        self.assertIn('1\u202f320\u202f000 FCFA de dotations', alerte())
+        self.assertEqual(alerte(), '1\u202f320\u202f000 FCFA de dotations aux amortissements des mois \u00e9coul\u00e9s ne sont pas '
+                                   'comptabilis\u00e9s : ils manquent au co\u00fbt de revient.')
         s.comptabiliser_dotations(date(2026, 2, 1))
         self.assertEqual(alerte(), '')
 
