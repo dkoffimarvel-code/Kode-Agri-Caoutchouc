@@ -16,13 +16,15 @@ from django.utils import timezone
 from compta import services as cs
 from compta.models import FactureClient
 from core.models import (FAMILLES_STOCK, Article, CategorieArticle, CentreCout, Compte, ConfigurationFNE, Ecriture,
-                         EcritureAnalytique, Entrepot, ErreurMetier, LigneEcriture, MouvementStock, Parametre, RegleComptable,
-                         Tiers, Usine, ZoneCollecte, comptabiliser_stock, entrepot, famille_stock, mode_inventaire, mouvement,
-                         stock)
+                         EcritureAnalytique, Entrepot, ErreurMetier, Historique, LigneEcriture, MouvementStock, Parametre,
+                         RegleComptable, Tiers, Usine, ZoneCollecte, comptabiliser_stock, ecrire, entrepot, famille_stock,
+                         mode_inventaire, mouvement, stock)
 from core.fabrique import colis_en_stock, fdt_en_stock
 from planteurs.models import TypePrime
 from production import services as prs
+from gestion import services as gs
 from production.models import CentreCharge, OFProduction
+from . import inventaire as inv
 from . import services as acs
 from .models import CommandeAchat, LigneCommande, LigneSortie, SortieStock
 
@@ -89,6 +91,11 @@ class Base(TestCase):
         so = SortieStock.objects.create(date=d, entrepot=self.magasin, centre_cout=CentreCout.objects.get(code='MAINT-U01'))
         LigneSortie.objects.create(sortie=so, article=self.pneu, quantite=quantite)
         acs.valider_sortie(so)
+
+    def ligne(self, famille, d, compte=None):
+        """Ligne de l'état de régularisation à la date d (achats stockés : celle du compte de stock indiqué)."""
+        return next(l for l in inv.etat_regularisation(d)
+                    if l['famille'] == famille and (compte is None or l['compte_stock'].numero == compte))
 
 
 class Familles(Base):
@@ -306,3 +313,137 @@ class ProduitsFinisIntermittent(Base):
         self.regler('PF', 'PERMANENT')
         rb2 = self.retourner(fb2, jour(15))                   # en permanent, le retour passe au grand livre
         self.assertEqual(LigneEcriture.objects.get(ecriture__piece=rb2.numero, compte__numero='361').debit, 798000)
+
+
+class Reference(Base):
+    def test_produits_finis_a_la_cloture_de_l_of(self):
+        a, b = colis_en_stock({}, {})
+        self.vendre(a, jour(10))
+        prs.cloturer_of(a.of, data={'date': '2026-03-20'})
+        dates = (jour(5), jour(10), jour(19), jour(20))
+        self.assertEqual([inv.valeur_reference('PF', d) for d in dates], [0, -735000, -735000, 798000])
+        self.assertEqual([self.solde('361', d) for d in dates], [0, -735000, -735000, 798000])
+
+    def test_les_colis_d_essai_n_y_entrent_pas(self):
+        colis_en_stock({}, essai=True)
+        self.assertEqual(inv.valeur_reference('PF', FIN), 0)
+
+    def test_fond_de_tasse_et_achats_stockes_par_compte(self):
+        colis_en_stock({})                                     # consommé le 1er, reçu le 5
+        self.assertEqual((inv.valeur_reference('FDT', jour(4)), inv.valeur_reference('FDT', FIN)), (-735000, 0))
+        self.recevoir(10, 1000, jour(12))
+        self.sortir(4, jour(15))
+        l331, l335 = self.ligne('ACHATS', FIN, '331'), self.ligne('ACHATS', FIN, '335')
+        self.assertEqual((l331['reference'], l335['reference']), (6000, 0))
+        self.assertEqual([(c.code, v) for c, v in l331['categories']], [('CARBURANT', 0), ('INTRANTS', 0), ('PIECES', 6000)])
+
+
+class Regularisation(Base):
+    def test_passe_l_ecart_des_familles_en_intermittent(self):
+        self.regler('FDT', 'INTERMITTENT')
+        fdt_en_stock(3000)                                     # 1 050 000 F au 6021, rien au 321
+        l = self.ligne('FDT', FIN)
+        self.assertEqual((l['reference'], l['solde'], l['ecart'], l['etat']), (1050000, 0, 1050000, 'à régulariser'))
+        self.assertIn('Fond de tasse', inv.regulariser_stocks(FIN))
+        e = Ecriture.objects.get(piece='REG-STK-2026-03')
+        self.assertEqual(sorted(LigneEcriture.objects.filter(ecriture=e).values_list('compte__numero', 'debit', 'credit')),
+                         [('321', 1050000, 0), ('6032', 0, 1050000)])
+        self.assertEqual(set(EcritureAnalytique.objects.filter(ligne__ecriture=e).values_list('centre_cout__code', 'activite')),
+                         {('STK-FDT', '')})
+        self.assertEqual(gs.reconciliation(date(2026, 3, 1), FIN)['stockes'], 0)
+        self.assertIn('aucune écriture', inv.regulariser_stocks(FIN))      # relancée : rien à passer
+        self.assertEqual(Ecriture.objects.filter(piece='REG-STK-2026-03').count(), 1)
+
+    def test_un_ecart_en_permanent_s_analyse_sans_se_regulariser(self):
+        ecrire('OD', J, 'Saisie erronée', [('361', None, 1000, 0), ('4081', None, 0, 1000)])
+        l = self.ligne('PF', FIN)
+        self.assertEqual((l['mode'], l['ecart'], l['regularisable'], l['etat']), ('PERMANENT', -1000, False, 'écart à analyser'))
+        inv.regulariser_stocks(FIN)
+        self.assertFalse(Ecriture.objects.filter(piece__startswith='REG-STK').exists())
+
+    def test_compte_partage_par_des_categories_aux_variations_differentes(self):
+        self.regler('ACHATS', 'INTERMITTENT')
+        CategorieArticle.objects.filter(code='INTRANTS').update(compte_variation=Compte.objects.get(numero='6032'))
+        self.recevoir(10, 1000, J)
+        l = self.ligne('ACHATS', FIN, '331')
+        self.assertEqual((l['ecart'], l['regularisable'], l['etat']), (10000, False, 'à régulariser à la main'))
+        self.assertIn('variation', l['motif'])
+        inv.regulariser_stocks(FIN)
+        self.assertFalse(Ecriture.objects.filter(piece__startswith='REG-STK').exists())
+
+    def test_dates_de_regularisation_refusees(self):
+        self.regler('FDT', 'INTERMITTENT')
+        fdt_en_stock(3000)
+        Parametre.objects.filter(cle='DATE_VERROU').update(valeur='2026-03-31')
+        with self.assertRaises(ErreurMetier):
+            inv.regulariser_stocks(FIN)                                    # période verrouillée
+        Parametre.objects.filter(cle='DATE_VERROU').update(valeur='')
+        inv.regulariser_stocks(FIN)
+        with self.assertRaises(ErreurMetier):
+            inv.regulariser_stocks(jour(20))                               # avant la régularisation du 31
+
+
+class ChangementDeMode(Base):
+    def test_aligne_le_compte_puis_change_le_parametre(self):
+        ecrire('OD', J, 'Saisie erronée', [('321', None, 1000, 0), ('4081', None, 0, 1000)])
+        message = inv.changer_mode('FDT', 'INTERMITTENT', FIN)
+        self.assertEqual(mode_inventaire('FDT'), 'INTERMITTENT')
+        e = Ecriture.objects.get(piece='REG-STK-2026-03')
+        self.assertEqual(sorted(LigneEcriture.objects.filter(ecriture=e).values_list('compte__numero', 'debit', 'credit')),
+                         [('321', 0, 1000), ('6032', 1000, 0)])
+        self.assertEqual(self.ligne('FDT', FIN)['ecart'], 0)
+        self.assertTrue(Historique.objects.filter(action='Changement de mode d\'inventaire').exists())
+        self.assertIn('intermittent', message)
+
+    def test_controles_du_changement_de_mode(self):
+        fdt_en_stock(3000)                                     # dernier mouvement : 5 mars
+        with self.assertRaises(ErreurMetier):
+            inv.changer_mode('FDT', 'PERMANENT', FIN)                       # déjà en permanent
+        with self.assertRaises(ErreurMetier):
+            inv.changer_mode('FDT', 'INTERMITTENT', jour(4))                # avant le dernier mouvement
+        Parametre.objects.filter(cle='DATE_VERROU').update(valeur='2026-03-31')
+        with self.assertRaises(ErreurMetier):
+            inv.changer_mode('FDT', 'INTERMITTENT', FIN)                    # période verrouillée
+        self.assertEqual(mode_inventaire('FDT'), 'PERMANENT')
+
+    def test_compte_a_regulariser_a_la_main_bloque_le_changement(self):
+        CategorieArticle.objects.filter(code='INTRANTS').update(compte_variation=Compte.objects.get(numero='6032'))
+        ecrire('OD', J, 'Saisie erronée', [('331', None, 1000, 0), ('4081', None, 0, 1000)])
+        with self.assertRaises(ErreurMetier):
+            inv.changer_mode('ACHATS', 'INTERMITTENT', FIN)
+        self.assertEqual(mode_inventaire('ACHATS'), 'PERMANENT')
+        self.assertFalse(Ecriture.objects.filter(piece__startswith='REG-STK').exists())
+
+
+class Invariant(Base):
+    def verifier(self, *dates):
+        for d in dates:
+            for l in inv.etat_regularisation(d):
+                self.assertEqual(l['solde'], l['reference'], f'{l["libelle"]} ({l["compte_stock"].numero}) au {d}')
+
+    def test_en_permanent_chaque_compte_de_stock_egale_sa_reference(self):
+        TypePrime.objects.create(code='KG', libelle='Prime kg', forme='KG', montant_kg=5, date_debut=date(2026, 1, 1))
+        a, b, c = colis_en_stock({}, {}, {})
+        fdt_en_stock(3000)
+        fa = self.vendre(a, jour(10))
+        prs.cloturer_of(a.of, data={'date': '2026-03-20'})
+        self.vendre(b, jour(25))
+        self.retourner(fa, jour(26))
+        self.recevoir(10, 1000, jour(12))
+        self.sortir(4, jour(15))
+        self.verifier(*(jour(n) for n in range(1, 32)))
+
+    def test_un_aller_retour_de_mode_garde_l_invariant(self):
+        a, b, c = colis_en_stock({}, {}, {})
+        prs.cloturer_of(a.of, data={'date': '2026-03-05'})
+        inv.changer_mode('PF', 'INTERMITTENT', jour(6))
+        inv.changer_mode('FDT', 'INTERMITTENT', jour(6))
+        fa = self.vendre(a, jour(10))
+        self.retourner(fa, jour(11))
+        self.vendre(b, jour(12))
+        fdt_en_stock(3000, mois=date(2026, 4, 1))              # reçu au 6021 le 5 avril
+        inv.changer_mode('PF', 'PERMANENT', jour(20))
+        inv.changer_mode('FDT', 'PERMANENT', date(2026, 4, 6))
+        self.vendre(c, jour(25))
+        fdt_en_stock(1000, mois=date(2026, 5, 1))
+        self.verifier(date(2026, 4, 6), date(2026, 4, 30), date(2026, 5, 5), date(2026, 5, 31))
