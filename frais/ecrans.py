@@ -38,6 +38,8 @@ class Notes(Ressource):
          'charge', 'affectation'),
         champs=['date', 'categorie', 'libelle', 'devise', 'montant_devise', 'taux_change', 'tva', 'justificatif', 'centre_cout',
                 'zone', 'campagne'],
+        # Treize colonnes : en-têtes courts, sans quoi le tableau déborde même d'un écran de 1920 pixels.
+        entetes={'montant_devise': 'Montant payé', 'taux_change': 'Cours', 'montant': 'Contre-valeur'},
         editable=lambda n: n.statut == 'BROUILLON', pieces=True,
         actions=[
             Action('requalifier', 'Catégorie et TVA', s.requalifier_depense, lambda d: d.note.statut == 'APPROUVEE',

@@ -70,6 +70,14 @@ class Ecrans(Base):
                                                   action='Pièce jointe ajoutée').exists())
         self.assertContains(self.client.get(fiche), f'<a href="/pieces/{piece.pk}/">taxi.pdf</a>')
 
+    def test_le_tableau_des_depenses_prend_des_en_tetes_courts(self):
+        """Treize colonnes : avec les libellés complets du formulaire, le tableau des dépenses débordait de l'écran, même
+        en 1920 pixels. Ses en-têtes prennent une forme courte ; le formulaire garde les libellés complets."""
+        tableau = self.client.get(f'/e/notes-frais/{self.note().pk}/').context['tableaux'][0]
+        self.assertEqual(tableau['entetes'][4:8], ['Montant payé', 'Devise', 'Cours', 'Contre-valeur'])
+        self.assertEqual((tableau['form'].fields['montant_devise'].label, tableau['form'].fields['taux_change'].label),
+                         ('Montant payé (TTC, devise de la dépense)', 'Cours (devise de la société pour 1 unité)'))
+
     def test_un_justificatif_refuse_ne_cree_pas_la_depense(self):
         n = self.note()
         reponse = self.client.post(f'/e/notes-frais/{n.pk}/lignes/depenses/ajouter/',
