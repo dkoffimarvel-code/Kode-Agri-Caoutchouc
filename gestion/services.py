@@ -71,8 +71,9 @@ def importer_ecritures():
 def reconciliation(debut, fin):
     """Réconciliation analytique / comptabilité générale (§ 9.5.2) sur une période.
 
-    Résultat de gestion = résultat comptable + charges en attente (indirectes à répartir, achats stockés non consommés)
-    + écritures comptables non encore imputées. Tout autre écart est une anomalie.
+    Résultat de gestion = résultat comptable + charges en attente (indirectes à répartir, stocks en inventaire
+    intermittent non régularisés : achats stockés, fond de tasse et produits finis) + écritures comptables non encore
+    imputées. Tout autre écart est une anomalie.
     """
     generale = LigneEcriture.objects.filter(compte__nature__in=RESULTAT, ecriture__date__range=(debut, fin))
     analytique = EcritureAnalytique.objects.filter(compte__nature__in=RESULTAT, date__range=(debut, fin))

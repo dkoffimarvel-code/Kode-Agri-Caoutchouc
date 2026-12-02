@@ -6,11 +6,14 @@ from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
 
 from django.db.models import Sum
 
 from core.models import (Article, CategorieArticle, CentreCout, Ecriture, EcritureAnalytique, Entrepot, ErreurMetier,
                          LigneEcriture, Parametre, PieceJointe, Tiers, stock)
+from . import inventaire as inv
 from . import services as s
 from .models import (CommandeAchat, DemandeAchat, FraisApproche, Inventaire, LigneCommande,
                      LigneDemande, LigneInventaire, LigneSortie, LigneTransfert, Offre, SortieStock, TransfertStock)
@@ -248,6 +251,14 @@ class Ecrans(TestCase):
         self.assertEqual(self.client.get(f'/pieces/{piece.pk}/').status_code, 200)
         self.client.force_login(User.objects.get(username='production'))
         self.assertEqual(self.client.get(f'/pieces/{piece.pk}/').status_code, 403)   # pas d'accès au document
+
+    def test_la_demonstration_est_alignee(self):
+        lignes = inv.etat_regularisation(timezone.localdate())
+        self.assertEqual({(l['famille'], l['mode']) for l in lignes},
+                         {('ACHATS', 'PERMANENT'), ('FDT', 'PERMANENT'), ('PF', 'PERMANENT')})
+        self.assertEqual([l['ecart'] for l in lignes], [0] * len(lignes))
+        self.client.force_login(User.objects.get(username='compta'))
+        self.assertEqual(self.client.get(reverse('regularisation_stocks')).status_code, 200)
 
     def test_pages_du_module(self):
         self.client.force_login(User.objects.get(username='admin'))

@@ -8,6 +8,7 @@ from django.apps import apps
 from django.contrib.auth.models import Group, User
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
+from django.db import transaction
 from django.db.models import Sum
 from django.test import TestCase
 from django.urls import reverse
@@ -24,7 +25,7 @@ from core.ecrans import ADMIN, COMPTA, MAGASIN
 from planteurs.models import TypePrime
 from production import services as prs
 from gestion import services as gs
-from production.models import CentreCharge, OFProduction
+from production.models import CentreCharge, Colis, OFProduction
 from . import inventaire as inv
 from . import services as acs
 from .models import CommandeAchat, LigneCommande, LigneSortie, SortieStock
@@ -496,3 +497,45 @@ class Page(Base):
         self.client.force_login(User.objects.create_superuser('admin7', password='x'))
         p = Parametre.objects.get(cle='MODE_INVENTAIRE_PF')
         self.assertContains(self.client.get(reverse('detail', args=['parametres', p.pk])), reverse('regularisation_stocks'))
+
+
+class Annuler(Exception):
+    pass
+
+
+class DeuxModes(Base):
+    def jouer(self, mode):
+        """Le même mois joué dans un mode, puis annulé : les chiffres du contrôle de gestion et de la réconciliation."""
+        chiffres = {}
+        try:
+            with transaction.atomic():
+                self.regler('FDT', mode)
+                self.regler('PF', mode)
+                TypePrime.objects.create(code='KG', libelle='Prime kg', forme='KG', montant_kg=5, date_debut=date(2026, 1, 1))
+                a, b, c = colis_en_stock({}, {}, {'p0': D('20')})        # c déclassé : deux grades
+                fdt_en_stock(3000)
+                self.vendre(a, jour(10))
+                prs.cloturer_of(a.of, data={'date': '2026-03-20'})
+                self.retourner(self.vendre(b, jour(25)), jour(26))
+                debut = date(2026, 3, 1)
+                chiffres['gestion'] = gs.realise(debut, FIN)
+                chiffres['cascade'] = {g.code: gs.cascade(debut, FIN, grade=g) for g in gs.grades()}
+                chiffres['ecarts'] = [(l['of'].numero, l['kg_fdt'], l['matiere']) for l in gs.ecarts_par_of(debut, FIN)]
+                chiffres['couts'] = sorted(Colis.objects.values_list('numero_serie', 'cout_revient'))
+                chiffres['avant'] = gs.reconciliation(debut, FIN)
+                inv.regulariser_stocks(FIN)
+                chiffres['apres'] = gs.reconciliation(debut, FIN)
+                raise Annuler
+        except Annuler:
+            pass
+        return chiffres
+
+    def test_le_controle_de_gestion_ne_depend_pas_du_mode(self):
+        p, i = self.jouer('PERMANENT'), self.jouer('INTERMITTENT')
+        for cle in ('gestion', 'cascade', 'ecarts', 'couts'):
+            self.assertEqual(p[cle], i[cle], cle)
+        self.assertEqual((p['avant']['ecart'], i['avant']['ecart']), (0, 0))
+        self.assertEqual(p['avant']['resultat_gestion'], i['avant']['resultat_gestion'])
+        self.assertEqual(p['avant']['stockes'], 0)
+        self.assertNotEqual(i['avant']['stockes'], 0)          # seuls les stocks en attente diffèrent…
+        self.assertEqual(p['apres'], i['apres'])                # … et la régularisation les rapproche

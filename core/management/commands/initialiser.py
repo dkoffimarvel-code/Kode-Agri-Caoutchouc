@@ -663,6 +663,10 @@ class Command(BaseCommand):
         pieces = CategorieArticle.objects.get(code='PIECES')
         pneu = Article.objects.create(code='PNEU-315', designation='Pneu 315/80 R22.5', categorie='FG', famille=pieces, unite='u')
         mouvement(jour(75), pneu, magasin, 8, 1440000, 'STOCK-INIT', 'Stock initial')
+        # En inventaire permanent, le compte de stock porte la valeur des mouvements : la reprise du stock initial y entre
+        # contre le compte d'attente de la reprise d'historique (M2-2, compte 331 aligné sur sa valeur de référence).
+        ecrire('OD', jour(75), 'Reprise du stock initial du magasin', [('331', None, 7290000, 0), ('4711', None, 0, 7290000)],
+               'STOCK-INIT')
         petro = Tiers.objects.create(type='FRAIS_GENERAUX', nom='Petro Ivoire', localite='Abidjan, Plateau')
         zones = {z.code: z for z in ZoneCollecte.objects.all()}
         ibrahim, awa, lassina = (Tiers.objects.get(type='SALARIE', nom=n) for n in ('Ibrahim Sanogo', 'Awa Koné', 'Lassina Ouattara'))
