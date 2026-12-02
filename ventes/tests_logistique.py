@@ -10,6 +10,7 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import escape
 
 from achats import services as acs
 from achats.avenants import preparer_avenant
@@ -195,6 +196,12 @@ class CommandesDAppel(Demo):
         a = EcritureAnalytique.objects.get(piece=r.numero)
         self.assertEqual((a.activite, a.usine.code, a.grade), ('MISE_A_FOB', 'U01', None))
         self.assertIn(r.lignes.get(), [x['lr'] for x in a_facturer(self.transporteur)[0]])
+
+    def test_la_commande_d_appel_nomme_son_contrat_et_son_prestataire(self):
+        [cmd] = commander_frais(self.transporteur, self.j, [Frais('VOYAGE_SIMPLE', 1, 'Voyage test')], voyage=self.voyage)
+        self.client.force_login(self.achats)
+        page = self.client.get(reverse('detail', args=['commandes-achat', cmd.pk]))
+        self.assertContains(page, escape(f'{cmd.contrat_logistique.numero} — {self.transporteur.nom}'))
 
     def test_sous_contrat_impute_grade_et_usine(self):
         [cmd] = commander_frais(self.transitaire, self.j, [Frais('TRANSIT', 1, '1 conteneur')], sous_contrat=self.sc)
