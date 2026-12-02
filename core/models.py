@@ -1430,6 +1430,17 @@ def imputer(ligne, axes=None, origine=''):
             for montant, v in ventiler(ligne.debit - ligne.credit, axes)]
 
 
+def tenir(texte, longueur):
+    """`texte` ramené à `longueur` caractères au plus, coupé à une frontière de mot (un mot seul trop long est coupé net).
+
+    Pour les libellés calculés qui reprennent un nom de tiers : PostgreSQL refuse un texte plus long que son champ.
+    """
+    if len(texte) <= longueur:
+        return texte
+    coupe = texte[:longueur + 1].rsplit(' ', 1)[0].rstrip()
+    return coupe if coupe and len(coupe) <= longueur else texte[:longueur]
+
+
 def ecrire(journal, d, libelle, lignes, piece='', origine=''):
     """Écriture à plusieurs lignes : [(compte, tiers, débit, crédit[, axes analytiques])]. Les lignes nulles sont ignorées.
 
@@ -1446,7 +1457,8 @@ def ecrire(journal, d, libelle, lignes, piece='', origine=''):
         raise ErreurMetier(f'Écriture déséquilibrée : {libelle}.')
     if not isinstance(journal, Journal):
         journal = Journal.objects.get(code=journal)
-    e = Ecriture.objects.create(journal=journal, date=d, libelle=libelle, piece=piece)
+    e = Ecriture.objects.create(journal=journal, date=d, piece=piece,
+                                libelle=tenir(libelle, Ecriture._meta.get_field('libelle').max_length))
     for c, t, db, cr, axes in lignes:
         imputer(LigneEcriture.objects.create(ecriture=e, compte=c, tiers=t, debit=db, credit=cr), axes, origine)
     return e
