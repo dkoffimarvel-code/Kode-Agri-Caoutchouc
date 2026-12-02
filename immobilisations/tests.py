@@ -64,6 +64,13 @@ class Tableau(TestCase):
         infime = echeancier(100, 10, 'LINEAIRE', date(2026, 1, 1))
         self.assertEqual((len(infime), {m for _, m in infime}), (100, {1}))
 
+    def test_la_devise_passee_par_l_appelant_donne_l_arrondi(self):
+        """L'appelant peut passer la devise de l'arrondi : au centime en euros, quand la tenue est au franc."""
+        from core.models import Devise
+        plan = echeancier(1000000, 3, 'LINEAIRE', date(2026, 1, 1), devise=Devise(code='EUR', libelle='Euro', decimales=2))
+        self.assertEqual(([m for _, m in plan[:3]], sum(m for _, m in plan)),
+                         ([D('27777.78'), D('27777.78'), D('27777.77')], 1000000))
+
     def test_degressif_sur_cinq_ans_coefficient_deux_puis_lineaire(self):
         """40 % de la valeur nette chaque exercice, puis le linéaire sur les années restantes dès qu'il est plus fort."""
         plan = echeancier(10000000, 5, 'DEGRESSIF', date(2026, 1, 10))

@@ -318,6 +318,16 @@ class Ecrans(Base):
         self.assertNotContains(self.client.get(f'/e/receptions/{reliquat.pk}/'), '/action/annuler_reliquat/')
         self.assertNotContains(self.client.get(f'/e/receptions/{reliquat.pk}/'), 'Abandonner ce reliquat')
 
+    def test_avenant_et_annulation_ne_se_proposent_que_sur_une_commande_validee_sans_avenant_en_cours(self):
+        self.client.force_login(self.acheteur)
+        brouillon = CommandeAchat.objects.create(fournisseur=self.cfao, date=timezone.localdate(), entrepot=self.magasin)
+        en_cours = self.commande()
+        self.avenant(en_cours)
+        for cmd in (brouillon, en_cours):
+            fiche = self.client.get(f'/e/commandes-achat/{cmd.pk}/')
+            for action in ('avenant', 'annuler'):
+                self.assertNotContains(fiche, f'/e/commandes-achat/{cmd.pk}/action/{action}/', msg_prefix=cmd.statut)
+
     def test_bon_de_commande_imprimable_cite_ses_avenants(self):
         cmd = self.commande()
         a = self.avenant(cmd, motif='Besoin révisé par la maintenance')
