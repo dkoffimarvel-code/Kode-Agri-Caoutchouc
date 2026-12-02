@@ -712,7 +712,8 @@ class FacturesMultiples(AidesFacture):
         self.assertEqual((i.echeances.filter(date__gte=date(2026, 3, 1)).count(), i.echeances.filter(statut='PREVUE').count()),
                          (1, 0))
         f = self.facture(self.presse(libelle='Brûleur neuf', prix_unitaire=3000000, immobilisation=i))
-        with self.assertRaisesMessage(ValidationError, 'plus de dotation à courir à partir du 01/03/2026'):
+        with self.assertRaisesMessage(ValidationError, 'plus de dotation à courir à partir du 01/03/2026 (fin '
+                                                       'd\'amortissement le 31/03/2026) : un complément de valeur'):
             f.lignes.get().full_clean()
 
     def test_la_validation_d_une_facture_est_d_un_seul_tenant(self):
