@@ -257,14 +257,24 @@ class ProduitsFinis(Base):
         self.assertEqual(self.solde('361'), 1596000)
 
     def test_date_de_cloture_controlee(self):
+        """Ni avant la déclaration du dernier colis (le 1er mars), ni dans une période verrouillée ; le jour même de la
+        déclaration, oui."""
         (c,) = colis_en_stock({})
-        with self.assertRaises(ErreurMetier):
-            prs.cloturer_of(c.of, data={'date': '2026-02-27'})       # avant la déclaration du 1er mars
+        refus = 'La date de clôture ne peut précéder la déclaration du dernier colis (01/03/2026).'
+        with self.assertRaisesMessage(ErreurMetier, refus):
+            prs.cloturer_of(c.of, data={'date': '2026-02-27'})
         Parametre.objects.filter(cle='DATE_VERROU').update(valeur='2026-03-31')
         with self.assertRaises(ErreurMetier):
             prs.cloturer_of(c.of, data={'date': '2026-03-20'})       # période verrouillée
         c.of.refresh_from_db()
         self.assertEqual((c.of.statut, c.of.date_cloture), ('LANCE', None))
+        Parametre.objects.filter(cle='DATE_VERROU').update(valeur='')
+        try:
+            prs.cloturer_of(c.of, data={'date': '2026-03-01'})
+        except ErreurMetier as e:
+            self.fail(f'La clôture le jour même de la déclaration est refusée : {e}')
+        c.of.refresh_from_db()
+        self.assertEqual((c.of.statut, c.of.date_cloture), ('CLOTURE', date(2026, 3, 1)))
 
     def test_un_colis_d_essai_ne_touche_jamais_le_stock_comptable(self):
         (c,) = colis_en_stock({}, essai=True)
