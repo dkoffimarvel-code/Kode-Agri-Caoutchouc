@@ -1446,7 +1446,10 @@ def ecrire(journal, d, libelle, lignes, piece='', origine=''):
         raise ErreurMetier(f'Écriture déséquilibrée : {libelle}.')
     if not isinstance(journal, Journal):
         journal = Journal.objects.get(code=journal)
-    e = Ecriture.objects.create(journal=journal, date=d, libelle=libelle, piece=piece)
+    # Le libellé tient dans son champ : un détail calculé (celui d'un DUS, par exemple) peut le dépasser, et PostgreSQL
+    # refuserait l'écriture ; la pièce d'origine garde le détail complet.
+    e = Ecriture.objects.create(journal=journal, date=d, libelle=libelle[:Ecriture._meta.get_field('libelle').max_length],
+                                piece=piece)
     for c, t, db, cr, axes in lignes:
         imputer(LigneEcriture.objects.create(ecriture=e, compte=c, tiers=t, debit=db, credit=cr), axes, origine)
     return e

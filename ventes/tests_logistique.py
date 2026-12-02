@@ -19,8 +19,8 @@ from achats.taches import taches as achats_taches
 from compta.services import a_facturer, creer_facture
 from core.crud import REGISTRE
 from core.ecrans import DG, LOG
-from core.models import (PARAMS_DEFAUT, EcritureAnalytique, ErreurMetier, Historique, LigneEcriture, Parametre, Tiers,
-                         param, vider_cache_parametres)
+from core.models import (PARAMS_DEFAUT, Ecriture, EcritureAnalytique, ErreurMetier, Historique, LigneEcriture, Parametre,
+                         Tiers, param, vider_cache_parametres)
 from production.models import Colis
 from ventes import services as vs
 from ventes.contrats import ANCIENS_TARIFS, clore_contrat, reprendre_anciens_tarifs, signer_contrat, tarif
@@ -346,6 +346,15 @@ class DusParafiscalite(Demo):
                    + droits * param('TAUX_GESTION_CREDIT') / 100).quantize(D('1'))
         dus = self.sc.charges.get(type='DUS')
         self.assertEqual((dus.montant, dus.tiers, dus.declaration), (attendu, self.transitaire, 'D-TEST-1'))
+
+    def test_l_ecriture_du_dus_tient_dans_son_libelle(self):
+        """Le détail du calcul du DUS dépasse les 150 caractères du libellé d'une écriture : l'écriture le porte coupé
+        (PostgreSQL refuse un libellé trop long), la réception garde le détail."""
+        generer_dus(self.sc, self.logistique)
+        dus = self.sc.charges.get(type='DUS')
+        complet = f'{dus.get_type_display()} — {dus.libelle}'
+        self.assertGreater(len(complet), 150)                          # le cas qui échouait sous PostgreSQL
+        self.assertEqual(Ecriture.objects.get(piece=dus.numero).libelle, complet[:150])
 
     def test_dus_refuse_sans_prix_caf(self):
         PrixReferenceCAF.objects.all().delete()
