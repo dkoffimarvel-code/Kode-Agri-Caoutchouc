@@ -410,12 +410,17 @@ def formulaire_de_ligne(l, modele, *args, **kwargs):
     return form
 
 
+def libelle_de_piece(texte):
+    """Le libellé d'une pièce jointe, coupé à la longueur de son champ : un nom de fichier peut la dépasser."""
+    return texte[:PieceJointe._meta.get_field('libelle').max_length]
+
+
 def joindre_a_la_ligne(request, fiche, ligne, fichier):
     """Le fichier envoyé avec la ligne devient sa pièce jointe ; l'historique de la fiche le note."""
     if not fichier:
         return
     PieceJointe.objects.create(objet_type=ligne._meta.label, objet_id=ligne.pk, fichier=fichier, auteur=request.user,
-                               libelle=fichier.name, type_piece='AUTRE')
+                               libelle=libelle_de_piece(fichier.name), type_piece='AUTRE')
     journaliser(request.user, fiche, 'Pièce jointe ajoutée', f'{fichier.name} — {ligne}')
 
 
@@ -751,7 +756,7 @@ def piece_ajouter(request, slug, pk):
         messages.error(request, motif)
     else:
         PieceJointe.objects.create(objet_type=obj._meta.label, objet_id=obj.pk, fichier=fichier, auteur=request.user,
-                                   libelle=request.POST.get('libelle') or fichier.name,
+                                   libelle=libelle_de_piece(request.POST.get('libelle') or fichier.name),
                                    type_piece=request.POST.get('type_piece') or 'AUTRE')
         journaliser(request.user, obj, 'Pièce jointe ajoutée', fichier.name)
         messages.success(request, 'Pièce jointe ajoutée.')

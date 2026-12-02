@@ -87,6 +87,16 @@ class Ecrans(Base):
         self.assertRedirects(reponse, f'/e/notes-frais/{n.pk}/', fetch_redirect_response=False)
         self.assertEqual([p.libelle for p in PieceJointe.de(depense)], ['hotel.pdf'])
 
+    def test_un_nom_de_fichier_trop_long_est_raccourci(self):
+        """Le nom du fichier sert de libellé à la pièce, limité à 120 caractères : un nom plus long est raccourci, et la
+        dépense comme la pièce de la note sont enregistrées."""
+        n = self.note()
+        nom = 'facture-' + 'x' * 140 + '.pdf'
+        self.client.post(f'/e/notes-frais/{n.pk}/lignes/depenses/ajouter/', self.saisie(SimpleUploadedFile(nom, b'%PDF-1.4')))
+        self.client.post(f'/e/notes-frais/{n.pk}/pieces/ajouter/', {'fichier': SimpleUploadedFile(nom, b'%PDF-1.4')})
+        taxi = n.depenses.get(libelle='Taxi')
+        self.assertEqual([len(p.libelle) for p in (PieceJointe.de(taxi).get(), PieceJointe.de(n).get())], [120, 120])
+
     def test_le_justificatif_d_une_depense_suit_la_confidentialite_de_la_note(self):
         n = self.justifier(self.note())
         piece = joindre(n.depenses.get())

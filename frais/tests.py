@@ -630,6 +630,21 @@ class Remboursement(Base):
         self.assertEqual(e.exception.messages, [f'La note {autre.numero} ne doit plus que {montant_affiche(20000)} au '
                                                 'collaborateur : ramenez sa ligne à ce montant.'])
 
+    def test_un_remboursement_ne_se_valide_qu_une_fois(self):
+        """Deux validations du même remboursement, chacune sur une copie chargée avant l'autre (deux onglets, un double
+        clic) : la seconde relit le remboursement et s'arrête ; le paiement partiel n'est enregistré qu'une fois."""
+        note = self.comptabilisee()                                      # 30 000 F, payée 10 000
+        r = self.remboursement()
+        ligne = r.lignes.get()
+        ligne.montant = D(10000)
+        ligne.save()
+        copie = RemboursementFrais.objects.get(pk=r.pk)                  # chargée avant la première validation
+        s.valider_remboursement(r)
+        with self.assertRaisesMessage(ErreurMetier, 'Ce remboursement est déjà validé.'):
+            s.valider_remboursement(copie)
+        self.assertEqual((MouvementTresorerie.objects.count(), solde('4286', tiers=self.koffi), note.reste()),
+                         (1, -20000, 20000))
+
     def test_le_reste_du_remplace_le_total_partout(self):
         note = self.comptabilisee()                                      # 30 000 F, payée 10 000
         self.partiel(note, 10000)

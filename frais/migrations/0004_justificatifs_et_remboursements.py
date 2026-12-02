@@ -4,6 +4,7 @@ from decimal import Decimal
 
 import django.db.models.deletion
 from django.db import migrations, models
+from django.db.migrations.exceptions import IrreversibleError
 
 
 def lignes_des_remboursements(apps, schema_editor):
@@ -20,11 +21,28 @@ def lignes_des_remboursements(apps, schema_editor):
 
 
 def liens_des_remboursements(apps, schema_editor):
-    """Retour arrière : la note reprend le remboursement de sa dernière ligne."""
+    """Retour arrière : chaque note reprend le remboursement de sa ligne. L'ancienne version ne connaît qu'un paiement
+    par note, pour son total : une note payée en partie ou en plusieurs fois arrête le retour arrière, avant toute
+    écriture."""
     NoteFrais = apps.get_model("frais", "NoteFrais")
     LigneRemboursement = apps.get_model("frais", "LigneRemboursement")
+    lignes = {}
     for ligne in LigneRemboursement.objects.order_by("id"):
-        NoteFrais.objects.filter(pk=ligne.note_id).update(remboursement_id=ligne.remboursement_id)
+        lignes.setdefault(ligne.note_id, []).append(ligne)
+    notes = NoteFrais.objects.filter(pk__in=lignes).prefetch_related("depenses").order_by("numero")
+    bloquantes = [
+        note.numero
+        for note in notes
+        if len(lignes[note.pk]) > 1
+        or lignes[note.pk][0].montant != sum((d.montant for d in note.depenses.all()), Decimal(0))
+    ]
+    if bloquantes:
+        raise IrreversibleError(
+            "Retour arrière impossible : l'ancienne version ne connaît qu'un remboursement par note, pour son total. "
+            "Notes remboursées en partie ou en plusieurs fois : " + ", ".join(bloquantes) + "."
+        )
+    for note_id, (ligne,) in lignes.items():
+        NoteFrais.objects.filter(pk=note_id).update(remboursement_id=ligne.remboursement_id)
 
 
 class Migration(migrations.Migration):

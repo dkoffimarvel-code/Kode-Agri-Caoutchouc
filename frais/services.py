@@ -12,7 +12,7 @@ from core.models import (ZERO, Campagne, CentreCout, EcritureAnalytique, ErreurM
                          code_devise_societe, compte_regle, corriger_imputation, date_saisie, ecrire, journal_regle,
                          journaliser, lettrer, montant_affiche, mouvement_tresorerie, param, param_texte)
 from core.models import comptabiliser as ecrire_selon_regle
-from .models import CategorieFrais, DepenseFrais, LigneRemboursement, NoteFrais, position_locale
+from .models import CategorieFrais, DepenseFrais, LigneRemboursement, NoteFrais, RemboursementFrais, position_locale
 
 SUIVIES = ('APPROUVEE', 'COMPTABILISEE', 'REMBOURSEE')       # ce que la comptabilité traite
 
@@ -304,6 +304,8 @@ def valider_remboursement(remboursement, user=None, data=None):
     """Paie chaque note pour le montant de sa ligne ; la note soldée est lettrée, les autres gardent leur reste (§ 5.6.3).
     Un seul mouvement de trésorerie, comme sur le relevé bancaire."""
     from compta.services import compte_porteur
+    # Relu sous verrou : une copie chargée avant une autre validation (deux onglets, un double clic) ne paie pas deux fois.
+    remboursement.refresh_from_db(from_queryset=RemboursementFrais.objects.select_for_update())
     _exiger(remboursement.statut == 'BROUILLON', 'Ce remboursement est déjà validé.')
     lignes = list(remboursement.lignes.select_related('note').order_by('id'))
     _exiger(lignes, 'Ce remboursement ne porte aucune note : reprenez les notes dues au collaborateur.')
