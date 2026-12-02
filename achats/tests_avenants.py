@@ -332,6 +332,21 @@ class Ecrans(Base):
         self.assertNotContains(self.client.get(f'/e/receptions/{reliquat.pk}/'), '/action/annuler_reliquat/')
         self.assertNotContains(self.client.get(f'/e/receptions/{reliquat.pk}/'), 'Abandonner ce reliquat')
 
+    def test_l_annulation_du_reliquat_ne_se_propose_que_sur_un_reliquat_sans_avenant_en_cours(self):
+        """Ni sur la première réception, rien n'étant livré, ni sur une réception validée, ni quand un avenant est en
+        cours : seulement sur la réception qui attend le solde d'une livraison partielle."""
+        self.client.force_login(self.acheteur)
+        cmd = self.commande()
+        action = lambda r: f'/e/receptions/{r.pk}/action/annuler_reliquat/'  # noqa: E731
+        premiere = cmd.receptions.get(statut='A_RECEVOIR')
+        self.assertNotContains(self.client.get(f'/e/receptions/{premiere.pk}/'), action(premiere))
+        validee = self.recevoir(cmd, {self.a: 6})
+        reliquat = cmd.receptions.get(statut='A_RECEVOIR')
+        self.assertNotContains(self.client.get(f'/e/receptions/{validee.pk}/'), action(validee))
+        self.assertContains(self.client.get(f'/e/receptions/{reliquat.pk}/'), action(reliquat))
+        self.avenant(cmd)
+        self.assertNotContains(self.client.get(f'/e/receptions/{reliquat.pk}/'), action(reliquat))
+
     def test_avenant_et_annulation_ne_se_proposent_que_sur_une_commande_validee_sans_avenant_en_cours(self):
         self.client.force_login(self.acheteur)
         brouillon = CommandeAchat.objects.create(fournisseur=self.cfao, date=timezone.localdate(), entrepot=self.magasin)
