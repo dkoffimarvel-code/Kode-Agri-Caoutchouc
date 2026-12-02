@@ -88,6 +88,18 @@ class Avenant(Base):
         self.assertEqual(attendus, {self.a: (15, 10), self.b: (3, 3), self.c: (2, 2)})
         self.assertEqual(a.statut, 'APPROUVEE')
 
+    def test_qui_prepare_l_avenant_en_est_le_demandeur(self):
+        """Le demandeur d'un avenant est qui le prépare, dès le brouillon (la liste et la fiche l'affichent) : si un
+        autre le soumet, celui qui l'a préparé ne décide pas pour autant de l'avenant."""
+        cmd = self.commande()
+        av.preparer_avenant(cmd, self.direction, {'motif': 'Besoin révisé'})
+        a = cmd.avenants.get(statut='BROUILLON')
+        self.assertEqual(a.demandeur, self.direction)
+        self.regler(a, self.a, quantite=12)
+        ap.soumettre(a, self.acheteur)
+        self.assertEqual((a.demandeur, a.soumis_par), (self.direction, self.acheteur))
+        self.assertFalse(ap.peut_decider(a, self.direction))
+
     def test_une_prestation_ajoutee_recoit_un_bon_de_reception_de_travaux(self):
         cmd = self.commande()
         a = self.avenant(cmd)
