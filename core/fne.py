@@ -22,7 +22,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.utils import timezone
 
-from .models import ConfigurationFNE, EchangeFNE, ErreurMetier, Societe, Tiers
+from .models import ConfigurationFNE, EchangeFNE, ErreurMetier, Societe, Tiers, code_devise_societe
 
 PAIEMENTS = {'VIREMENT': 'transfer', 'CHEQUE': 'check', 'CAISSE': 'cash', 'MOBILE': 'mobile-money'}
 EN_ATTENTE = ('A_CERTIFIER', 'ECHEC')
@@ -238,9 +238,20 @@ def a_certifier(doc):
         doc.fne_statut = 'A_CERTIFIER'
 
 
+def hors_xof():
+    """Le motif du refus de toute transmission quand la comptabilité n'est pas tenue en XOF, sinon None : la plateforme
+    de la DGI ne certifie que des montants en francs CFA, et le document se certifie alors à la main."""
+    devise = code_devise_societe()
+    if devise != 'XOF':
+        return (f'La plateforme FNE de la DGI ne certifie que des montants en XOF ; la comptabilité est tenue en {devise}. '
+                'Certifiez ce document sur la plateforme, puis saisissez son numéro.')
+
+
 def transmettre(doc, user=None):
     """Tente la certification ; ne lève pas : rend (réussi, message). Le document garde l'échec et son motif."""
     try:
+        if hors_xof():
+            raise ErreurFNE(hors_xof())
         charge, cles, chemin = charge_utile(doc)
         donnees = appeler(doc, chemin, charge, user)
     except ErreurFNE as e:
@@ -288,7 +299,7 @@ def saisir(doc, user=None, data=None):
 
 
 def visible_certifier(doc):
-    return doc.fne_statut in EN_ATTENTE and config().automatique()
+    return doc.fne_statut in EN_ATTENTE and config().automatique() and not hors_xof()
 
 
 def visible_saisir(doc):

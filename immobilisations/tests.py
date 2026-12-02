@@ -507,7 +507,7 @@ class DepuisFacture(AidesFacture):
         machine = Article.objects.create(code='SECHOIR', designation='Séchoir', categorie='FG', unite='u',
                                          famille=CategorieArticle.objects.get(code='TRAVAUX'))
         c = CommandeAchat.objects.create(fournisseur=usine_allemande, date=J, entrepot=Entrepot.objects.get(code='U01-MAGA'),
-                                         bon_capex=self.bon(), taux_change=650)
+                                         bon_capex=self.bon(), devise='EUR', taux_change=650)
         LigneCommande.objects.create(commande=c, article=machine, quantite=1, prix_unitaire=20000)     # 13 000 000 F
         acs.soumettre_commande(c)
         acs.valider_commande(c)

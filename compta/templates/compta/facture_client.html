@@ -8,8 +8,8 @@
 {% for l in lignes %}<tr><td>{{ l.libelle }}</td><td class="num">{{ l.quantite|num }}{% if l.colis %} kg{% endif %}</td><td class="num">{{ l.prix_unitaire|num }}</td><td class="num">{{ l.montant|num }}</td></tr>{% endfor %}
 <tfoot><tr><td colspan="3">Total hors taxes</td><td class="num">{{ f.total_ht|num }}</td></tr>
 <tr><td colspan="3">TVA {{ f.taux_tva|num }} %{% if not f.taux_tva %} — {{ f.client.nom_position }}{% endif %}</td><td class="num">{{ f.tva|num }}</td></tr>
-<tr><td colspan="3">Total toutes taxes comprises</td><td class="num">{{ f.total_ttc|num }} FCFA</td></tr></tfoot></table>
-<p class="mentions">Arrêtée la présente facture à la somme de {{ f.total_ttc|en_lettres:'XOF' }}.</p>
+<tr><td colspan="3">Total toutes taxes comprises</td><td class="num">{{ f.total_ttc|montant }} {{ devise_societe.symbole }}</td></tr></tfoot></table>
+<p class="mentions">Arrêtée la présente facture à la somme de {{ f.total_ttc|en_lettres:f.devise }}.</p>
 <p class="mentions">Règlement : {{ f.client.get_mode_reglement_display }} — échéance le {{ f.echeance|date:'d/m/Y' }}.
 {% if societe.banque or societe.rib %}<br>Coordonnées bancaires : {{ societe.banque }}{% if societe.rib %} — RIB {{ societe.rib }}{% endif %}{% if societe.swift %} — SWIFT {{ societe.swift }}{% endif %}{% endif %}</p>
 {% include '_fne.html' with doc=f %}

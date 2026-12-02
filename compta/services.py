@@ -10,8 +10,9 @@ from django.db.models import Q, Sum
 from django.utils import timezone
 
 from core.models import (ZERO, CompteTresorerie, ErreurMetier, LigneEcriture, MouvementStock, MouvementTresorerie, Tiers,
-                         axes_de, comptabiliser, comptabiliser_stock, compte_regle, ecrire, journal_regle, journaliser,
-                         lettrer, mode_inventaire, mouvement, mouvement_tresorerie, param)
+                         arrondi, axes_de, code_devise_societe, comptabiliser, comptabiliser_stock, compte_regle,
+                         ecrire, en_devise_societe, est_locale, journal_regle, journaliser, lettrer, mode_inventaire,
+                         montant_affiche, mouvement, mouvement_tresorerie, param)
 from production.services import sortir_colis, ventilation_par_grade
 from .models import (CENT, Avoir, EcheancePlan, EcheanceTresorerie, FactureClient, FactureFournisseur, ImputationAvoir,
                      LigneAvoir, LigneFacture, LigneFactureClient, LigneReleve, PlanPeriodique, ReleveBancaire, fin_de_mois)
@@ -67,13 +68,15 @@ def creer_facture(fournisseur, reference, d, ligne_ids=(), charge_ids=(), user=N
     if not (lignes or charges):
         raise ErreurMetier('Cochez au moins une réception à facturer.')
     commandes = {l['lr'].reception.commande for l in lignes}
-    if len({(c.devise, c.taux_change) for c in commandes}) > 1 or (commandes and charges and next(iter(commandes)).devise != 'XOF'):
+    if len({(c.devise, c.taux_change) for c in commandes}) > 1 or \
+            (commandes and charges and not est_locale(next(iter(commandes)).devise)):
         raise ErreurMetier('Une facture ne regroupe que des réceptions de même devise et de même taux de change.')
     cmd = next(iter(commandes), None)
     if FactureFournisseur.objects.filter(fournisseur=fournisseur, reference=reference).exists():
         raise ErreurMetier('Cette référence de facture existe déjà pour ce fournisseur.')
     f = FactureFournisseur.objects.create(fournisseur=fournisseur, reference=reference, date=d,
-                                          devise=cmd.devise if cmd else 'XOF', taux_change=cmd.taux_change if cmd else 1)
+                                          devise=cmd.devise if cmd else code_devise_societe(),
+                                          taux_change=cmd.taux_change if cmd else 1)
     for l in lignes:
         lr = l['lr']
         libelle = ' — '.join(filter(None, (str(lr.ligne.article), lr.ligne.precision)))[:200]     # n° de conteneur (M5-1)
@@ -305,8 +308,8 @@ def valider_facture_client(f, user=None, data=None):
     from core import fne
     fne.a_certifier(f)              # facture normalisée électronique
     f.save()
-    journaliser(user, f, 'Validation', f'{ht + tva} FCFA TTC')
-    return f'Facture {f.numero} comptabilisée : {ht + tva:.0f} FCFA TTC.'
+    journaliser(user, f, 'Validation', f'{montant_affiche(ht + tva)} TTC')
+    return f'Facture {f.numero} comptabilisée : {montant_affiche(ht + tva)} TTC.'
 
 
 # ---------------------------------------------------------------- Règlements, encaissements, écarts de change
@@ -319,10 +322,11 @@ def valider_reglement(r, user=None, data=None):
     f, ct, tiers = r.facture, r.compte_tresorerie, r.tiers()
     if r.montant > f.reste():
         raise ErreurMetier(f'Le montant dépasse le reste dû ({f.reste()} {f.devise}).')
-    if ct.devise not in (f.devise, 'XOF'):
-        raise ErreurMetier('Le compte de trésorerie doit être en FCFA ou dans la devise de la facture.')
-    if f.devise == 'XOF' and r.taux_change != 1:
-        raise ErreurMetier('Une facture en FCFA se règle au taux 1.')
+    locale = code_devise_societe()
+    if ct.devise not in (f.devise, locale):
+        raise ErreurMetier(f'Le compte de trésorerie doit être en {locale} ou dans la devise de la facture.')
+    if f.devise == locale and r.taux_change != 1:
+        raise ErreurMetier(f'Une facture en {locale} se règle au taux 1.')
     au_cours_facture = (r.montant * f.taux_change).quantize(CENT)       # valeur de la créance ou de la dette soldée
     au_cours_du_jour = (r.montant * r.taux_change).quantize(CENT)       # valeur effectivement encaissée ou décaissée
     reference = r.reference or r.numero
@@ -376,7 +380,7 @@ def valider_reglement(r, user=None, data=None):
             f.save()
         lettrer(tiers, piece)
     journaliser(user, r, 'Validation', f'Écart de change {ecart}' if ecart else '')
-    return f'{r.sens()} comptabilisé' + (f' — écart de change de {ecart:.0f} FCFA.' if ecart else '.')
+    return f'{r.sens()} comptabilisé' + (f' — écart de change de {montant_affiche(ecart)}.' if ecart else '.')
 
 
 # ---------------------------------------------------------------- Rapprochement bancaire (RG-8.5)
@@ -561,15 +565,17 @@ FLUX_PERSONNEL = 'Personnel'                                          # notes de
 
 
 def flux_prevus(aujourdhui):
-    """Échéances engagées : (date, rubrique, nature, montant FCFA positif, devise, montant en devise)."""
+    """Échéances engagées : (date, rubrique, nature, montant positif dans la devise de la société, devise, montant en
+    devise)."""
     from achats.models import LigneReception
     from frais.models import NoteFrais
     from planteurs.models import FactureAchatFDT
     from ventes.models import ChargeLogistique, FactureVente, SousContrat
     delai = timedelta(days=int(param('DELAI_PAIEMENT')))
+    locale = code_devise_societe()
     flux = []
     for f in FactureAchatFDT.objects.filter(statut__in=('VALIDEE', 'EN_PAIEMENT')):
-        flux.append((f.date, 'CHARGES', FLUX_FDT, f.net_a_payer, 'XOF', f.net_a_payer))
+        flux.append((f.date, 'CHARGES', FLUX_FDT, f.net_a_payer, locale, f.net_a_payer))
     for f in FactureFournisseur.objects.filter(statut='VALIDEE').select_related('fournisseur'):
         nature = 'Transport et services extérieurs' if f.fournisseur.type == 'TRANSITAIRE' else 'Achats et frais généraux'
         rubrique = 'CHARGES'
@@ -577,16 +583,16 @@ def flux_prevus(aujourdhui):
             rubrique, nature = 'INVESTISSEMENT', FLUX_IMMOBILISATIONS
         flux.append((f.echeance, rubrique, nature, f.reste() * f.taux_change, f.devise, f.reste()))
     for c in ChargeLogistique.objects.filter(statut='A_FACTURER', factures__isnull=True):
-        flux.append((c.date + delai, 'CHARGES', 'Transport et services extérieurs', c.montant, 'XOF', c.montant))
+        flux.append((c.date + delai, 'CHARGES', 'Transport et services extérieurs', c.montant, locale, c.montant))
     # Dues au personnel : notes de frais à rembourser (celles d'une mission se règlent à son décompte), salaires nets
     # des paies validées, avances des missions approuvées.
     for n in NoteFrais.objects.filter(statut='COMPTABILISEE', mission__isnull=True).prefetch_related('depenses'):
-        flux.append((n.date_comptable, 'CHARGES', FLUX_PERSONNEL, n.total(), 'XOF', n.total()))
+        flux.append((n.date_comptable, 'CHARGES', FLUX_PERSONNEL, n.total(), locale, n.total()))
     from rh.models import OrdreMission, PeriodePaie
     for p in PeriodePaie.objects.filter(statut__in=('VALIDEE', 'COMPTABILISEE')):
-        flux.append((p.fin(), 'CHARGES', FLUX_PERSONNEL, p.net_a_payer(), 'XOF', p.net_a_payer()))
+        flux.append((p.fin(), 'CHARGES', FLUX_PERSONNEL, p.net_a_payer(), locale, p.net_a_payer()))
     for m in OrdreMission.objects.filter(statut='APPROUVE', avance_versee=0, avance_demandee__gt=0):
-        flux.append((m.date_debut, 'CHARGES', FLUX_PERSONNEL, m.avance_demandee, 'XOF', m.avance_demandee))
+        flux.append((m.date_debut, 'CHARGES', FLUX_PERSONNEL, m.avance_demandee, locale, m.avance_demandee))
     for lr in LigneReception.objects.filter(reception__statut='VALIDEE', factures__isnull=True, quantite_recue__gt=0) \
             .select_related('reception__commande', 'ligne'):
         cmd = lr.reception.commande
@@ -597,7 +603,7 @@ def flux_prevus(aujourdhui):
         if f.reste() > 0:
             flux.append((f.echeance or f.date + delai, 'PRODUITS', FLUX_EXPORT, f.reste() * f.taux_change, f.devise, f.reste()))
     for f in FactureClient.objects.filter(statut='VALIDEE'):
-        flux.append((f.echeance, 'PRODUITS', FLUX_CESSIONS if f.sortie_immobilisation_id else FLUX_LOCAL, f.reste(), 'XOF',
+        flux.append((f.echeance, 'PRODUITS', FLUX_CESSIONS if f.sortie_immobilisation_id else FLUX_LOCAL, f.reste(), locale,
                      f.reste()))
     for a in Avoir.objects.filter(statut='VALIDE'):
         du = a.disponible()
@@ -609,11 +615,11 @@ def flux_prevus(aujourdhui):
     for p in PlanPeriodique.objects.filter(type='ABONNEMENT', solde=False):
         # La facture réelle est attendue au terme de l'abonnement.
         fin = fin_de_mois(_ajouter_mois(p.date_debut, p.nb_periodes - 1))
-        flux.append((fin, 'CHARGES', f'Charges abonnées — {p.libelle}', p.montant_total, 'XOF', p.montant_total))
+        flux.append((fin, 'CHARGES', f'Charges abonnées — {p.libelle}', p.montant_total, locale, p.montant_total))
     for e in EcheanceTresorerie.objects.filter(realisee=False):
-        flux.append((e.date, e.rubrique, e.nature, e.montant, 'XOF', e.montant))
+        flux.append((e.date, e.rubrique, e.nature, e.montant, locale, e.montant))
     # Une échéance dépassée et non dénouée pèse sur la première période.
-    return [(max(d, aujourdhui), r, n, Decimal(m).quantize(Decimal('1')), dv, md) for d, r, n, m, dv, md in flux if m]
+    return [(max(d, aujourdhui), r, n, arrondi(m), dv, md) for d, r, n, m, dv, md in flux if m]
 
 
 def _ajouter_mois(d, n):
@@ -660,12 +666,12 @@ def planning(vue='mois', aujourdhui=None):
 def position_change(aujourdhui=None):
     """Exposition par devise : créances et ventes à facturer, dettes, soldes des comptes en devise."""
     aujourdhui = aujourdhui or timezone.localdate()
-    positions = {}
+    positions, locale = {}, code_devise_societe()
     for d, rubrique, nature, _, devise, montant in flux_prevus(aujourdhui):
-        if devise != 'XOF':
+        if devise != locale:
             p = positions.setdefault(devise, {'a_recevoir': ZERO, 'a_payer': ZERO, 'tresorerie': ZERO})
             p['a_recevoir' if rubrique in ENTREES else 'a_payer'] += montant
-    for ct in CompteTresorerie.objects.filter(actif=True).exclude(devise='XOF'):
+    for ct in CompteTresorerie.objects.filter(actif=True).exclude(devise=locale):
         positions.setdefault(ct.devise, {'a_recevoir': ZERO, 'a_payer': ZERO, 'tresorerie': ZERO})['tresorerie'] += ct.solde()
     return [dict(p, devise=d, nette=p['a_recevoir'] + p['tresorerie'] - p['a_payer']) for d, p in sorted(positions.items())]
 
@@ -742,7 +748,7 @@ def solder_abonnement(p, user=None, data=None):
     p.solde = True
     p.save()
     journaliser(user, p, 'Abonnement soldé', f'Facture {reel}, cumul abonné {cumul}')
-    return f'Abonnement soldé : écart de {ecart:.0f} FCFA avec le cumul abonné.'
+    return f'Abonnement soldé : écart de {montant_affiche(ecart)} avec le cumul abonné.'
 
 
 @transaction.atomic
@@ -803,7 +809,7 @@ def balance_agee_clients(aujourdhui=None):
     factures = list(FactureVente.objects.select_related('client')) + \
         list(FactureClient.objects.filter(statut='VALIDEE').select_related('client'))
     for f in factures:
-        reste = (f.reste() * f.taux_change).quantize(Decimal('1'))
+        reste = en_devise_societe(f.reste(), f.taux_change)
         if reste <= 0:
             continue
         retard = (aujourdhui - (f.echeance or f.date)).days

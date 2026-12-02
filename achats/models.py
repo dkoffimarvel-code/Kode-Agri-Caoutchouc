@@ -163,7 +163,7 @@ class CommandeAchat(Document):
                                 editable=False, verbose_name='Demande d\'achat')
     entrepot = models.ForeignKey(Entrepot, on_delete=models.PROTECT, verbose_name='Entrepôt destinataire')
     devise = models.CharField('Devise', max_length=3, default='XOF')
-    taux_change = models.DecimalField('Taux de change (FCFA pour 1 unité)', max_digits=12, decimal_places=4, default=1)
+    taux_change = models.DecimalField('Taux de change (FCFA pour 1 unité)', max_digits=18, decimal_places=8, default=1)
     conditions = models.CharField('Conditions de paiement', max_length=120, blank=True)
     contrat_maintenance = models.ForeignKey('maintenance.ContratMaintenance', null=True, blank=True, on_delete=models.PROTECT,
                                             related_name='commandes', editable=False, verbose_name='Contrat de maintenance')

@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% load kode %}{% block titre %}Balance âgée clients{% endblock %}
 {% block contenu %}
-<h1>Balance âgée clients</h1><p class="sous-titre">Créances non encaissées en FCFA, par ancienneté d'échéance — appui des provisions pour créances douteuses.</p>
+<h1>Balance âgée clients</h1><p class="sous-titre">Créances non encaissées en {{ devise_societe.symbole }}, par ancienneté d'échéance — appui des provisions pour créances douteuses.</p>
 <div class="tableau"><table><thead><tr><th>Client</th><th class="num">Non échu</th><th class="num">1–30 j</th><th class="num">31–60 j</th><th class="num">61–90 j</th><th class="num">+ 90 j</th><th class="num">Total</th></tr></thead>
 {% for l in lignes %}<tr><td>{% lien l.client %}</td>{% for t in l.tranches %}<td class="num">{{ t|num }}</td>{% endfor %}<td class="num"><b>{{ l.total|num }}</b></td></tr>
 {% empty %}<tr><td colspan="7" class="vide">Aucune créance client en attente.</td></tr>{% endfor %}</table></div>

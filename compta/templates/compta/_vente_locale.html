@@ -8,5 +8,5 @@
 <div class="tableau"><table><thead><tr><th></th><th>N° de série</th><th>Grade</th><th>Statut de colis</th><th>Spécifications laboratoire</th><th>Emplacement</th><th class="num">Poids net (kg)</th></tr></thead>
 {% for c in vendables %}<tr><td><input type="checkbox" name="colis" value="{{ c.pk|id }}"></td><td>{% lien c %}</td><td>{{ c.article.code }}</td><td>{{ c.statut_colis }}</td><td>{{ c.resume_mesures }}</td><td>{{ c.entrepot.code }}</td><td class="num">{{ c.poids|num }}</td></tr>
 {% empty %}<tr><td colspan="7" class="vide">Aucun colis vendable à ce client.</td></tr>{% endfor %}</table></div>
-{% if vendables %}<div class="actions" style="margin-top:10px;align-items:center"><label>Prix de vente HT (FCFA par kg)</label><input type="number" name="prix" min="0" step="any" required style="width:140px"><button class="btn primaire">Ajouter les colis cochés</button></div>{% endif %}
+{% if vendables %}<div class="actions" style="margin-top:10px;align-items:center"><label>Prix de vente HT ({{ devise_societe.symbole }} par kg)</label><input type="number" name="prix" min="0" step="any" required style="width:140px"><button class="btn primaire">Ajouter les colis cochés</button></div>{% endif %}
 </form>{% endif %}
