@@ -447,8 +447,9 @@ class DusParafiscalite(Demo):
         generer_parafiscalite(self.sc, self.logistique)
         SousContrat.objects.filter(pk=self.sc.pk).update(numero_declaration='D-TEST-2')     # numéro corrigé après coup
         self.sc.refresh_from_db()
-        for generer in (generer_dus, generer_parafiscalite):
-            with self.assertRaisesMessage(ErreurMetier, 'déjà généré'):
+        for generer, message in ((generer_dus, 'Le DUS de ce sous-contrat est déjà généré.'),
+                                 (generer_parafiscalite, 'La parafiscalité de ce sous-contrat est déjà générée.')):
+            with self.assertRaisesMessage(ErreurMetier, message):
                 generer(self.sc, self.logistique)
         autre = SousContrat.objects.get(pk=self.sc.pk)
         autre.pk = autre.id = None
