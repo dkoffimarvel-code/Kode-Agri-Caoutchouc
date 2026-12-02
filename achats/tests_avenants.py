@@ -122,18 +122,20 @@ class Avenant(Base):
         self.recevoir(cmd, {self.c: 2})
         self.assertEqual([la.recu() for la in a.lignes.order_by('id')], [10, 4, 2])
 
-    def test_une_ligne_nouvelle_sans_quantite_ou_sans_prix_est_refusee(self):
-        """L'écran accepte une quantité ou un prix nuls ; la soumission les refuse sur une ligne nouvelle."""
+    def test_une_ligne_nouvelle_incomplete_ou_non_positive_est_refusee(self):
+        """La soumission refuse une ligne nouvelle sans article, ou dont la quantité ou le prix sont nuls (l'écran les
+        accepte) ou négatifs (l'écran les refuse déjà ; le service les refuse aussi)."""
         cmd = self.commande()
         a = self.avenant(cmd)
-        nouvelle = LigneAvenant.objects.create(avenant=a, article=self.c, quantite=0, prix_unitaire=500)
+        nouvelle = LigneAvenant.objects.create(avenant=a, article=self.c, quantite=2, prix_unitaire=500)
         message = 'Une ligne nouvelle exige un article, une quantité et un prix positifs.'
-        with self.assertRaisesMessage(ErreurMetier, message):
-            ap.soumettre(AvenantCommande.objects.get(pk=a.pk), self.acheteur)
-        LigneAvenant.objects.filter(pk=nouvelle.pk).update(quantite=2, prix_unitaire=0)
-        with self.assertRaisesMessage(ErreurMetier, message):
-            ap.soumettre(AvenantCommande.objects.get(pk=a.pk), self.acheteur)
-        LigneAvenant.objects.filter(pk=nouvelle.pk).update(prix_unitaire=500)
+        valide = {'article': self.c, 'quantite': 2, 'prix_unitaire': 500}
+        for ecart in ({'article': None}, {'quantite': 0}, {'quantite': -2}, {'prix_unitaire': 0}, {'prix_unitaire': -500}):
+            with self.subTest(**{k: str(v) for k, v in ecart.items()}):
+                LigneAvenant.objects.filter(pk=nouvelle.pk).update(**{**valide, **ecart})
+                with self.assertRaisesMessage(ErreurMetier, message):
+                    ap.soumettre(AvenantCommande.objects.get(pk=a.pk), self.acheteur)
+        LigneAvenant.objects.filter(pk=nouvelle.pk).update(**valide)
         ap.soumettre(AvenantCommande.objects.get(pk=a.pk), self.acheteur)
         self.assertEqual(AvenantCommande.objects.get(pk=a.pk).statut, 'SOUMISE')
 
