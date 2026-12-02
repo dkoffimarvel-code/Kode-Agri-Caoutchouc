@@ -19,7 +19,7 @@ documentation), pas son code ni sa marque :
 - la **vue fiche** (formulaire) : barre d'état du document, panneaux principaux sur 8 colonnes et panneau latéral
   sur 4, onglets internes pour les tableaux liés, fil d'historique.
 
-Pourquoi : l'ERP compte 88 écrans de gestion et une cinquantaine de pages d'états ; l'écran actuel n'offre ni tri, ni
+Pourquoi : l'ERP compte 145 écrans de gestion et une soixantaine de pages d'états ; l'écran actuel n'offre ni tri, ni
 recherche par colonne, ni retour à « où j'en étais ». Un utilisateur formé sur Axelor doit s'y retrouver sans
 apprentissage.
 
@@ -29,7 +29,7 @@ apprentissage.
 
 1. Le cadre (barre du haut, menu, onglets) sur toutes les pages qui utilisent `base.html` (64 gabarits).
 2. La vue liste et la vue fiche à la manière d'Axelor sur **tous** les écrans du cadre générique (`core/crud.py`),
-   sans rien déclarer écran par écran.
+   sans rien déclarer écran par écran (145 écrans).
 3. Favoris et filtres enregistrés par utilisateur ; filtres partageables.
 4. Export CSV de la sélection d'une liste.
 5. Un thème clair, neutre, à une couleur d'accent ; documentation et captures refaites.
@@ -71,7 +71,7 @@ apprentissage.
 ## 4. Approches envisagées
 
 **A — Pages rendues par le serveur, feuille de style réécrite, un fichier JavaScript d'appoint (retenue).**
-On garde les vues et les gabarits ; le cadre générique donne d'un coup la nouvelle liste et la nouvelle fiche aux 88
+On garde les vues et les gabarits ; le cadre générique donne d'un coup la nouvelle liste et la nouvelle fiche aux 145
 écrans. Les onglets sont tenus par le serveur : chacun retient la dernière adresse vue dans son écran. Limite : passer
 d'un onglet à l'autre recharge la page, donc une saisie non enregistrée n'est pas gardée (un avertissement la protège).
 
@@ -128,8 +128,9 @@ Tenue des onglets, côté serveur :
 - par onglet : clé (`e:<slug>` ou `p:<nom d'URL>`), titre, dernière adresse, dernière requête de liste, rang
   d'utilisation ; adresses de plus de 200 caractères réduites à leur chemin ; si le témoin dépasse 3 500 octets,
   les onglets les moins récents sont fermés jusqu'à ce qu'il tienne ;
-- l'état est mis à jour au rendu de `base.html` (balise `{% onglets %}`) et écrit par un intergiciel, seulement pour
-  une réponse 200 ; les pages sans cadre (impressions, borne, connexion) n'ouvrent donc pas d'onglet ;
+- l'état est mis à jour au rendu de `base.html` (balise `{% onglets %}`) et écrit par un intergiciel ; les pages
+  sans cadre (impressions, borne, connexion, exports) n'ouvrent donc pas d'onglet ;
+- un témoin d'une forme inattendue (ancienne version) est ignoré, sans erreur ;
 - **aucune requête SQL** : ni session, ni table ;
 - fermeture : `POST /interface/onglets/fermer/` (un onglet, les autres, tous), puis redirection.
 
@@ -145,7 +146,7 @@ Grille :
 
 - **tri** : cliquer un en-tête trie par cette colonne, recliquer inverse, une troisième fois revient à l'ordre de
   l'écran ; paramètre `tri=<colonne>` ou `tri=-<colonne>` ; seules les colonnes qui sont des champs de la base se
-  trient ;
+  trient ; une colonne qui lie un autre document se trie dans l'ordre propre à ce document ;
 - **recherche par colonne**, une ligne de saisie sous les en-têtes, selon le type du champ :
 
   | Champ | Saisie | Recherche |
@@ -154,11 +155,14 @@ Grille :
   | liste de choix, booléen | liste déroulante | égal |
   | date, horodatage | date | ce jour-là |
   | nombre | `1500`, `>1000`, `>=`, `<`, `<=`, `1000..2000` (virgule décimale admise) | comparaison |
-  | lien vers un autre document | texte | « contient » sur les champs de recherche de l'écran de ce document |
+  | lien vers un autre document | texte | « contient » sur le nom, le code ou le numéro du document lié |
 
   Une colonne calculée (propriété, méthode) n'a ni tri ni recherche. Un filtre déclaré qui est aussi une colonne
   s'affiche dans cette ligne, sous son nom de paramètre actuel ; les autres recherches de colonne passent par
-  `c_<colonne>`. Une valeur incomprise ne filtre pas et le champ est signalé ;
+  `c_<colonne>`. Une valeur incomprise (date impossible, nombre démesuré, caractère nul) ne filtre pas et le champ
+  est signalé — jamais d'erreur. Une colonne liée ne se cherche **que** par les champs qui nomment le document lié
+  (numéro, code, nom, libellé, désignation, intitulé, référence, numéro de série, immatriculation) : chercher par un
+  champ que la liste n'affiche pas (téléphone, compte bancaire…) permettrait de le deviner ;
 - pied : nombre d'éléments et totaux de la sélection (`totaux` actuels) ;
 - **cartes** (`vue=cartes`) : une carte par élément — première colonne en titre et lien, statut en pastille, les
   colonnes suivantes en « libellé : valeur » ;
