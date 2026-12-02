@@ -84,6 +84,13 @@ class Contrats(TestCase):
                 signer_contrat(c, self.dg)
                 clore_contrat(c, self.log)
 
+    def test_la_fin_du_contrat_ne_precede_pas_son_debut(self):
+        c = ContratLogistique(prestataire=self.kone, objet='Transport export', date_debut=self.j, date_fin=self.jours(-1))
+        with self.assertRaisesMessage(ValidationError, 'La fin du contrat précède son début.'):
+            c.clean()
+        c.date_fin = self.j
+        c.clean()                                       # un contrat d'un jour est admis
+
     def test_sans_tarif_pas_de_signature(self):
         with self.assertRaisesMessage(ErreurMetier, 'Saisissez au moins un tarif'):
             signer_contrat(self.contrat(self.j, self.jours(30)), self.dg)
