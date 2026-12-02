@@ -471,6 +471,23 @@ class ChangementDeMode(Base):
         self.assertEqual(mode_inventaire('ACHATS'), 'PERMANENT')
         self.assertFalse(Ecriture.objects.filter(piece__startswith='REG-STK').exists())
 
+    def test_seuls_les_mouvements_des_achats_stockes_bornent_leur_changement_de_mode(self):
+        """Un article sans catégorie, même marqué stockable, est hors stock comptable : son mouvement postérieur ne
+        borne pas le changement de mode des achats stockés ; celui d'un article d'une catégorie stockable, si."""
+        vrac = Article.objects.create(code='VRAC', designation='Sans catégorie', categorie='FG', unite='u',
+                                      type_achat='STOCKABLE')
+        self.assertIsNone(famille_stock(vrac))
+        mouvement(jour(20), vrac, self.magasin, 5, 5000, 'BR-VRAC', 'Entrée hors stock comptable')
+        try:
+            inv.changer_mode('ACHATS', 'INTERMITTENT', J)
+        except ErreurMetier as e:
+            self.fail(f'Le mouvement d\'un article hors stock comptable borne le changement de mode : {e}')
+        self.assertEqual(mode_inventaire('ACHATS'), 'INTERMITTENT')
+        mouvement(jour(25), self.pneu, self.magasin, 2, 3000, 'BR-PNEU', 'Entrée de pneus')
+        with self.assertRaisesMessage(ErreurMetier, 'dernier mouvement de stock ou la dernière écriture de ses comptes '
+                                                    'de stock (25/03/2026)'):
+            inv.changer_mode('ACHATS', 'PERMANENT', jour(22))
+
 
 class Invariant(Base):
     def verifier(self, *dates):
