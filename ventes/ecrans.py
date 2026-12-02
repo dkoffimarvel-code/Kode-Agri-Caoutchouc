@@ -96,6 +96,14 @@ class Contrats(Ressource):
 AVANT_EXPEDITION = ('VALIDE',)
 
 
+def _transitaire_modifiable(sc):
+    """Le transitaire se renseigne jusqu'à l'expédition, et après sur un ancien sous-contrat expédié sans transitaire ;
+    il se fige dès que le DUS ou la parafiscalité sont générés à son compte (M5-2)."""
+    if sc.statut == 'EXPEDIE':
+        return not sc.transitaire_id
+    return not sc.charges.filter(type__in=('DUS', 'PARAFISCALITE')).exists()
+
+
 @enregistrer
 class SousContrats(Ressource):
     modele = SousContrat
@@ -132,7 +140,7 @@ class SousContrats(Ressource):
                editable=lambda o: o.statut != 'CLOTURE'),
         Lignes('Frais supplémentaires', 'frais', ('libelle', 'montant'), champs=['libelle', 'montant'],
                editable=lambda o: o.statut in ('BROUILLON', 'SOUMIS', 'VALIDE')),
-        Lignes('Commandes de frais', 'commandes_frais', ('numero', 'date', 'fournisseur', 'total', 'statut')),
+        Lignes('Commandes de frais', 'commandes_frais', ('numero', 'date', 'fournisseur', 'total', 'statut'), prefetch=('lignes',)),
         Lignes('Réceptions de frais générées', 'charges', ('numero', 'type', 'tiers', 'declaration', 'libelle', 'montant',
                                                              'statut')),
     ]
@@ -162,8 +170,8 @@ class SousContrats(Ressource):
     def champs_pour(self, obj):
         if obj is None or obj.statut == 'BROUILLON':
             return self.champs
-        if obj.statut in ('SOUMIS', 'VALIDE'):        # le transitaire reçoit le transit, le DUS et la parafiscalité
-            return SousContrat.SUIVI + ['transitaire']
+        if obj.statut in ('SOUMIS', 'VALIDE', 'EXPEDIE'):
+            return SousContrat.SUIVI + (['transitaire'] if _transitaire_modifiable(obj) else [])
         return [] if obj.statut == 'CLOTURE' else SousContrat.SUIVI
 
     def apres_action(self, action, obj, request):
@@ -203,7 +211,7 @@ class Voyages(Ressource):
                champs=['sous_contrat', 'numero_serie', 'plomb', 'tare'], editable=lambda v: v.statut == 'PLANIFIE',
                actions=[Action('terre-plein', 'Réceptionner au terre-plein', s.receptionner_terre_plein,
                                lambda c: c.statut == 'EMPOTE', champs=DATE)]),
-        Lignes('Commandes de frais', 'commandes_frais', ('numero', 'date', 'fournisseur', 'total', 'statut')),
+        Lignes('Commandes de frais', 'commandes_frais', ('numero', 'date', 'fournisseur', 'total', 'statut'), prefetch=('lignes',)),
         Lignes('Réceptions de frais générées', 'charges', ('numero', 'type', 'libelle', 'montant', 'statut')),
     ]
     actions = [
@@ -294,6 +302,9 @@ class PrixCAF(Ressource):
     roles = [LOG, COMPTA, ADMIN]
 
 
+COMMANDES_AFFICHEES = 20      # un contrat annuel cumule des centaines de commandes d'appel : la fiche montre les dernières
+
+
 @enregistrer
 class ContratsLogistiques(Ressource):
     """Contrats des transporteurs et transitaires (M5-1) : la signature de la DG vaut approbation des commandes d'appel."""
@@ -309,7 +320,8 @@ class ContratsLogistiques(Ressource):
     lignes = [
         Lignes('Tarifs', 'tarifs', ('prestation', 'prix_unitaire'), champs=['prestation', 'prix_unitaire'],
                editable=lambda c: c.statut == 'BROUILLON'),
-        Lignes('Commandes d\'appel', 'commandes', ('numero', 'date', 'voyage', 'sous_contrat', 'total', 'statut')),
+        Lignes(f'Commandes d\'appel — les {COMMANDES_AFFICHEES} plus récentes', 'commandes',
+               ('numero', 'date', 'voyage', 'sous_contrat', 'total', 'statut'), prefetch=('lignes',), limite=COMMANDES_AFFICHEES),
     ]
     actions = [
         Action('signer', 'Signer', contrats.signer_contrat, lambda c: c.statut == 'BROUILLON', style='primaire',
@@ -325,6 +337,11 @@ class ContratsLogistiques(Ressource):
 
     def formulaire(self, form, request, obj):
         form.fields['prestataire'].queryset = form.fields['prestataire'].queryset.filter(actif=True)
+
+    def liens(self, obj):
+        if not obj.numero:
+            return []
+        return [('Toutes ses commandes d\'appel', reverse('liste', args=['commandes-achat']) + f'?q={obj.numero}')]
 
 
 def _etablir_avoir(facture, user=None, data=None):

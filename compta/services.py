@@ -76,7 +76,8 @@ def creer_facture(fournisseur, reference, d, ligne_ids=(), charge_ids=(), user=N
                                           devise=cmd.devise if cmd else 'XOF', taux_change=cmd.taux_change if cmd else 1)
     for l in lignes:
         lr = l['lr']
-        LigneFacture.objects.create(facture=f, ligne_reception=lr, libelle=str(lr.ligne.article), centre_cout=lr.ligne.centre_cout,
+        libelle = ' — '.join(filter(None, (str(lr.ligne.article), lr.ligne.precision)))[:200]     # n° de conteneur (M5-1)
+        LigneFacture.objects.create(facture=f, ligne_reception=lr, libelle=libelle, centre_cout=lr.ligne.centre_cout,
                                     quantite=l['reste'], prix_unitaire=lr.ligne.prix_unitaire,
                                     quantite_attendue=l['reste'], prix_attendu=lr.ligne.prix_unitaire,
                                     categorie_immobilisation=_categorie_proposee(lr))

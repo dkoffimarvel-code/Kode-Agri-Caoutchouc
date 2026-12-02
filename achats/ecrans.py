@@ -124,7 +124,7 @@ class Commandes(Ressource):
     groupe = G
     pieces = True
     colonnes = ('numero', 'date', 'fournisseur', 'demande', 'entrepot', 'total', 'devise', 'total_fcfa', 'statut')
-    recherche = ('numero', 'fournisseur__nom')
+    recherche = ('numero', 'fournisseur__nom', 'contrat_logistique__numero')
     filtres = ('statut',)
     champs = ['fournisseur', 'date', 'entrepot', 'devise', 'taux_change', 'conditions', 'bon_capex']
     sections = [('', ['numero', 'date', 'fournisseur', 'demande', 'entrepot', 'devise', 'taux_change', 'conditions',
@@ -134,7 +134,9 @@ class Commandes(Ressource):
         Lignes('Lignes de commande', 'lignes', ('article', 'precision', 'quantite', 'prix_unitaire', 'montant', 'centre_cout',
                                                  'cout_complet', 'quantite_recue', 'reste'),
                champs=['article', 'quantite', 'prix_unitaire', 'precision', 'centre_cout'],
-               editable=lambda c: c.statut in ('BROUILLON', 'REFUSEE'), ajout=lambda c: not c.logistique()),
+               editable=lambda c: c.statut in ('BROUILLON', 'REFUSEE'), ajout=lambda c: not c.logistique(),
+               # une commande d'appel garde au moins une ligne : sans objet, elle s'abandonne
+               supprimable=lambda c: not c.logistique() or c.lignes.count() > 1),
         Lignes('Réceptions', 'receptions', ('numero', 'type', 'date', 'partielle', 'valeur', 'statut')),
         Lignes('Avenants et demandes d\'annulation', 'avenants', ('numero', 'date', 'nature', 'motif', 'statut', 'role_attendu')),
     ]
@@ -142,6 +144,9 @@ class Commandes(Ressource):
         Action('soumettre', 'Envoyer en validation', s.soumettre_commande, lambda c: c.statut in ('BROUILLON', 'REFUSEE'), style='primaire'),
         Action('valider', 'Valider la commande', s.valider_commande, lambda c: c.statut == 'SOUMISE', style='primaire', roles=[DG, ADMIN]),
         Action('refuser', 'Refuser', s.refuser_commande, lambda c: c.statut == 'SOUMISE', style='danger', roles=[DG, ADMIN], champs=MOTIF),
+        Action('abandonner', 'Abandonner', s.abandonner_commande, lambda c: c.logistique() and c.statut in ('BROUILLON', 'REFUSEE'),
+               style='danger', roles=ACHETEURS, champs=MOTIF_AVENANT,
+               confirmer='Abandonner cette commande de frais logistiques ? Elle passera à « Annulée ».'),
         # Une commande validée ne se défait que par une demande approuvée selon son circuit (M2-1).
         Action('avenant', 'Préparer un avenant', avenants.preparer_avenant, _sans_avenant_ouvert, roles=ACHETEURS,
                champs=MOTIF_AVENANT),
@@ -153,7 +158,7 @@ class Commandes(Ressource):
     lecteurs = [COMPTA, MAGASIN]
 
     def queryset_liste(self, request):
-        qs = super().queryset_liste(request)
+        qs = super().queryset_liste(request).prefetch_related('lignes')       # totaux : pas une requête par commande
         return qs.filter(CommandeAchat.LOGISTIQUES) if request.GET.get('logistique') == '1' else qs
 
     def modifiable(self, obj):

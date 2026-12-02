@@ -53,14 +53,19 @@ def _lier(action, obj):
 class Lignes:
     """Tableau de lignes liées affiché sur la fiche, avec ajout / modification / suppression éventuels."""
     def __init__(self, titre, attr, colonnes, champs=None, editable=None, supprimable=True, actions=(), ajout=True,
-                 prefetch=()):
+                 prefetch=(), limite=None):
         self.titre, self.attr, self.colonnes, self.champs = titre, attr, colonnes, champs
         self.editable = editable or (lambda obj: True)
-        self.supprimable, self.actions, self.ajout = supprimable, actions, ajout     # ajout : booléen ou fonction(objet)
+        # ajout et supprimable : booléen ou fonction(objet de la fiche)
+        self.supprimable, self.actions, self.ajout = supprimable, actions, ajout
         self.prefetch = prefetch     # relations multiples à précharger pour les colonnes calculées (prefetch_related)
+        self.limite = limite         # nombre de lignes affichées au plus (les premières dans l'ordre du modèle)
 
     def peut_ajouter(self, obj):
         return self.ajout(obj) if callable(self.ajout) else self.ajout
+
+    def peut_supprimer(self, obj):
+        return self.supprimable(obj) if callable(self.supprimable) else self.supprimable
 
 
 class Ressource:
@@ -498,12 +503,13 @@ def detail(request, slug, pk):
         if editable and l.peut_ajouter(obj):
             formulaire = cloisonner(fabrique(getattr(obj, l.attr).model, l.champs)(prefix=l.attr), request.user)
             r.formulaire_ligne(l, formulaire, request, obj)
+        objets = joindre(getattr(obj, l.attr).all(), l.colonnes, l.prefetch)
         tableaux.append({
             'l': l, 'entetes': [libelle_colonne(getattr(obj, l.attr).model, c) for c in l.colonnes],
             'objets': [(o, [a for a in l.actions if a_role(request.user, a.roles if a.roles is not None else r.roles)
                             and (a.visible is None or a.visible(o))])
-                        for o in joindre(getattr(obj, l.attr).all(), l.colonnes, l.prefetch)],
-            'editable': editable, 'form': formulaire})
+                        for o in (objets[:l.limite] if l.limite else objets)],
+            'editable': editable, 'supprimable': bool(editable) and l.peut_supprimer(obj), 'form': formulaire})
     actions = [_lier(a, obj) for a in r.actions if a_role(request.user, a.roles if a.roles is not None else r.roles)
                and (a.visible is None or a.visible(obj)) and r.autorise(a, obj, request.user)]
     ctx = {'r': r, 'objet': obj, 'tableaux': tableaux, 'actions': actions, 'liens': r.liens(obj),
@@ -589,6 +595,7 @@ def ligne_ajouter(request, slug, pk, attr):
         r.formulaire_ligne(l, form, request, obj)
         if form.is_valid():
             try:
+                form.instance.validate_unique()       # unicité avec la fiche, que le formulaire ne porte pas
                 form.save()
                 messages.success(request, 'Ligne ajoutée.')
             except ValidationError as e:
@@ -607,9 +614,14 @@ def ligne_modifier(request, slug, pk, attr, ligne_pk):
     form = fabrique(gestionnaire.model, l.champs)(request.POST or None, instance=ligne)
     r.formulaire_ligne(l, form, request, obj)
     if request.method == 'POST' and form.is_valid():
-        form.save()
-        messages.success(request, 'Ligne modifiée.')
-        return redirect(r.url(obj))
+        try:
+            form.instance.validate_unique()           # unicité avec la fiche, que le formulaire ne porte pas
+        except ValidationError as e:
+            form.add_error(None, e.messages)
+        else:
+            form.save()
+            messages.success(request, 'Ligne modifiée.')
+            return redirect(r.url(obj))
     return render(request, 'formulaire.html', {'r': r, 'form': form, 'objet': obj, 'retour': r.url(obj),
                                                'titre': f'{l.titre} — modifier une ligne'})
 
@@ -617,7 +629,7 @@ def ligne_modifier(request, slug, pk, attr, ligne_pk):
 @login_required
 def ligne_supprimer(request, slug, pk, attr, ligne_pk):
     r, obj, l, gestionnaire = _ligne(request, slug, pk, attr)
-    if request.method == 'POST' and l.supprimable:
+    if request.method == 'POST' and l.peut_supprimer(obj):
         try:
             get_object_or_404(gestionnaire, pk=ligne_pk).delete()
         except ProtectedError:

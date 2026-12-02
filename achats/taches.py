@@ -24,6 +24,9 @@ def taches(user):
         liste.append(('Commandes de frais logistiques à compléter',
                       CommandeAchat.objects.filter(CommandeAchat.LOGISTIQUES, statut='BROUILLON').count(),
                       reverse('liste', args=['commandes-achat']) + '?statut=BROUILLON&logistique=1'))
+        liste.append(('Commandes de frais logistiques refusées',            # à corriger et renvoyer, ou à abandonner
+                      CommandeAchat.objects.filter(CommandeAchat.LOGISTIQUES, statut='REFUSEE').count(),
+                      reverse('liste', args=['commandes-achat']) + '?statut=REFUSEE&logistique=1'))
     if a_role(user, RECEPTIONNAIRES):
         # Les bons de réception de travaux se valident à la clôture de l'ordre de travail ou de la mission (modules 10, 11).
         liste.append(('Réceptions à valider', Reception.objects.filter(statut='A_RECEVOIR', type='ENTREPOT').count(),
