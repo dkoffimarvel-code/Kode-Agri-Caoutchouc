@@ -4,8 +4,8 @@ from django.urls import reverse
 from core.crud import Action, Lignes, Ressource, enregistrer
 from core.ecrans import ADMIN, COLLECTE, LABO, MAG, PROD
 from . import services as s
-from .models import (MOTIFS, TESTS, CentreCharge, Colis, ControlePanier, ControleReception, EssaiDRC, OFMelange,
-                     OFProduction, OrdreReconditionnement, SeuilGrade, StatutColis, TestGranule, TypeContaminant)
+from .models import (EUDR_COLIS, EUDR_OF, MOTIFS, TESTS, CentreCharge, Colis, ControlePanier, ControleReception, EssaiDRC,
+                     OFMelange, OFProduction, OrdreReconditionnement, SeuilGrade, StatutColis, TestGranule, TypeContaminant)
 
 G, Q, P = 'Production', 'Qualité', 'Paramétrage'
 ATELIER = [PROD, ADMIN]
@@ -48,6 +48,9 @@ def _ouvert(of):
 class OFs(Ressource):
     modele = OFProduction
     slug = 'of-production'
+
+    def queryset(self, request):
+        return OFProduction.objects.prefetch_related(*EUDR_OF)     # colonne et fiche « EUDR » sans requête par niveau
     groupe = G
     colonnes = ('numero', 'type', 'date', 'usine', 'grade_vise', 'tsr_estime', 'nb_colis', 'tsr_produit', 'eudr', 'statut')
     filtres = ('statut', 'type', 'usine')
@@ -58,7 +61,8 @@ class OFs(Ressource):
                 ('Valorisation (figée à la clôture)', ['cout_matiere', 'cout_operatoire', 'cout_revient'])]
     lignes = [
         Lignes('Mélanges à consommer', 'affectations', ('melange', 'melange_eudr', 'quantite_humide', 'tsr_estime'),
-               champs=['melange', 'quantite_humide'], editable=lambda o: o.statut == 'BROUILLON'),
+               champs=['melange', 'quantite_humide'], editable=lambda o: o.statut == 'BROUILLON',
+               prefetch=tuple(c.removeprefix('affectations__') for c in EUDR_OF)),
         Lignes('Déclaration des paniers', 'paniers',
                ('chrono', 'numero_panier', 'sechoir', 'date_production', 'heure_sortie', 'cycle_sechage', 'nb_pains',
                 'nb_balles', 'balles_restantes', 'poids_balles', 'temp_bruleur1', 'temp_bruleur2', 'temp_balles',
@@ -74,7 +78,7 @@ class OFs(Ressource):
                           lambda p: p.statut == 'VALIDE' and not p.balles_utilisees()),
                ]),
         Lignes('Colis déclarés', 'colis', ('numero_serie', 'date', 'article', 'statut_colis', 'poids', 'nb_balles',
-                                             'quarantaine', 'cout_revient')),
+                                             'quarantaine', 'cout_revient'), prefetch=('paniers',)),
         Lignes('Tests de granulés', 'tests_granules', ('date', 'heure', 'taille_mm', 'conforme', 'observations'),
                champs=['date', 'heure', 'taille_mm', 'conforme', 'observations'], editable=_ouvert),
     ]
@@ -116,6 +120,10 @@ class LesColis(Ressource):
         Lignes('Vente locale', 'ventes_locales', ('facture', 'facture__client', 'facture__date', 'prix_unitaire', 'montant',
                                                   'facture__statut')),
     ]
+
+    def queryset_liste(self, request):
+        return super().queryset_liste(request).prefetch_related(*EUDR_COLIS)
+
     actions = [
         Action('specifier', 'Valider les spécifications', s.valider_specification, lambda c: not c.specifie,
                style='primaire', roles=QUALITE, confirmer='Valider ? L\'article définitif (TSR10, TSR20 ou OFFSPECS) sera créé.'),

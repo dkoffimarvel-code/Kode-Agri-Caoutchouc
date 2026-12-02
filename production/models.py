@@ -339,6 +339,13 @@ class Mesures(models.Model):
     resume_mesures.short_description = 'Spécifications laboratoire'
 
 
+# Chaîne EUDR d'un OF (RG-1.12) : mélanges → lots → tickets → apporteurs (ou planteurs d'une coopérative) → parcelles.
+# Préchargée, elle ne coûte qu'une requête par niveau, quel que soit le nombre de colis ou d'OF affichés.
+EUDR_LOT = ('tickets__tiers__parcelles', 'tickets__repartitions__planteur__parcelles')
+EUDR_OF = tuple(f'affectations__melange__lignes__lot__{chemin}' for chemin in EUDR_LOT)
+EUDR_COLIS = tuple(f'of__{chemin}' for chemin in EUDR_OF)
+
+
 class Colis(Mesures):
     """Colis sérialisé de 1 260 kg (36 balles de 35 kg)."""
     LIBERATIONS = [('', '—'), ('ATTENTE', 'En attente de contrôle'), ('CONFORME', 'Conforme'), ('BLOQUE', 'Bloqué')]
@@ -372,7 +379,7 @@ class Colis(Mesures):
     eudr.boolean = True
 
     def nb_balles(self):
-        return self.paniers.aggregate(t=Sum('nb_balles'))['t'] or 0
+        return sum(p.nb_balles for p in self.paniers.all())          # profite d'un préchargement des paniers
     nb_balles.short_description = 'Balles'
 
     @property

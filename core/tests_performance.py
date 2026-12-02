@@ -79,3 +79,62 @@ class Jointures(Demo):
                 CommandeAchat.objects.create(fournisseur=modele.fournisseur, date=modele.date, entrepot=modele.entrepot,
                                              demande=modele.demande)
             self.assertEqual(compter(), avant)
+
+
+class Budgets(Demo):
+    """Les écrans de la chaîne EUDR tiennent dans un nombre de requêtes qui ne dépend plus du nombre de colis."""
+
+    def requetes(self, url):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        with CaptureQueriesContext(connection) as q:
+            self.assertEqual(self.client.get(url).status_code, 200)
+        return len(q)
+
+    def test_liste_des_colis_sous_20_requetes(self):
+        self.assertLess(self.requetes('/e/colis/'), 20)
+
+    def test_liste_des_colis_constante(self):
+        avant = self.requetes('/e/colis/')
+        for c in list(Colis.objects.all()):
+            c.pk, c.numero_serie = None, c.numero_serie + '-BIS'
+            c.save()
+        self.assertEqual(Colis.objects.count(), 44)
+        self.assertEqual(self.requetes('/e/colis/'), avant)
+
+    def test_empotage_sous_50_requetes(self):
+        from ventes.models import EquivalentConteneur
+        eq = EquivalentConteneur.objects.filter(colis__isnull=False).order_by('pk').first()
+        self.assertLess(self.requetes(f'/e/empotage/{eq.pk}/'), 50)
+
+    def test_fiche_of_sous_100_requetes(self):
+        from django.db.models import Count
+        from production.models import OFProduction
+        of = OFProduction.objects.annotate(n=Count('colis')).order_by('-n').first()
+        self.assertLess(self.requetes(f'/e/of-production/{of.pk}/'), 100)
+
+    def test_tracabilite_allegee(self):
+        self.assertLess(self.requetes(f'/tracabilite/?q={Colis.objects.order_by("pk").first().numero_serie}'), 45)
+
+    def test_rendu_identique(self):
+        import re
+        from production.ecrans import LesColis
+
+        def corps():
+            return re.search(r'<tbody>.*</tbody>', self.client.get('/e/colis/').content.decode(), re.S).group(0)
+        prechargee = corps()
+        with mock.patch.object(LesColis, 'queryset_liste', lambda self, request: self.queryset(request)):
+            self.assertEqual(corps(), prechargee)
+
+    def test_un_parametre_modifie_est_relu(self):
+        from core.models import Parametre, param, parametres_en_cache
+        with parametres_en_cache():
+            self.assertEqual(param('POIDS_BALLE'), 35)
+            with self.assertNumQueries(0):
+                self.assertEqual(param('POIDS_BALLE'), 35)       # lu une seule fois dans la requête
+            p = Parametre.objects.get(cle='POIDS_BALLE')
+            p.valeur = '36'
+            p.save()
+            self.assertEqual(param('POIDS_BALLE'), 36)
+        Parametre.objects.filter(cle='POIDS_BALLE').update(valeur='37')
+        self.assertEqual(param('POIDS_BALLE'), 37)

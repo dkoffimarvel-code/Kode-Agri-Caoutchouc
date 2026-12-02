@@ -1,5 +1,7 @@
 """Socle commun : numérotation, centres de gestion, tiers, articles, stock, comptabilité."""
 from collections import namedtuple
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date as date_type
 from decimal import Decimal
 
@@ -31,6 +33,15 @@ class Parametre(models.Model):
 
     def __str__(self):
         return f'{self.libelle} = {self.valeur}'
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        vider_cache_parametres()
+
+    def delete(self, *args, **kwargs):
+        resultat = super().delete(*args, **kwargs)
+        vider_cache_parametres()
+        return resultat
 
 
 PARAMS_DEFAUT = {
@@ -95,13 +106,38 @@ PARAMS_DEFAUT = {
 }
 
 
-def param_texte(cle):
+# Le temps d'une requête (core.middleware.CacheParametres), chaque paramètre n'est lu qu'une fois ; l'enregistrement ou
+# la suppression d'un paramètre vide le cache. Hors requête (commandes, tâches planifiées), tout est relu à chaque fois.
+_CACHE_PARAMETRES = ContextVar('cache_parametres', default=None)
+
+
+@contextmanager
+def parametres_en_cache():
+    jeton = _CACHE_PARAMETRES.set({})
     try:
-        return Parametre.objects.get(cle=cle).valeur.strip()
+        yield
+    finally:
+        _CACHE_PARAMETRES.reset(jeton)
+
+
+def vider_cache_parametres():
+    cache = _CACHE_PARAMETRES.get()
+    if cache is not None:
+        cache.clear()
+
+
+def param_texte(cle):
+    cache = _CACHE_PARAMETRES.get()
+    if cache is not None and cle in cache:
+        return cache[cle]
+    try:
+        valeur = Parametre.objects.get(cle=cle).valeur.strip()
     except Parametre.DoesNotExist:
         libelle, valeur = PARAMS_DEFAUT[cle]
         Parametre.objects.create(cle=cle, libelle=libelle, valeur=valeur)
-        return valeur
+    if cache is not None:
+        cache[cle] = valeur
+    return valeur
 
 
 def param(cle):

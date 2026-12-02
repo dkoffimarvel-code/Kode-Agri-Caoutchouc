@@ -5,6 +5,7 @@ from core import fne
 from core.crud import Action, Lignes, Ressource, enregistrer
 from core.ecrans import ADMIN, COMPTA, DG, LABO, LOG, MAG, SPECS, RessourceTiers
 from . import services as s
+from production.models import EUDR_COLIS
 from .models import (Armateur, ChargeLogistique, ContratVente, Conteneur, EquivalentConteneur, FactureVente,
                      OrdreVoyage, SousContrat)
 
@@ -251,7 +252,7 @@ class Empotage(Ressource):
     def contexte(self, obj, request):
         from core.crud import a_role
         return {'eligibles': s.colis_eligibles(obj) if obj.statut in ('PREPARATION', 'CONTROLE') else [],
-                'colis': obj.colis.select_related('of', 'article'),
+                'colis': obj.colis.select_related('of', 'article').prefetch_related(*EUDR_COLIS),
                 'peut_empoter': a_role(request.user, self.roles), 'peut_liberer': a_role(request.user, [LABO, ADMIN]),
                 'specs': obj.sous_contrat.specs()}
 

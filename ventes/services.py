@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from core.models import (ZERO, Article, ErreurMetier, comptabiliser, date_saisie, entrepot, journaliser, mouvement, param,
                          stock)
-from production.models import Colis
+from production.models import EUDR_COLIS, Colis
 from production.services import _deplacer, ventilation_par_grade
 from .models import (ChargeLogistique, Conteneur, DocumentLiasse, EquivalentConteneur, FactureVente, LigneSousContrat,
                      SousContrat, capacite_conteneur)
@@ -180,7 +180,7 @@ def colis_eligibles(eq):
     # Un colis réservé par une facture de vente locale n'est plus disponible pour l'export.
     qs = Colis.objects.filter(article=sc.grade, specifie=True, equivalent__isnull=True, expedie=False,
                               of__usine=sc.usine, of__type='PRODUCTION').exclude(ventes_locales__retourne=False) \
-        .select_related('of', 'article').order_by('date', 'id')
+        .select_related('of', 'article').prefetch_related(*EUDR_COLIS).order_by('date', 'id')
     exige_eudr = sc.eudr()
     return [c for c in qs if c.respecte(specs) and (not exige_eudr or c.eudr())]
 

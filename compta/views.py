@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from core.crud import REGISTRE, role_requis
 from core.ecrans import ADMIN, COMPTA, DG, LABO, LOG, MAG
-from core.models import Compte, CompteTresorerie, LigneEcriture, Parametre, Tiers, param_texte
+from core.models import Compte, CompteTresorerie, LigneEcriture, Parametre, Tiers, param_texte, vider_cache_parametres
 from . import services
 from .models import FactureClient, LigneReleve, fin_de_mois
 
@@ -100,6 +100,7 @@ def arrete(request):
                     date.fromisoformat(valeur)
                 param_texte('DATE_VERROU')
                 Parametre.objects.filter(cle='DATE_VERROU').update(valeur=valeur)
+                vider_cache_parametres()
                 messages.success(request, 'Période verrouillée.' if valeur else 'Verrou levé.')
         except ValidationError as e:
             messages.error(request, e.messages[0])
