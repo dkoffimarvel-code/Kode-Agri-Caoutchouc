@@ -74,11 +74,11 @@ def commander_frais(prestataire, d, frais, voyage=None, sous_contrat=None, user=
         journaliser(user, cmd, 'Approbation', f'Contrat logistique {contrat.numero}, signé par la direction')
         commandes.append(cmd)
     if a_completer:
-        cmd = _commande(prestataire, d, a_completer, voyage, sous_contrat, A_COMPLETER)
+        cmd = _commande(prestataire, d, a_completer, voyage, sous_contrat, '')    # l'état reste au journal, pas au bon
         journaliser(user, cmd, 'Commande d\'appel', A_COMPLETER)
         commandes.append(cmd)
     if saisies:
-        cmd = _commande(prestataire, d, saisies, voyage, sous_contrat, SAISI)
+        cmd = _commande(prestataire, d, saisies, voyage, sous_contrat, '')
         acs.soumettre_commande(cmd)
         journaliser(user, cmd, 'Commande d\'appel', SAISI)
         commandes.append(cmd)

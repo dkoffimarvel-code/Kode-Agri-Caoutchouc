@@ -569,13 +569,15 @@ class Command(BaseCommand):
         # Contrats logistiques signés par la DG (M5-1) : leurs tarifs valident d'office les commandes d'appel.
         from ventes.contrats import signer_contrat
         from ventes.models import ContratLogistique, TarifLogistique
+        from maintenance.models import ajouter_mois
         for prestataire, objet, tarifs in (
                 (transporteur, 'Transport des conteneurs export : voyages, transferts au port et terre-plein',
                  (('VOYAGE_SIMPLE', 150000), ('VOYAGE_BITRAIN', 250000), ('TRANSFERT_PORT', 75000), ('FRANCHISE', 25000),
                   ('HORS_FRANCHISE', 5000))),
                 (transitaire, 'Transit et formalités export', (('TRANSIT', 120000),))):
+            # du 1er janvier (les événements passés de la démonstration) à douze mois devant soi
             contrat = ContratLogistique.objects.create(prestataire=prestataire, objet=objet, date_debut=auj.replace(month=1, day=1),
-                                                       date_fin=auj.replace(month=12, day=31))
+                                                       date_fin=ajouter_mois(auj, 12))
             TarifLogistique.objects.bulk_create([TarifLogistique(contrat=contrat, prestation=p, prix_unitaire=v) for p, v in tarifs])
             signer_contrat(contrat, User.objects.get(username='dg'))
         # DUS (M5-3) : prix de référence CAF des trois derniers mois, puis la déclaration d'exportation du sous-contrat.
