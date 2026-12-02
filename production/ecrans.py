@@ -4,7 +4,7 @@ from django.urls import reverse
 from core.crud import Action, Lignes, Ressource, enregistrer
 from core.ecrans import ADMIN, COLLECTE, LABO, MAG, PROD
 from . import services as s
-from .models import (EUDR_COLIS, EUDR_OF, MOTIFS, TESTS, CentreCharge, Colis, ControlePanier, ControleReception, EssaiDRC,
+from .models import (EUDR_COLIS, EUDR_LOT, EUDR_MELANGE, EUDR_OF, MOTIFS, TESTS, CentreCharge, Colis, ControlePanier, ControleReception, EssaiDRC,
                      OFMelange, OFProduction, OrdreReconditionnement, SeuilGrade, StatutColis, TestGranule, TypeContaminant)
 
 G, Q, P = 'Production', 'Qualité', 'Paramétrage'
@@ -22,10 +22,12 @@ class Melanges(Ressource):
     champs = ['usine', 'date', 'mode_consommation']
     sections = [('', ['numero', 'usine', 'date', 'mode_consommation', 'statut', 'eudr']),
                 ('Rendement', ['quantite_engagee', 'quantite_consommee', 'tsr_produit', 'drc_reel'])]
+    prefetch = EUDR_MELANGE
     lignes = [
         Lignes('Lots de fond de tasse engagés', 'lignes',
                ('lot', 'lot_eudr', 'parts', 'stock_lot', 'quantite_consommee', 'quantite_ecart'),
-               champs=['lot', 'parts'], editable=lambda o: o.statut == 'BROUILLON'),
+               champs=['lot', 'parts'], editable=lambda o: o.statut == 'BROUILLON',
+               prefetch=tuple(f'lot__{chemin}' for chemin in EUDR_LOT)),
         Lignes('OF alimentés par ce mélange', 'affectations', ('of', 'of__type', 'quantite_humide', 'tsr_estime', 'of__statut')),
     ]
     actions = [
@@ -69,7 +71,7 @@ class OFs(Ressource):
                 'dernier_controle', 'statut'),
                champs=['numero_panier', 'sechoir', 'date_production', 'heure_sortie', 'cycle_sechage', 'nb_pains',
                        'nb_balles', 'temp_bruleur1', 'temp_bruleur2', 'temp_balles'],
-               editable=_ouvert, supprimable=False,
+               editable=_ouvert, supprimable=False, prefetch=('affectations_colis', 'controles'),
                actions=[
                    Action('controle', 'Passer au contrôle', s.envoyer_panier_controle, lambda p: p.statut == 'BROUILLON'),
                    Action('annuler-controle', 'Annuler le contrôle', s.annuler_controle_panier, lambda p: p.statut == 'CONTROLE'),
@@ -113,6 +115,7 @@ class LesColis(Ressource):
                            'cout_revient']),
                 ('Laboratoire — 7 spécifications', TESTS + ['specifie']),
                 ('Qualité et expédition', ['quarantaine', 'motif_declassement', 'equivalent', 'liberation', 'expedie'])]
+    prefetch = EUDR_COLIS
     lignes = [
         Lignes('Paniers consommés', 'paniers', ('chrono', 'panier__numero_panier', 'sechoir', 'nb_balles')),
         Lignes('Ordres de reconditionnement', 'reconditionnements', ('numero', 'date', 'type', 'article_avant', 'article_apres', 'statut')),
@@ -120,9 +123,6 @@ class LesColis(Ressource):
         Lignes('Vente locale', 'ventes_locales', ('facture', 'facture__client', 'facture__date', 'prix_unitaire', 'montant',
                                                   'facture__statut')),
     ]
-
-    def queryset_liste(self, request):
-        return super().queryset_liste(request).prefetch_related(*EUDR_COLIS)
 
     actions = [
         Action('specifier', 'Valider les spécifications', s.valider_specification, lambda c: not c.specifie,
@@ -175,6 +175,7 @@ class ControlesPanier(Ressource):
     champs = ['p0', 'pri']
     sections = [('', ['numero', 'date', 'panier', 'panier__sechoir', 'panier__cycle_sechage', 'panier__temp_bruleur1',
                       'panier__temp_bruleur2', 'panier__temp_balles', 'p0', 'pri', 'eudr', 'statut'])]
+    prefetch = tuple(f'panier__of__{chemin}' for chemin in EUDR_OF)
     actions = [Action('saisir', 'Valider les résultats', s.saisir_controle_panier, lambda c: c.statut == 'DEMANDE',
                       style='primaire')]
     roles = QUALITE
@@ -207,6 +208,7 @@ class EssaisDRC(Ressource):
     recherche = ('lot__numero',)
     champs = ['lot', 'date', 'poids_humide', 'poids_sec']
     sections = [('', ['lot', 'date', 'poids_humide', 'poids_sec', 'drc', 'eudr'])]
+    prefetch = tuple(f'lot__{chemin}' for chemin in EUDR_LOT)
     suppression = True
     roles = QUALITE
 
@@ -219,6 +221,7 @@ class TestsGranules(Ressource):
     colonnes = ('of', 'date', 'heure', 'taille_mm', 'conforme', 'eudr')
     champs = ['of', 'date', 'heure', 'taille_mm', 'conforme', 'observations']
     sections = [('', ['of', 'date', 'heure', 'taille_mm', 'conforme', 'observations', 'eudr'])]
+    prefetch = tuple(f'of__{chemin}' for chemin in EUDR_OF)
     roles = [LABO, PROD, ADMIN]
 
 

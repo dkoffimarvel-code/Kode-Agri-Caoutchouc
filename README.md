@@ -220,12 +220,15 @@ python manage.py test
 
 - `core/` — socle : numérotation, tiers, stock, comptabilité, et `crud.py`, le cadre générique des écrans.
 - Coût des écrans : le cadre évalue chaque cellule une seule fois et joint d'office les clés étrangères des colonnes
-  (`chemins_a_joindre`) ; un écran précharge ses relations multiples par `Ressource.queryset_liste` (liste) et
-  `Lignes(prefetch=…)` (tableaux de la fiche). La chaîne EUDR (`production.models.EUDR_OF`, `EUDR_COLIS`, `EUDR_LOT`)
-  se précharge en une requête par niveau. Un paramètre n'est lu qu'une fois par requête (`core.middleware.CacheParametres`) ;
+  (`chemins_a_joindre`) ; un écran déclare les relations multiples que lisent ses colonnes calculées dans
+  `Ressource.prefetch` (liste et fiche, les écritures n'en paient pas le coût) et `Lignes(prefetch=…)` (tableaux de la
+  fiche). La chaîne EUDR (`production.models.EUDR_TICKET`, `EUDR_LOT`, `EUDR_MELANGE`, `EUDR_OF`, `EUDR_COLIS`) se
+  précharge en une requête par niveau. Un paramètre n'est lu qu'une fois par requête (`core.middleware.CacheParametres`) ;
   `Parametre.save()` vide le cache — après un `update()` en cours de requête, appeler `vider_cache_parametres()`.
   Ordres de grandeur sur la démonstration : liste des colis 14 requêtes (1 188 auparavant), quel que soit le nombre de
-  colis ; empotage 33 (468) ; fiche d'un OF 65 (134) ; traçabilité moins de 45 (86).
+  colis ; empotage 33 (468) ; fiche d'un OF 34 (248), quel que soit le nombre de paniers ; traçabilité 23 (86). Les listes
+  et fiches des colis, des lots, des tickets, des OF de mélange, des contrôles de panier, des essais DRC et des tests de
+  granulés ne dépendent plus du nombre de tickets de la chaîne.
 - `planteurs/`, `achats/`, `immobilisations/`, `production/`, `ventes/`, `frais/`, `rh/`, `compta/`, `gestion/`,
   `maintenance/` — un dossier par module : `models.py` (données), `services.py` (règles de gestion, référencées par leur numéro RG-x.y),
   `ecrans.py` (écrans), `views.py` (pages spécifiques).

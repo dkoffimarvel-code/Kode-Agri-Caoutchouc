@@ -4,6 +4,7 @@ from django.urls import reverse
 from core import fne
 from core.crud import Action, Lignes, Ressource, enregistrer, page
 from core.ecrans import ADMIN, COLLECTE, COMPTA, DG, RessourceTiers
+from production.models import EUDR_LOT, EUDR_TICKET
 from . import services as s
 from .models import (Avance, CommandeAchatFDT, FactureAchatFDT, LotFDT, NatureRetenue, OrdrePaiement, PrixApromac,
                      ReceptionFDT, TicketPesee, TypeAvance, TypePrime)
@@ -65,6 +66,7 @@ class Tickets(Ressource):
                            'lieu_livraison', 'poids1', 'poids2', 'poids_brut', 'poids_net']),
                 ('Origine', ['tiers', 'lot', 'parcelle', 'provenance', 'eudr', 'observations']),
                 ('Suivi', ['statut', 'commande', 'controle_reception', 'import_ref'])]
+    prefetch = EUDR_TICKET
     lignes = [Lignes('Répartition entre planteurs membres (livraison de coopérative)', 'repartitions',
                      ('planteur', 'poids', 'planteur__eudr'), champs=['planteur', 'poids'],
                      editable=lambda t: t.tiers.type == 'COOPERATIVE' and t.statut not in ('FACTURE', 'PAYE'))]
@@ -89,8 +91,9 @@ class Lots(Ressource):
     colonnes = ('numero', 'date', 'usine', 'poids_livre', 'stock_kg', 'drc_estime', 'eudr')
     recherche = ('numero',)
     sections = [('', ['numero', 'date', 'usine', 'poids_livre', 'stock_kg', 'drc_estime', 'eudr'])]
+    prefetch = EUDR_LOT
     lignes = [
-        Lignes('Livraisons du lot', 'tickets', ('numero', 'date', 'tiers', 'poids_net', 'eudr', 'statut')),
+        Lignes('Livraisons du lot', 'tickets', ('numero', 'date', 'tiers', 'poids_net', 'eudr', 'statut'), prefetch=EUDR_TICKET),
         Lignes('Essais DRC', 'essais_drc', ('date', 'poids_humide', 'poids_sec', 'drc'),
                champs=['date', 'poids_humide', 'poids_sec']),
         Lignes('Mélanges', 'melanges', ('of', 'parts', 'quantite_consommee', 'of__statut')),

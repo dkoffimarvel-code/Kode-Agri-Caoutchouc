@@ -281,7 +281,7 @@ class Panier(models.Model):
         super().save(*args, **kwargs)
 
     def balles_utilisees(self):
-        return self.affectations_colis.aggregate(t=Sum('nb_balles'))['t'] or 0
+        return sum(a.nb_balles for a in self.affectations_colis.all())     # profite d'un préchargement des affectations
 
     def balles_restantes(self):
         return self.nb_balles - self.balles_utilisees()
@@ -292,7 +292,7 @@ class Panier(models.Model):
     poids_balles.short_description = 'Poids des balles (kg)'
 
     def dernier_controle(self):
-        c = self.controles.filter(statut='SAISI').order_by('-id').first()
+        c = max((c for c in self.controles.all() if c.statut == 'SAISI'), key=lambda c: c.pk, default=None)  # préchargeable
         return f'P0 {c.p0} / PRI {c.pri}' if c else '—'
     dernier_controle.short_description = 'Dernier contrôle'
 
@@ -341,8 +341,10 @@ class Mesures(models.Model):
 
 # Chaîne EUDR d'un OF (RG-1.12) : mélanges → lots → tickets → apporteurs (ou planteurs d'une coopérative) → parcelles.
 # Préchargée, elle ne coûte qu'une requête par niveau, quel que soit le nombre de colis ou d'OF affichés.
-EUDR_LOT = ('tickets__tiers__parcelles', 'tickets__repartitions__planteur__parcelles')
-EUDR_OF = tuple(f'affectations__melange__lignes__lot__{chemin}' for chemin in EUDR_LOT)
+EUDR_TICKET = ('tiers__parcelles', 'repartitions__planteur__parcelles')
+EUDR_LOT = tuple(f'tickets__{chemin}' for chemin in EUDR_TICKET)
+EUDR_MELANGE = tuple(f'lignes__lot__{chemin}' for chemin in EUDR_LOT)
+EUDR_OF = tuple(f'affectations__melange__{chemin}' for chemin in EUDR_MELANGE)
 EUDR_COLIS = tuple(f'of__{chemin}' for chemin in EUDR_OF)
 
 

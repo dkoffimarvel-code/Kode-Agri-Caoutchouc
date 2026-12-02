@@ -9,7 +9,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import FieldDoesNotExist, ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import models
-from django.db.models import ProtectedError, Q
+from django.db.models import ProtectedError, Q, prefetch_related_objects
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
@@ -81,14 +81,16 @@ class Ressource:
     pieces = False           # pièces jointes sur la fiche (RG-2.2)
     periode = None           # champ date filtrable par plage « du … au … » dans la liste
     totaux = ()              # colonnes numériques totalisées sur la sélection de la liste
+    prefetch = ()            # relations multiples que lisent les colonnes calculées de la liste et de la fiche
 
     def queryset(self, request):
         return self.modele.objects.all()
 
     def queryset_liste(self, request):
-        """Les objets de la liste : ceux de `queryset`, qu'un écran complète des préchargements de ses colonnes calculées.
+        """Les objets de la liste : ceux de `queryset`, avec les préchargements (`prefetch`) de ses colonnes calculées.
         Les clés étrangères des colonnes sont jointes d'office (voir `chemins_a_joindre`)."""
-        return self.queryset(request)
+        qs = self.queryset(request)
+        return qs.prefetch_related(*self.prefetch) if self.prefetch else qs
 
     def modifiable(self, obj):
         return True
@@ -486,6 +488,8 @@ def modifier(request, slug, pk):
 def detail(request, slug, pk):
     r = _trouver(slug, request)
     obj = get_object_or_404(r.queryset(request), pk=pk)
+    if r.prefetch:
+        prefetch_related_objects([obj], *r.prefetch)      # la fiche seule : les écritures n'en paient pas le coût
     peut = r.peut_agir(request.user)
     sections = r.sections_pour(obj) or [('', r.champs or [])]
     tableaux = []

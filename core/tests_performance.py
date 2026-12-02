@@ -113,6 +113,41 @@ class Budgets(Demo):
         of = OFProduction.objects.annotate(n=Count('colis')).order_by('-n').first()
         self.assertLess(self.requetes(f'/e/of-production/{of.pk}/'), 100)
 
+    def test_fiche_of_ne_depend_pas_du_nombre_de_paniers(self):
+        from django.db.models import Count
+        from production.models import OFProduction, Panier
+        of = OFProduction.objects.annotate(n=Count('colis')).order_by('-n').first()
+        avant = self.requetes(f'/e/of-production/{of.pk}/')
+        modele = of.paniers.filter(statut='VALIDE').order_by('pk').first()
+        for i in range(3):
+            p = Panier.objects.get(pk=modele.pk)
+            p.pk, p.chrono, p.numero_panier = None, None, f'X{i}'
+            p.save()
+        self.assertEqual(self.requetes(f'/e/of-production/{of.pk}/'), avant)
+
+    def test_la_chaine_eudr_ne_depend_pas_du_nombre_de_tickets(self):
+        """Listes et fiches qui remontent la chaîne OF → mélange → lots → tickets : 3 tickets de plus par lot n'y changent rien."""
+        from datetime import time
+        from django.utils import timezone
+        from planteurs.models import LotFDT, TicketPesee
+        from production.models import ControlePanier, EssaiDRC, OFMelange, TestGranule
+        of, j = Colis.objects.order_by('pk').first().of, timezone.localdate()   # la démo n'a ni essai DRC ni test de granulés
+        EssaiDRC.objects.create(lot=LotFDT.objects.filter(melanges__of__affectations__of=of).first(), date=j,
+                                poids_humide=1000, poids_sec=550)
+        TestGranule.objects.create(of=of, date=j, heure=time(8), taille_mm=5)
+        ecrans = {'colis': Colis, 'controles-panier': ControlePanier, 'lots': LotFDT, 'of-melange': OFMelange,
+                  'essais-drc': EssaiDRC, 'tests-granules': TestGranule, 'tickets': TicketPesee}
+        urls = [u for slug, modele in ecrans.items()
+                for u in (f'/e/{slug}/', f'/e/{slug}/{modele.objects.order_by("pk").first().pk}/')]
+        avant = {u: self.requetes(u) for u in urls}
+        for lot in LotFDT.objects.all():
+            modele = lot.tickets.order_by('pk').first()
+            for i in range(3 if modele else 0):
+                t = TicketPesee.objects.get(pk=modele.pk)
+                t.pk, t.numero = None, f'{modele.numero}-X{i}'
+                t.save()
+        self.assertEqual({u: self.requetes(u) for u in urls}, avant)
+
     def test_tracabilite_allegee(self):
         self.assertLess(self.requetes(f'/tracabilite/?q={Colis.objects.order_by("pk").first().numero_serie}'), 45)
 
