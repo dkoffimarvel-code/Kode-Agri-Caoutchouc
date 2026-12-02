@@ -1341,6 +1341,19 @@ class Import(Base):
         self.client.post(reverse('immobilisations-import-supprimer', args=[imp.pk]))
         self.assertFalse(ImportParc.objects.exists())
 
+    def test_le_message_d_import_ne_compte_en_service_que_les_biens_mis_en_service(self):
+        """Un bien sans date de mise en service s'importe en brouillon : le message ne le compte pas parmi les biens en
+        service."""
+        self.client.force_login(self.compta)
+        fichier = self.classeur(self.LIGNE, {'Désignation': 'Broyeur neuf', 'Code catégorie': 'MATERIEL', 'Code site': 'U01',
+                                             "Date d'acquisition": date(2026, 11, 20), 'Valeur': 3000000})
+        fichier.name = 'parc.xlsx'
+        reponse = self.client.post(reverse('immobilisations-import'), {'fichier': fichier}, follow=True)
+        imp = ImportParc.objects.get()
+        self.assertEqual([str(m) for m in reponse.context['messages']],
+                         [f'{imp.reference} : 2 biens importés, dont 1 en service avec leur tableau d\'amortissement, '
+                          'sans écriture.'])
+
 
 class Annulations(Base):
     """§ 5.3.8 — annulation de dotations comptabilisées ou d'une mise en service : une demande soumise au circuit de sa
