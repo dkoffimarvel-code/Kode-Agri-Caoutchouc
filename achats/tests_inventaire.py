@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal as D
 
 from django.apps import apps
-from django.contrib.auth.models import User
+from django.contrib.auth.models import Group, User
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db.models import Sum
@@ -20,6 +20,7 @@ from core.models import (FAMILLES_STOCK, Article, CategorieArticle, CentreCout, 
                          RegleComptable, Tiers, Usine, ZoneCollecte, comptabiliser_stock, ecrire, entrepot, famille_stock,
                          mode_inventaire, mouvement, stock)
 from core.fabrique import colis_en_stock, fdt_en_stock
+from core.ecrans import ADMIN, COMPTA, MAGASIN
 from planteurs.models import TypePrime
 from production import services as prs
 from gestion import services as gs
@@ -447,3 +448,51 @@ class Invariant(Base):
         self.vendre(c, jour(25))
         fdt_en_stock(1000, mois=date(2026, 5, 1))
         self.verifier(date(2026, 4, 6), date(2026, 4, 30), date(2026, 5, 5), date(2026, 5, 31))
+
+
+class Page(Base):
+    def entrer(self, *roles):
+        u = User.objects.create_user(f'u{User.objects.count()}', password='x')
+        u.groups.add(*Group.objects.filter(name__in=roles))
+        self.client.force_login(u)
+
+    def test_acces_reserve_a_la_comptabilite(self):
+        self.entrer(MAGASIN)
+        self.assertEqual(self.client.get(reverse('regularisation_stocks')).status_code, 403)
+        self.entrer(COMPTA)
+        self.assertEqual(self.client.get(reverse('regularisation_stocks')).status_code, 200)
+
+    def test_affiche_les_familles_a_la_date(self):
+        self.entrer(COMPTA)
+        self.recevoir(10, 1000, J)
+        r = self.client.get(reverse('regularisation_stocks') + '?date=2026-03-31')
+        for texte in ('Achats stockés', 'Fond de tasse', 'Produits finis', '331', '335', 'PIECES', '10\u202f000'):
+            self.assertContains(r, texte)
+
+    def test_regulariser_depuis_la_page(self):
+        self.entrer(COMPTA)
+        self.regler('FDT', 'INTERMITTENT')
+        fdt_en_stock(3000)
+        r = self.client.post(reverse('regularisation_stocks'), {'action': 'regulariser', 'date': '2026-03-31'}, follow=True)
+        self.assertContains(r, 'Fond de tasse (321) 1\u202f050\u202f000 FCFA')     # espace fine insécable, comme à l'écran
+        self.assertTrue(Ecriture.objects.filter(piece='REG-STK-2026-03').exists())
+
+    def test_changer_de_mode_depuis_la_page(self):
+        self.entrer(ADMIN)
+        self.client.post(reverse('regularisation_stocks'),
+                         {'action': 'changer', 'famille': 'PF', 'mode': 'INTERMITTENT', 'date': '2026-03-31'})
+        self.assertEqual(mode_inventaire('PF'), 'INTERMITTENT')
+
+    def test_une_erreur_s_affiche_sans_rien_passer(self):
+        self.entrer(COMPTA)
+        Parametre.objects.filter(cle='DATE_VERROU').update(valeur='2026-03-31')
+        r = self.client.post(reverse('regularisation_stocks'),
+                             {'action': 'changer', 'famille': 'PF', 'mode': 'INTERMITTENT', 'date': '2026-03-31'},
+                             follow=True)
+        self.assertContains(r, 'verrouillée')
+        self.assertEqual(mode_inventaire('PF'), 'PERMANENT')
+
+    def test_la_fiche_du_parametre_mene_a_la_page(self):
+        self.client.force_login(User.objects.create_superuser('admin7', password='x'))
+        p = Parametre.objects.get(cle='MODE_INVENTAIRE_PF')
+        self.assertContains(self.client.get(reverse('detail', args=['parametres', p.pk])), reverse('regularisation_stocks'))

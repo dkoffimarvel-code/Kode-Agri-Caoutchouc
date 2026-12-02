@@ -1,12 +1,16 @@
-"""Tableau comparatif des offres et état des stocks."""
+"""Tableau comparatif des offres, état des stocks et régularisation des stocks."""
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
 from django.http import Http404
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
 
 from core.crud import REGISTRE, a_role, role_requis
 from core.ecrans import ACHATS, ADMIN, COMPTA, DG, MAGASIN
-from core.models import mode_inventaire
-from . import services
+from core.models import FAMILLES_STOCK, ErreurMetier, date_saisie, mode_inventaire
+from . import inventaire, services
 from .models import CommandeAchat, DemandeAchat
 
 
@@ -25,6 +29,42 @@ def etat_stocks(request):
     lignes, total = services.etat_des_stocks()
     return render(request, 'achats/etat_stocks.html', {'lignes': lignes, 'total': total,
                                                        'mode': mode_inventaire('ACHATS')})
+
+
+@login_required
+def regularisation_stocks(request):
+    """M2-2 — par compte de stock, valeur de référence et solde comptable à la date ; régularisation des familles en
+    inventaire intermittent et changement du mode d'inventaire d'une famille."""
+    role_requis(request.user, [COMPTA, ADMIN])
+    try:
+        d = date_saisie(request.POST if request.method == 'POST' else request.GET)
+    except ValueError:
+        d = None
+    if request.method == 'POST':
+        try:
+            if d is None:
+                raise ErreurMetier('Date invalide.')
+            action = request.POST.get('action')
+            if action == 'regulariser':
+                messages.success(request, inventaire.regulariser_stocks(d, request.user))
+            elif action == 'changer':
+                messages.success(request, inventaire.changer_mode(request.POST.get('famille'), request.POST.get('mode'), d,
+                                                                  request.user))
+            else:
+                raise ErreurMetier('Action inconnue.')
+        except ValidationError as e:
+            for message in e.messages:
+                messages.error(request, message)
+        return redirect(f'{reverse("regularisation_stocks")}?date={(d or timezone.localdate()):%Y-%m-%d}')
+    d = d or timezone.localdate()
+    lignes = inventaire.etat_regularisation(d)
+    familles = []
+    for code, (_, libelle) in FAMILLES_STOCK.items():
+        mode = mode_inventaire(code)
+        familles.append({'code': code, 'libelle': libelle, 'mode': mode,
+                         'autre': 'INTERMITTENT' if mode == 'PERMANENT' else 'PERMANENT'})
+    return render(request, 'achats/regularisation_stocks.html', {
+        'd': d, 'lignes': lignes, 'familles': familles, 'a_regulariser': any(l['regularisable'] for l in lignes)})
 
 
 @login_required

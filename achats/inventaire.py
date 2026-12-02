@@ -8,6 +8,8 @@ régularisation, qui passe l'écart contre le compte de variation de la famille.
 from django.db import transaction
 from django.db.models import F, Max, Q, Sum
 
+from core.crud import nombre
+
 from core.models import (FAMILLES_STOCK, MODES_INVENTAIRE, ZERO, CategorieArticle, CentreCout, ErreurMetier, LigneEcriture,
                          MouvementStock, Parametre, comptabiliser, journaliser, mode_inventaire, param_texte, regle,
                          verifier_periode)
@@ -142,7 +144,7 @@ def _designation(ligne):
 
 
 def _montant(v):
-    return f'{v:,.0f}'.replace(',', ' ') + ' FCFA'
+    return f'{nombre(v)} FCFA'
 
 
 @transaction.atomic

@@ -1,0 +1,20 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Régularisation des stocks{% endblock %}
+{% block contenu %}
+<div class="entete"><div><h1>Régularisation des stocks — au {{ d|date:'d/m/Y' }}</h1><p class="sous-titre">La valeur de référence d'une famille est la valeur de ses mouvements de stock à la date. En inventaire permanent, le compte de stock la suit opération par opération ; en inventaire intermittent, il n'y est aligné qu'à la régularisation, contre le compte de variation de la famille : journal OD, pièce REG-STK-AAAA-MM.</p></div>
+<div class="actions">{% if a_regulariser %}<form method="post" onsubmit="return confirm('Régulariser les stocks en inventaire intermittent au {{ d|date:'d/m/Y' }} ?')">{% csrf_token %}<input type="hidden" name="action" value="regulariser"><input type="hidden" name="date" value="{{ d|date:'Y-m-d' }}"><button class="btn primaire">Régulariser au {{ d|date:'d/m/Y' }}</button></form>{% endif %}
+<a class="btn" href="{% url 'etat_stocks' %}">État des stocks</a></div></div>
+<form class="filtres" method="get"><label class="plage">Date <input type="date" name="date" value="{{ d|date:'Y-m-d' }}" onchange="this.form.submit()"></label><button class="btn">Afficher</button></form>
+<div class="tableau"><table><thead><tr><th>Famille</th><th>Mode</th><th>Compte de stock</th><th>Compte de variation</th><th class="num">Valeur de référence</th><th class="num">Solde comptable</th><th class="num">Écart</th><th>État</th></tr></thead>
+{% for l in lignes %}<tr><td>{{ l.libelle }}</td><td>{{ l.mode|lower|capfirst }}</td><td>{{ l.compte_stock|default:'—' }}</td><td>{{ l.compte_variation|default:'—' }}</td>
+<td class="num">{{ l.reference|fcfa }}</td><td class="num">{{ l.solde|fcfa }}</td><td class="num">{{ l.ecart|fcfa }}</td>
+<td>{% if l.etat == 'aligné' %}<span class="badge ok">Aligné</span>{% elif l.etat == 'à régulariser' %}<span class="badge attente">À régulariser</span>{% else %}<span class="badge ko">{{ l.etat|capfirst }}</span>{% endif %}{% if l.motif and l.ecart %}<div class="note">{{ l.motif }}</div>{% endif %}</td></tr>
+{% for c, v in l.categories %}<tr class="note"><td colspan="4">— {{ c.code }} · {{ c.libelle }}</td><td class="num">{{ v|fcfa }}</td><td colspan="3"></td></tr>{% endfor %}
+{% endfor %}</table></div>
+{% if a_regulariser %}<p class="note">Régulariser passe l'écart de chaque ligne « à régulariser » ; une ligne en inventaire permanent s'analyse sans se régulariser.</p>{% endif %}
+<h2>Mode d'inventaire par famille</h2>
+<p class="note">Le changement aligne d'abord les comptes de stock de la famille sur leur valeur de référence au jour choisi (journal OD, pièce REG-STK-AAAA-MM), puis s'applique aux opérations saisies ensuite. Ce jour suit la période verrouillée ; il n'est antérieur ni à la dernière opération qui change la valeur de la famille, ni à la dernière écriture de ses comptes de stock.</p>
+<div class="tableau"><table><thead><tr><th>Famille</th><th>Mode actuel</th><th>Changement</th></tr></thead>
+{% for f in familles %}<tr><td>{{ f.libelle }}</td><td>{{ f.mode|lower|capfirst }}</td>
+<td><form method="post" onsubmit="return confirm('Passer {{ f.libelle|lower|escapejs }} en inventaire {{ f.autre|lower }} ? Ses comptes de stock seront d\'abord alignés sur la valeur de référence.')">{% csrf_token %}<input type="hidden" name="action" value="changer"><input type="hidden" name="famille" value="{{ f.code }}"><input type="hidden" name="mode" value="{{ f.autre }}">
+<label>Passer en inventaire {{ f.autre|lower }} au <input type="date" name="date" value="{{ d|date:'Y-m-d' }}" required></label> <button class="btn">Changer de mode</button></form></td></tr>{% endfor %}</table></div>
+{% endblock %}

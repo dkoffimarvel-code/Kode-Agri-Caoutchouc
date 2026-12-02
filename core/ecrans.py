@@ -182,6 +182,12 @@ class Parametres(Ressource):
         # Un mode d'inventaire ne change qu'en alignant d'abord le compte de stock (page « Régularisation des stocks »).
         return obj.cle not in CLES_MODES_INVENTAIRE
 
+    def liens(self, obj):
+        if obj.cle not in CLES_MODES_INVENTAIRE:
+            return []
+        from django.urls import reverse
+        return [('Changer de mode d\'inventaire', reverse('regularisation_stocks'))]
+
 
 @enregistrer
 class Circuits(Ressource):
