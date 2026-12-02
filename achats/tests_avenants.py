@@ -109,6 +109,19 @@ class Avenant(Base):
         travaux = cmd.receptions.get(statut='A_RECEVOIR', type='TRAVAUX')
         self.assertEqual([(lr.ligne.article, lr.quantite_attendue) for lr in travaux.lignes.all()], [(self.service, 1)])
 
+    def test_la_ligne_nouvelle_appliquee_suit_sa_ligne_de_commande(self):
+        """Appliquée, la ligne nouvelle de l'avenant renvoie à la ligne de commande qu'elle a créée : sur la fiche de
+        l'avenant, son « Déjà reçu » suit les réceptions, comme celui des lignes reprises."""
+        cmd = self.commande()
+        a = self.avenant(cmd)
+        nouvelle = LigneAvenant.objects.create(avenant=a, article=self.c, quantite=2, prix_unitaire=500)
+        ap.soumettre(a, self.acheteur)
+        ap.approuver(a, self.direction)
+        nouvelle.refresh_from_db()
+        self.assertEqual(nouvelle.ligne, cmd.lignes.get(article=self.c))
+        self.recevoir(cmd, {self.c: 2})
+        self.assertEqual([la.recu() for la in a.lignes.order_by('id')], [10, 4, 2])
+
     def test_rien_ne_change_avant_la_derniere_approbation(self):
         c = CircuitApprobation.objects.get(code='AVENANT_COMMANDE')
         c.etapes.all().delete()
