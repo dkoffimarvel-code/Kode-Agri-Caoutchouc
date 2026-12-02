@@ -284,3 +284,16 @@ gabarits en fragments, les noms internes des fonctions tant qu'ils restent en fr
   que si l'état a changé ; vide, il est retiré. Une seule entrée d'une forme inattendue fait ignorer le témoin entier.
 - **Adresse locale** : un chemin de l'ERP (`/…`), jamais une adresse complète, même vers le même hôte ;
   `adresse_locale(url)` n'a donc pas besoin de la requête.
+- **Liste, départage du tri** (§ 5.2) : à valeurs égales, l'ordre propre à l'écran départage, puis la clé ; les
+  valeurs vides viennent en dernier dans les deux sens. Une colonne qui lie un document sans ordre propre (un
+  utilisateur) se trie par son nom.
+- **Liste, paramètres vides** (§ 5.2) : l'onglet d'une liste, ses liens de tri et de page ne retiennent que les
+  paramètres remplis ; les autres pages gardent les leurs tels quels.
+- **Liste, saisies incomprises** (§ 5.2) : la règle « ne filtre pas et se signale » vaut aussi pour les filtres
+  déclarés (choix inconnu, clé de lien impossible, caractère nul) ; le champ porte `class="invalide"` et
+  `aria-invalid`. Un choix dont la valeur est vide se cherche par « - ». Un nombre plus fin que sa colonne est ramené à
+  ce qu'elle peut contenir ; au-delà de sa capacité ou de 10¹⁵, il est signalé. Une date se cherche au jour exact.
+- **Liste, titre et pied** (§ 5.2) : le titre de l'écran reste dans la page (lecteurs d'écran, impression) mais ne
+  s'affiche pas : l'onglet courant le porte. Le compte et les totaux sont au pied.
+- **Liste, largeur de la grille** (§ 5.2) : les en-têtes passent à la ligne, ceux des nombres s'alignent à droite ;
+  la grille dispose de 6,6 rem par colonne et, en deçà, défile dans son cadre plutôt que de replier ses colonnes.

@@ -14,6 +14,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
 
+from . import grille
 from .models import Devise, Historique, PieceJointe, journaliser, param_texte
 
 REGISTRE = {}        # slug -> Ressource
@@ -481,9 +482,11 @@ def _erreurs(request, e):
 
 @login_required
 def liste(request, slug):
+    """La liste d'un écran : recherche globale, filtres déclarés, plage de dates, recherches de colonne, totaux, tri,
+    page. Une valeur incomprise ne filtre pas ; un filtre ou une colonne la signale (`invalide`)."""
     r = _trouver(slug, request)
     qs = r.queryset_liste(request)
-    q = request.GET.get('q', '').strip()
+    q = request.GET.get('q', '').replace('\x00', '').strip()
     if q and r.recherche:
         cond = Q()
         for c in r.recherche:
@@ -492,18 +495,25 @@ def liste(request, slug):
     filtres = []
     for nom in r.filtres:
         champ = champ_du_chemin(r.modele, nom)
-        valeur = request.GET.get(nom, '')
-        if champ.choices:
-            options = list(champ.choices)
-        elif isinstance(champ, models.BooleanField):
-            options = [('1', 'Oui'), ('0', 'Non')]
+        valeur, invalide, cherchees = request.GET.get(nom, '').strip(), False, None
+        if champ.choices or isinstance(champ, models.BooleanField):
+            choix = grille.choix(champ)
+            options, cherchees = [c[:2] for c in choix], {c[0]: c[2] for c in choix}
         else:
             limite = champ.get_limit_choices_to()
             cible = champ.related_model.objects.filter(**limite) if isinstance(limite, dict) else champ.related_model.objects.all()
             options = [(str(o.pk), str(o)) for o in cible[:300]]
         if valeur:
-            qs = qs.filter(**{nom: valeur})
-        filtres.append({'nom': nom, 'libelle': initiale(champ.verbose_name), 'options': options, 'valeur': valeur})
+            try:
+                if '\x00' in valeur:
+                    raise ValueError(valeur)
+                # Un lien se filtre par la clé du document lié : ce qui n'en est pas une n'est pas compris.
+                cherchee = champ.target_field.clean(valeur, None) if cherchees is None else cherchees[valeur]
+                qs = qs.filter(**{nom: cherchee})
+            except (KeyError, ValueError, ValidationError):
+                valeur, invalide = '', True
+        filtres.append({'nom': nom, 'libelle': initiale(champ.verbose_name), 'options': options, 'valeur': valeur,
+                        'invalide': invalide, 'colonne': nom in r.colonnes})
     plage = None
     if r.periode:
         plage = {'du': request.GET.get('du', ''), 'au': request.GET.get('au', '')}
@@ -515,18 +525,23 @@ def liste(request, slug):
                     qs = qs.filter(**{f'{jour}__{operateur}': date.fromisoformat(plage[borne])})
             except ValueError:
                 plage[borne] = ''
+    qs, saisies = grille.rechercher(r, request, qs)
     # Ramené au centime : SQLite additionne en flottants.
     totaux = [(libelle_colonne(r.modele, c), Decimal(qs.aggregate(t=models.Sum(c))['t'] or 0).quantize(Decimal('0.01')))
               for c in r.totaux]
+    qs, tri = grille.trier(r, request, qs)
     if not qs.ordered:
         qs = qs.order_by('pk')
     pagination = Paginator(joindre(qs, r.colonnes), 50).get_page(request.GET.get('page'))
-    params = request.GET.copy()
-    params.pop('page', None)
+    colonnes = grille.colonnes(r, request, filtres, tri, saisies)
+    filtre_actif = bool((q and r.recherche) or saisies or (plage and (plage['du'] or plage['au']))
+                        or any(f['valeur'] or f['invalide'] for f in filtres))
     return render(request, 'liste.html', {
-        'r': r, 'page_obj': pagination, 'q': q, 'filtres': filtres, 'params': params.urlencode(), 'plage': plage,
-        'totaux': totaux,
-        'entetes': [libelle_colonne(r.modele, c) for c in r.colonnes],
+        'r': r, 'page_obj': pagination, 'q': q, 'filtres': filtres, 'plage': plage, 'totaux': totaux,
+        'hors_colonnes': [f for f in filtres if not f['colonne']],
+        'colonnes': colonnes, 'entetes': [c['libelle'] for c in colonnes],
+        'tri': tri, 'vue': 'grille', 'requete': grille.requete(request).urlencode(), 'filtre_actif': filtre_actif,
+        'url_sans_filtre': r.url() + (f'?tri={tri}' if tri else ''),
         'peut_creer': r.creation and r.champs and r.peut_agir(request.user)})
 
 

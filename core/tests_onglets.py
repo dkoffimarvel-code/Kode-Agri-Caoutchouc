@@ -77,6 +77,22 @@ class Suivi(Onglets):
         self.assertContains(accueil, f'<a href="/e/souches/{self.souche.pk}/">Souches de numérotation</a>')
         self.assertContains(accueil, '<div class="onglet" data-cle="e:souches" title="Souches de numérotation">')
 
+    def test_la_liste_cherchee_ne_retient_que_les_champs_remplis(self):
+        """Le formulaire de la grille envoie tous ses champs, même vides : l'onglet garde la recherche, pas le reste."""
+        self.client.get('/e/souches/?q=&c_code=&c_libelle=fact&c_prefixe=&c_annee=&c_longueur=&c_prochain=%20&c_raz='
+                        '&c_active=&tri=-code&page=')
+        self.assertEqual([(o['url'], o['liste']) for o in self.onglets()],
+                         [('/e/souches/?c_libelle=fact&tri=-code', 'c_libelle=fact&tri=-code')])
+        self.client.get('/e/souches/?q=&c_libelle=&tri=')
+        self.assertEqual([(o['url'], o['liste']) for o in self.onglets()], [('/e/souches/', '')])
+        self.assertEqual(onglets.remplis(self.requete(chemin='/?a=&b=1&b=&b=2&c=%20&d=x%20y').GET).urlencode(),
+                         'b=1&b=2&d=x+y')
+
+    def test_une_page_garde_ses_parametres_vides(self):
+        """Hors d'une liste, un paramètre vide peut vouloir dire autre chose qu'un paramètre absent : il reste."""
+        self.client.get('/compta/balance/?du=&au=')
+        self.assertEqual([o['url'] for o in self.onglets()], ['/compta/balance/?du=&au='])
+
     def test_la_saisie_et_la_modification_restent_dans_l_onglet(self):
         for adresse in ('/e/souches/nouveau/', f'/e/souches/{self.souche.pk}/modifier/'):
             self.assertEqual(self.client.get(adresse).status_code, 200, adresse)

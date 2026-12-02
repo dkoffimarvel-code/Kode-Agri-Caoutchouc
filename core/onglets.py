@@ -11,6 +11,7 @@ ou d'une autre forme est ignoré : on repart sans onglet.
 """
 from django.conf import settings
 from django.core import signing
+from django.http import QueryDict
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 
@@ -109,6 +110,15 @@ def _ecran(request, titre_page):
     return f'p:{nom}', (du_menu or ' '.join(titre_page.split()) or nom)[:MAX_TITRE]
 
 
+def remplis(parametres):
+    """Les paramètres qui portent une valeur : un formulaire de recherche envoie tous ses champs, même vides."""
+    garde = QueryDict(mutable=True)
+    for nom, valeurs in parametres.lists():
+        if any(valeur.strip() for valeur in valeurs):
+            garde.setlist(nom, [valeur for valeur in valeurs if valeur.strip()])
+    return garde
+
+
 def suivre(request, titre_page=''):
     """Note l'écran de la page en cours parmi les onglets ; rend (les onglets, la clé de l'onglet courant ou None)."""
     ouverts = lire(request)
@@ -116,6 +126,9 @@ def suivre(request, titre_page=''):
     if cle is None:
         return ouverts, None
     adresse = request.get_full_path()
+    if request.resolver_match.url_name == 'liste':             # la grille envoie tous ses champs : seuls les remplis
+        recherche = remplis(request.GET).urlencode()
+        adresse = adresse.partition('?')[0] + (f'?{recherche}' if recherche else '')
     chemin, _, recherche = adresse.partition('?')
     if len(adresse) > MAX_ADRESSE:
         adresse, recherche = chemin, ''

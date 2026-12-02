@@ -176,6 +176,39 @@ table.serre td:first-child,table.serre th:first-child{position:sticky;left:0;z-i
 .tableau table.serre th:first-child{background:var(--creux)}
 table.serre tr.total td:first-child,table.serre tr.groupe td:first-child{background:#eef1f5}
 
+/* La liste d'un écran : barre d'outils collée sous les onglets, grille serrée, recherche sous les en-têtes, pied.
+   Le titre de l'écran est celui de son onglet : il ne se répète pas à l'écran, il revient à l'impression */
+.barre-outils{position:sticky;top:calc(var(--haut) + var(--onglets));z-index:5;display:flex;flex-wrap:wrap;
+  align-items:center;gap:8px;margin:-18px -24px 14px;padding:8px 24px;background:var(--fond);
+  border-bottom:1px solid var(--trait)}
+.barre-outils h1{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);
+  white-space:nowrap}
+.barre-outils input[type=search]{flex:0 1 280px;min-width:140px}
+.barre-outils .position{display:flex;align-items:center;gap:6px;margin-left:auto;color:var(--doux);font-size:14px;
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+.barre-outils .position span:first-child{margin-right:4px}
+table.grille{width:max-content;min-width:100%;max-width:max(100%,calc(var(--colonnes,8)*6.6rem))}
+table.grille th{padding:6px 8px;white-space:normal;vertical-align:bottom}
+table.grille thead tr:first-child th{border-bottom:0}
+table.grille th a{display:block;margin:-6px -8px;padding:6px 8px;color:inherit}
+table.grille th a:hover{color:var(--encre);text-decoration:none}
+table.grille th[aria-sort]{color:var(--encre)}
+table.grille th[aria-sort] a{position:relative;padding-right:22px}
+table.grille th[aria-sort] a::after{content:"";position:absolute;right:8px;bottom:13px;
+  border-left:4px solid transparent;border-right:4px solid transparent;border-bottom:5px solid currentColor}
+table.grille th[aria-sort=descending] a::after{border-bottom:0;border-top:5px solid currentColor}
+table.grille td{padding:5px 8px}
+table.grille td:first-child{white-space:nowrap}
+table.grille tbody tr:hover td{background:var(--creux)}
+tr.recherche td{padding:0 5px 6px;background:var(--creux);border-bottom:1px solid var(--trait-2)}
+tr.recherche input,tr.recherche select{width:0;min-width:max(100%,60px);min-height:28px;padding:2px 7px;
+  font-size:13.5px}
+tr.recherche select{min-width:max(100%,70px)}
+tr.recherche input[type=date]{min-width:max(100%,120px)}
+input.invalide,select.invalide{border-color:var(--ko);background:var(--ko-f)}
+.pied{display:flex;flex-wrap:wrap;gap:4px 22px;padding:9px 2px 0;color:var(--doux);font-size:14px}
+.pied b{color:var(--encre);font-variant-numeric:tabular-nums}
+
 /* Pastilles de statut */
 .badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:13px;font-weight:600;white-space:nowrap;
   background:var(--neutre-f);color:#465163}
@@ -255,6 +288,7 @@ nav.menu{position:static;width:auto;height:auto;border-right:0;border-bottom:1px
 nav.onglets a.accueil{padding:0 13px}
 nav.onglets a.accueil span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .onglet{min-width:116px}
+.barre-outils{position:static;margin:-14px -14px 12px;padding:8px 14px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 /* À l'impression d'une page de l'ERP, le cadre disparaît */
@@ -264,4 +298,8 @@ nav.onglets a.accueil span{position:absolute;width:1px;height:1px;overflow:hidde
 body{background:#fff}
 main,.page{padding:0}
 .tableau{overflow:visible}
+.barre-outils{position:static;margin:0 0 8px;padding:0;border:0;background:none}
+.barre-outils h1{position:static;width:auto;height:auto;clip-path:none}
+.barre-outils>:not(h1),.filtres,tr.recherche{display:none}
+table.grille{width:100%;max-width:100%}
 }
