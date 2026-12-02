@@ -73,6 +73,17 @@ class Contrats(TestCase):
             if statut == 'SIGNE':
                 clore_contrat(c, self.log)
 
+    def test_seul_un_contrat_signe_se_clot(self):
+        c = self.contrat(self.j, self.jours(364), VOYAGE_SIMPLE=140000)
+        for statut in ('BROUILLON', 'CLOS'):
+            with self.assertRaisesMessage(ErreurMetier, 'Seul un contrat signé se clôt.'):
+                clore_contrat(c, self.log)
+            c.refresh_from_db()
+            self.assertEqual(c.statut, statut)
+            if statut == 'BROUILLON':
+                signer_contrat(c, self.dg)
+                clore_contrat(c, self.log)
+
     def test_sans_tarif_pas_de_signature(self):
         with self.assertRaisesMessage(ErreurMetier, 'Saisissez au moins un tarif'):
             signer_contrat(self.contrat(self.j, self.jours(30)), self.dg)
