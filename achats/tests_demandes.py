@@ -62,6 +62,14 @@ class FournisseurDeDemande(Base):
                                                 'taux_change': '1', 'delai_jours': '0'})
         self.assertFalse(Offre.objects.filter(fournisseur=generique).exists())
 
+    def test_le_generique_n_est_pas_propose_a_la_facturation_des_receptions(self):
+        """Sans commande, le générique n'a rien à facturer : la page des réceptions à facturer ne le propose pas."""
+        from core.ecrans import COMPTA
+        self.client.force_login(utilisateur('comptable', COMPTA))
+        fournisseurs = self.client.get('/compta/a-facturer/').context['fournisseurs']
+        self.assertNotIn(fournisseur_generique(), fournisseurs)
+        self.assertIn(self.cfao, fournisseurs)
+
     def test_demande_avec_vrai_fournisseur_prepare_son_offre(self):
         da = self.demande(fournisseur=self.cfao)
         s.soumettre_demande(da)
