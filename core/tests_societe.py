@@ -11,7 +11,7 @@ from decimal import Decimal as D
 from django.contrib.auth.models import Group, User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
-from django.test import SimpleTestCase, TestCase
+from django.test import TestCase
 
 from compta import services as cs
 from compta.models import FactureClient, LigneFactureClient
@@ -29,7 +29,7 @@ def utilisateur(nom, *roles):
     return u
 
 
-class Lettres(SimpleTestCase):
+class Lettres(TestCase):
     def test_nombres_selon_l_usage(self):
         cas = {0: 'zéro', 1: 'un', 16: 'seize', 17: 'dix-sept', 19: 'dix-neuf', 20: 'vingt', 21: 'vingt et un', 22: 'vingt-deux', 31: 'trente et un',
                70: 'soixante-dix', 71: 'soixante et onze', 72: 'soixante-douze', 77: 'soixante-dix-sept',
@@ -48,7 +48,7 @@ class Lettres(SimpleTestCase):
         self.assertEqual(en_lettres(D('1000000'), 'EUR'), 'un million d\'euros')
         self.assertEqual(en_lettres(D('1'), 'XOF'), 'un franc CFA')
         self.assertEqual(en_lettres(D('12500.50'), 'EUR'), 'douze mille cinq cents euros et cinquante centimes')
-        self.assertEqual(en_lettres(D('2.01'), 'USD'), 'deux dollars US et un centime')
+        self.assertEqual(en_lettres(D('2.01'), 'USD'), 'deux dollars US et un cent')
         self.assertEqual(en_lettres(D('-3'), 'XOF'), 'trois francs CFA')
 
 
@@ -98,7 +98,7 @@ class Identite(TestCase):
     def test_les_mentions_de_pied_se_composent_de_l_identite(self):
         s = remplir_identite()
         mentions = s.mentions()
-        for attendu in ('Kode Agri Caoutchouc', 'SA au capital de 500 000 000 FCFA', 'RCCM CI-ABJ-2015-B-12345',
+        for attendu in ('Kode Agri Caoutchouc', 'SA au capital de 500\u202f000\u202f000 FCFA', 'RCCM CI-ABJ-2015-B-12345',
                         'NCC 1512345A', 'Abidjan'):
             self.assertIn(attendu, mentions)
         s.pied_de_page = 'Mentions libres'

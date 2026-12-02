@@ -11,8 +11,6 @@ from decimal import Decimal
 UNITES = ['zéro', 'un', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf', 'dix', 'onze', 'douze', 'treize',
           'quatorze', 'quinze', 'seize']
 DIZAINES = {2: 'vingt', 3: 'trente', 4: 'quarante', 5: 'cinquante', 6: 'soixante', 8: 'quatre-vingt'}
-DEVISES = {'XOF': ('franc CFA', 'francs CFA'), 'EUR': ('euro', 'euros'), 'USD': ('dollar US', 'dollars US'),
-           'GBP': ('livre sterling', 'livres sterling')}
 
 
 def _moins_de_cent(n, final):
@@ -62,18 +60,26 @@ def nombre_en_lettres(n):
     return ' '.join(parties)
 
 
-def en_lettres(montant, devise='XOF'):
-    """Un montant en toutes lettres avec son unité monétaire, et ses centimes s'il y en a."""
-    montant = abs(Decimal(montant)).quantize(Decimal('0.01'))
+def en_lettres(montant, devise=None):
+    """Un montant en toutes lettres avec son unité monétaire, et sa sous-unité s'il y en a. La devise (la devise de tenue
+    par défaut, sinon un code ou un Devise) fournit ses noms et ses décimales : le montant y est arrondi, et une devise
+    sans décimales n'écrit jamais de sous-unité."""
+    from .models import Devise, arrondi, devise_societe
+    if devise is None:
+        d = devise_societe()
+    elif isinstance(devise, Devise):
+        d = devise
+    else:
+        d = Devise.objects.filter(code=devise).first() or Devise(code=devise, libelle=devise, symbole=devise, decimales=2,
+                                                                    unite=devise, unites=devise)
+    montant = abs(arrondi(montant, d))
     entier = int(montant)
-    centimes = int((montant - entier) * 100)
-    singulier, pluriel = DEVISES.get(devise, (devise, devise))
-    unite = singulier if entier <= 1 else pluriel
-    if entier >= 10 ** 6 and entier % 10 ** 6 == 0:          # deux millions de francs, un million d'euros
-        texte = nombre_en_lettres(entier) + (" d'" if unite[0] in 'aeiouyéèêh' else ' de ') + unite
-        texte = texte.replace(" d' ", " d'")
+    sous = int((montant - entier) * 10 ** d.decimales)
+    unite = d.unite if entier <= 1 else d.unites
+    if entier >= 10 ** 6 and entier % 10 ** 6 == 0:          # deux millions de francs CFA, un million d'euros
+        texte = nombre_en_lettres(entier) + (f" d'{unite}" if d.apres_million == "d'" else f' de {unite}')
     else:
         texte = f'{nombre_en_lettres(entier)} {unite}'
-    if centimes:
-        texte += f' et {nombre_en_lettres(centimes)} centime' + ('s' if centimes > 1 else '')
+    if sous:
+        texte += f' et {nombre_en_lettres(sous)} ' + ((d.sous_unite or 'centime') if sous == 1 else (d.sous_unites or 'centimes'))
     return texte
