@@ -113,8 +113,8 @@ class DepenseFrais(models.Model):
     tva = models.DecimalField('TVA récupérable', max_digits=14, decimal_places=2, null=True, blank=True,
                               help_text='Vide : calculée au taux de TVA sur les achats quand la catégorie la rend '
                                         'récupérable. Sinon, le montant lu sur le justificatif.')
-    justificatif = models.CharField('Justificatif', max_length=60, blank=True,
-                                    help_text='N° du reçu, du ticket ou de la facture joint à la note.')
+    justificatif = models.CharField('N° du justificatif', max_length=60, blank=True,
+                                    help_text='N° du reçu, du ticket ou de la facture.')
     centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
                                     limit_choices_to=IMPUTABLES, verbose_name='Compte analytique',
                                     help_text='Vide : celui de la note.')

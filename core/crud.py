@@ -53,8 +53,9 @@ def _lier(action, obj):
 class Lignes:
     """Tableau de lignes liées affiché sur la fiche, avec ajout / modification / suppression éventuels."""
     def __init__(self, titre, attr, colonnes, champs=None, editable=None, supprimable=True, actions=(), ajout=True,
-                 prefetch=(), limite=None):
+                 prefetch=(), limite=None, pieces=False):
         self.titre, self.attr, self.colonnes, self.champs = titre, attr, colonnes, champs
+        self.pieces = pieces         # chaque ligne reçoit ses justificatifs : fichier au formulaire, liens au tableau
         self.editable = editable or (lambda obj: True)
         # ajout et supprimable : booléen ou fonction(objet de la fiche)
         self.supprimable, self.actions, self.ajout = supprimable, actions, ajout
@@ -386,6 +387,54 @@ def fabrique(modele, champs):
     return forms.modelform_factory(modele, fields=champs, formfield_callback=_champ_formulaire)
 
 
+def controle_fichier(fichier):
+    """Le motif du refus d'une pièce jointe (format, taille), ou '' si elle est acceptée."""
+    formats = [f.strip().lower() for f in param_texte('EXTENSIONS_PIECES').split(',')]
+    if fichier.name.rsplit('.', 1)[-1].lower() not in formats:
+        return 'Format non accepté. Formats autorisés : ' + ', '.join(formats) + '.'
+    if fichier.size > 15 * 1024 * 1024:
+        return 'Fichier trop volumineux (15 Mo au plus).'
+    return ''
+
+
+def _valider_fichier(fichier):
+    if motif := controle_fichier(fichier):
+        raise ValidationError(motif)
+
+
+def formulaire_de_ligne(l, modele, *args, **kwargs):
+    """Le formulaire d'une ligne du tableau `l` ; avec ses pièces, un fichier « Justificatif » facultatif."""
+    form = fabrique(modele, l.champs)(*args, **kwargs)
+    if l.pieces:
+        form.fields['piece'] = forms.FileField(label='Justificatif', required=False, validators=[_valider_fichier])
+    return form
+
+
+def joindre_a_la_ligne(request, fiche, ligne, fichier):
+    """Le fichier envoyé avec la ligne devient sa pièce jointe ; l'historique de la fiche le note."""
+    if not fichier:
+        return
+    PieceJointe.objects.create(objet_type=ligne._meta.label, objet_id=ligne.pk, fichier=fichier, auteur=request.user,
+                               libelle=fichier.name, type_piece='AUTRE')
+    journaliser(request.user, fiche, 'Pièce jointe ajoutée', f'{fichier.name} — {ligne}')
+
+
+def fiche_de_piece(piece):
+    """(écran, pk de la fiche) dont dépend une pièce jointe : la fiche elle-même, ou la fiche d'une ligne à justificatifs."""
+    for r in REGISTRE.values():
+        if r.pieces and r.modele._meta.label == piece.objet_type:
+            return r, piece.objet_id
+    for r in REGISTRE.values():
+        for l in r.lignes:
+            if not l.pieces:
+                continue
+            rel = r.modele._meta.get_field(l.attr)
+            if rel.related_model._meta.label == piece.objet_type:
+                fiche = rel.related_model.objects.filter(pk=piece.objet_id).values_list(rel.field.attname, flat=True).first()
+                return (r, fiche) if fiche is not None else None
+    return None
+
+
 def cloisonner(form, user):
     """Filtrage à la saisie : seuls les tiers et centres de coûts visibles par l'utilisateur sont proposés.
 
@@ -527,15 +576,23 @@ def detail(request, slug, pk):
         editable = peut and l.editable(obj) and l.champs and r.lignes_modifiables(l, obj, request.user)
         formulaire = None
         if editable and l.peut_ajouter(obj):
-            formulaire = cloisonner(fabrique(getattr(obj, l.attr).model, l.champs)(prefix=l.attr), request.user)
+            formulaire = cloisonner(formulaire_de_ligne(l, getattr(obj, l.attr).model, prefix=l.attr), request.user)
             r.formulaire_ligne(l, formulaire, request, obj)
         objets = joindre(getattr(obj, l.attr).all(), l.colonnes, l.prefetch)
+        affiches = list(objets[:l.limite] if l.limite else objets)
+        pieces = None
+        if l.pieces:                                  # les justificatifs des lignes affichées, en une requête
+            pieces = {}
+            for p in PieceJointe.objects.filter(objet_type=getattr(obj, l.attr).model._meta.label,
+                                                objet_id__in=[o.pk for o in affiches]).order_by('date', 'id'):
+                pieces.setdefault(p.objet_id, []).append(p)
         tableaux.append({
             'l': l, 'entetes': [libelle_colonne(getattr(obj, l.attr).model, c) for c in l.colonnes],
             'objets': [(o, [a for a in l.actions if a_role(request.user, a.roles if a.roles is not None else r.roles)
                             and (a.visible is None or a.visible(o))])
-                        for o in (objets[:l.limite] if l.limite else objets)],
-            'editable': editable, 'supprimable': bool(editable) and l.peut_supprimer(obj), 'form': formulaire})
+                        for o in affiches],
+            'editable': editable, 'supprimable': bool(editable) and l.peut_supprimer(obj), 'form': formulaire,
+            'pieces': pieces})
     actions = [_lier(a, obj) for a in r.actions if a_role(request.user, a.roles if a.roles is not None else r.roles)
                and (a.visible is None or a.visible(obj)) and r.autorise(a, obj, request.user)]
     ctx = {'r': r, 'objet': obj, 'tableaux': tableaux, 'actions': actions, 'liens': r.liens(obj),
@@ -617,12 +674,13 @@ def ligne_ajouter(request, slug, pk, attr):
         raise PermissionDenied('On n\'ajoute pas de ligne ici.')
     if request.method == 'POST':
         instance = gestionnaire.model(**{gestionnaire.field.name: obj})
-        form = fabrique(gestionnaire.model, l.champs)(request.POST, instance=instance, prefix=attr)
+        form = formulaire_de_ligne(l, gestionnaire.model, request.POST, request.FILES, instance=instance, prefix=attr)
         r.formulaire_ligne(l, form, request, obj)
         if form.is_valid():
             try:
                 form.instance.validate_unique()       # unicité avec la fiche, que le formulaire ne porte pas
-                form.save()
+                ligne = form.save()
+                joindre_a_la_ligne(request, obj, ligne, form.cleaned_data.get('piece'))
                 messages.success(request, 'Ligne ajoutée.')
             except ValidationError as e:
                 _erreurs(request, e)
@@ -637,7 +695,7 @@ def ligne_ajouter(request, slug, pk, attr):
 def ligne_modifier(request, slug, pk, attr, ligne_pk):
     r, obj, l, gestionnaire = _ligne(request, slug, pk, attr)
     ligne = get_object_or_404(gestionnaire, pk=ligne_pk)
-    form = fabrique(gestionnaire.model, l.champs)(request.POST or None, instance=ligne)
+    form = formulaire_de_ligne(l, gestionnaire.model, request.POST or None, request.FILES or None, instance=ligne)
     r.formulaire_ligne(l, form, request, obj)
     if request.method == 'POST' and form.is_valid():
         try:
@@ -646,6 +704,7 @@ def ligne_modifier(request, slug, pk, attr, ligne_pk):
             form.add_error(None, e.messages)
         else:
             form.save()
+            joindre_a_la_ligne(request, obj, ligne, form.cleaned_data.get('piece'))
             messages.success(request, 'Ligne modifiée.')
             return redirect(r.url(obj))
     return render(request, 'formulaire.html', {'r': r, 'form': form, 'objet': obj, 'retour': r.url(obj),
@@ -657,7 +716,10 @@ def ligne_supprimer(request, slug, pk, attr, ligne_pk):
     r, obj, l, gestionnaire = _ligne(request, slug, pk, attr)
     if request.method == 'POST' and l.peut_supprimer(obj):
         try:
-            get_object_or_404(gestionnaire, pk=ligne_pk).delete()
+            ligne = get_object_or_404(gestionnaire, pk=ligne_pk)
+            pieces = PieceJointe.de(ligne) if l.pieces else PieceJointe.objects.none()
+            ligne.delete()
+            pieces.delete()                           # ses justificatifs partent avec elle
         except ProtectedError:
             messages.error(request, 'Suppression impossible : cette ligne est utilisée ailleurs.')
     return redirect(r.url(obj))
@@ -683,13 +745,10 @@ def piece_ajouter(request, slug, pk):
     fichier = request.FILES.get('fichier')
     if request.method != 'POST' or not r.pieces:
         raise Http404
-    formats = [f.strip().lower() for f in param_texte('EXTENSIONS_PIECES').split(',')]
     if not fichier:
         messages.error(request, 'Choisissez un fichier.')
-    elif fichier.name.rsplit('.', 1)[-1].lower() not in formats:
-        messages.error(request, 'Format non accepté. Formats autorisés : ' + ', '.join(formats) + '.')
-    elif fichier.size > 15 * 1024 * 1024:
-        messages.error(request, 'Fichier trop volumineux (15 Mo au plus).')
+    elif motif := controle_fichier(fichier):
+        messages.error(request, motif)
     else:
         PieceJointe.objects.create(objet_type=obj._meta.label, objet_id=obj.pk, fichier=fichier, auteur=request.user,
                                    libelle=request.POST.get('libelle') or fichier.name,
@@ -703,8 +762,8 @@ def piece_ajouter(request, slug, pk):
 def piece_telecharger(request, pk):
     from django.http import FileResponse
     piece = get_object_or_404(PieceJointe, pk=pk)
-    r = next((r for r in REGISTRE.values() if r.pieces and r.modele._meta.label == piece.objet_type), None)
-    if not r or not r.peut_voir(request.user) or not r.queryset(request).filter(pk=piece.objet_id).exists():
+    r, fiche = fiche_de_piece(piece) or (None, None)
+    if not r or not r.peut_voir(request.user) or not r.queryset(request).filter(pk=fiche).exists():
         raise PermissionDenied('Vous n\'avez pas accès au document de cette pièce.')
     return FileResponse(piece.fichier.open('rb'), as_attachment=True, filename=piece.fichier.name.rsplit('/', 1)[-1])
 

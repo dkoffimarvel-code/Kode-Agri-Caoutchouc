@@ -10,9 +10,9 @@ from core.ecrans import CDG, COMPTA
 from core.hierarchie import approbateurs, approuve_pour, fiche, gestionnaire, hierarchie, perimetre  # noqa: F401
 from core.models import (ZERO, Campagne, CentreCout, EcritureAnalytique, ErreurMetier, PieceJointe, ZoneCollecte,
                          code_devise_societe, compte_regle, corriger_imputation, date_saisie, ecrire, journal_regle,
-                         journaliser, lettrer, montant_affiche, mouvement_tresorerie, param)
+                         journaliser, lettrer, montant_affiche, mouvement_tresorerie, param, param_texte)
 from core.models import comptabiliser as ecrire_selon_regle
-from .models import CategorieFrais, NoteFrais, position_locale
+from .models import CategorieFrais, DepenseFrais, NoteFrais, position_locale
 
 SUIVIES = ('APPROUVEE', 'COMPTABILISEE', 'REMBOURSEE')       # ce que la comptabilité traite
 
@@ -85,9 +85,17 @@ def soumettre(note, user=None, data=None):
             depense.full_clean()
         except ValidationError as e:
             raise ErreurMetier(f'{depense.libelle} : ' + ' '.join(e.messages))
+    # Les justificatifs se joignent à la note ou à chacune de ses dépenses (§ 5.6.2).
+    des_depenses = list(PieceJointe.objects.filter(objet_type=DepenseFrais._meta.label, objet_id__in=[d.pk for d in depenses])
+                        .values_list('objet_id', flat=True))
+    justifiees = set(des_depenses)
     exigees = int(param('NDF_PIECES_OBLIGATOIRES'))
-    _exiger(PieceJointe.de(note).count() >= exigees,
-            f'Joignez au moins {exigees} justificatif(s) à la note avant de la soumettre.')
+    _exiger(PieceJointe.de(note).count() + len(des_depenses) >= exigees,
+            f'Joignez au moins {exigees} justificatif(s) à la note ou à ses dépenses avant de la soumettre.')
+    if param_texte('NDF_JUSTIFICATIF_PAR_LIGNE').upper() == 'OUI':
+        sans = [f'« {d.libelle} »' for d in depenses if d.pk not in justifiees]
+        _exiger(not sans, 'Joignez le justificatif de chaque dépense avant de soumettre la note. Sans justificatif : '
+                          + ', '.join(sans) + '.')
     note.statut, note.motif_refus = 'SOUMISE', ''
     note.save()
     journaliser(user, note, 'Soumission', montant_affiche(note.total()))

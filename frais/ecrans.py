@@ -38,7 +38,7 @@ class Notes(Ressource):
          'charge', 'affectation'),
         champs=['date', 'categorie', 'libelle', 'devise', 'montant_devise', 'taux_change', 'tva', 'justificatif', 'centre_cout',
                 'zone', 'campagne'],
-        editable=lambda n: n.statut == 'BROUILLON',
+        editable=lambda n: n.statut == 'BROUILLON', pieces=True,
         actions=[
             Action('requalifier', 'Catégorie et TVA', s.requalifier_depense, lambda d: d.note.statut == 'APPROUVEE',
                    roles=COMPTABLES, champs=[('categorie', 'Catégorie', _choix(CategorieFrais, actif=True), False),
