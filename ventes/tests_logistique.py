@@ -9,14 +9,17 @@ from django.urls import reverse
 from django.utils import timezone
 
 from achats.avenants import preparer_avenant
-from achats.models import CommandeAchat, DossierImport
+from achats.models import CommandeAchat, DossierImport, LigneCommande
 from achats.services import soumettre_commande, valider_commande
 from compta.services import a_facturer
 from core.ecrans import DG, LOG
 from core.models import EcritureAnalytique, ErreurMetier, LigneEcriture, Parametre, Tiers, vider_cache_parametres
+from production.models import Colis
+from ventes import services as vs
 from ventes.contrats import clore_contrat, signer_contrat, tarif
 from ventes.frais import Frais, commander_frais
-from ventes.models import ContratLogistique, OrdreVoyage, SousContrat, TarifLogistique
+from ventes.models import (ChargeLogistique, ContratLogistique, Conteneur, EquivalentConteneur, FraisSupplementaire,
+                           OrdreVoyage, SousContrat, TarifLogistique)
 
 J = timezone.localdate()
 
@@ -100,6 +103,20 @@ class Demo(TestCase):
         self.sc, self.voyage = SousContrat.objects.get(), OrdreVoyage.objects.get()
         self.transporteur, self.transitaire = self.voyage.transporteur, self.sc.transitaire
         self.dg, self.achats, self.logistique = (User.objects.get(username=n) for n in ('dg', 'achats', 'logistique'))
+
+    def au_terre_plein(self):
+        """Le conteneur de démonstration, empoté et libéré, sort de l'usine et entre ce jour au terre-plein."""
+        eq, conteneur = EquivalentConteneur.objects.get(sous_contrat=self.sc), self.sc.conteneurs.get()
+        vs.envoyer_liberation(eq)
+        vs.liberer_tout(eq)
+        eq.refresh_from_db()
+        eq.conteneur = conteneur
+        eq.save()
+        vs.apres_enregistrement_equivalent(eq)
+        vs.valider_expedition(eq, data={'date': str(self.j)})
+        conteneur.refresh_from_db()
+        vs.receptionner_terre_plein(conteneur, data={'date': str(self.j)})
+        self.voyage.refresh_from_db()
 
 
 class CommandesDAppel(Demo):
@@ -188,3 +205,73 @@ class CommandesDAppel(Demo):
     def test_un_transitaire_se_commande(self):
         self.client.force_login(self.achats)
         self.assertContains(self.client.get(reverse('creer', args=['commandes-achat'])), self.transitaire.nom)
+
+
+class Evenements(Demo):
+    """Clôture du voyage, transfert au port et départ du navire passent commande au prestataire (§ 5.5.1)."""
+
+    def test_cloture_du_voyage(self):
+        self.au_terre_plein()
+        self.voyage.frais_immobilisation, self.voyage.motif_immobilisation = 40000, 'Attente au parc armateur'
+        self.voyage.save()
+        message = vs.cloturer_voyage(self.voyage, self.logistique)
+        lignes = LigneCommande.objects.filter(commande__voyage=self.voyage)
+        self.assertEqual(sorted(lignes.values_list('article__code', 'commande__statut')),
+                         [('LOG-IMMOBILISATION', 'SOUMISE'), ('LOG-VOYAGE-SIMPLE', 'SOLDEE')])
+        self.assertEqual(lignes.get(article__code='LOG-IMMOBILISATION').precision, 'Attente au parc armateur')
+        self.assertIn('validée d\'office', message)
+        self.assertFalse(ChargeLogistique.objects.filter(voyage=self.voyage).exists())
+
+    def test_transfert_au_port(self):
+        self.au_terre_plein()
+        Conteneur.objects.filter(sous_contrat=self.sc).update(date_terre_plein=self.j - timedelta(days=13))
+        vs.transferer_port(self.sc, self.logistique, {'date': str(self.j)})
+        cmd = CommandeAchat.objects.get(sous_contrat=self.sc)
+        self.assertEqual(cmd.statut, 'SOLDEE')
+        self.assertEqual(sorted(cmd.lignes.values_list('article__code', 'quantite', 'prix_unitaire')),
+                         [('LOG-FRANCHISE', 1, 25000), ('LOG-HORS-FRANCHISE', 3, 5000), ('LOG-TRANSFERT-PORT', 1, 75000)])
+        self.assertTrue(all('MSCU4471203' in p for p in cmd.lignes.values_list('precision', flat=True)))
+        self.assertFalse(ChargeLogistique.objects.filter(sous_contrat=self.sc).exists())
+
+    def test_prestation_sans_tarif_a_completer(self):
+        TarifLogistique.objects.filter(prestation='HORS_FRANCHISE').delete()
+        self.au_terre_plein()
+        Conteneur.objects.filter(sous_contrat=self.sc).update(date_terre_plein=self.j - timedelta(days=13))
+        vs.transferer_port(self.sc, self.logistique, {'date': str(self.j)})
+        self.assertEqual(sorted(CommandeAchat.objects.filter(sous_contrat=self.sc).values_list('statut', flat=True)),
+                         ['BROUILLON', 'SOLDEE'])
+
+    def test_un_transfert_commande_chaque_transporteur(self):
+        """Un second conteneur, venu par un autre transporteur sans contrat, attend au terre-plein."""
+        self.au_terre_plein()
+        autre = Tiers.objects.create(type='TRANSITAIRE', nom='Transports Bamba')
+        v2 = OrdreVoyage.objects.create(usine=self.voyage.usine, transporteur=autre, vehicule='Camion 2', date=self.j,
+                                        date_chargement=self.j)
+        c2 = Conteneur.objects.create(voyage=v2, sous_contrat=self.sc, numero_serie='MSCU0000002')
+        Conteneur.objects.filter(pk=c2.pk).update(statut='TERRE_PLEIN', date_terre_plein=self.j)
+        EquivalentConteneur.objects.create(sous_contrat=self.sc, date=self.j, conteneur=c2)
+        vs.transferer_port(self.sc, self.logistique, {'date': str(self.j)})
+        self.assertEqual(dict(CommandeAchat.objects.filter(sous_contrat=self.sc).values_list('fournisseur__nom', 'statut')),
+                         {self.transporteur.nom: 'SOLDEE', 'Transports Bamba': 'BROUILLON'})
+
+    def test_depart_du_navire(self):
+        self.au_terre_plein()
+        vs.transferer_port(self.sc, self.logistique, {'date': str(self.j)})
+        FraisSupplementaire.objects.create(sous_contrat=self.sc, libelle='Scellés supplémentaires', montant=15000)
+        vs.expedier_sous_contrat(self.sc, self.logistique, {'date': str(self.j)})
+        transit = LigneCommande.objects.get(commande__fournisseur=self.transitaire, article__code='LOG-TRANSIT')
+        self.assertEqual((transit.quantite, transit.prix_unitaire, transit.commande.statut), (1, 120000, 'SOLDEE'))
+        sup = LigneCommande.objects.get(article__code='LOG-SUPPLEMENT')
+        self.assertEqual((sup.precision, sup.prix_unitaire, sup.commande.statut), ('Scellés supplémentaires', 15000, 'SOUMISE'))
+        self.assertFalse(ChargeLogistique.objects.filter(sous_contrat=self.sc).exists())
+
+    def test_expedition_sans_transitaire_refusee(self):
+        self.au_terre_plein()
+        vs.transferer_port(self.sc, self.logistique, {'date': str(self.j)})
+        SousContrat.objects.filter(pk=self.sc.pk).update(transitaire=None)
+        self.sc.refresh_from_db()
+        with self.assertRaisesMessage(ErreurMetier, 'Renseignez le transitaire'):
+            vs.expedier_sous_contrat(self.sc, self.logistique, {'date': str(self.j)})
+        self.sc.refresh_from_db()
+        self.assertEqual(self.sc.statut, 'VALIDE')
+        self.assertFalse(Colis.objects.filter(equivalent__sous_contrat=self.sc, expedie=True).exists())

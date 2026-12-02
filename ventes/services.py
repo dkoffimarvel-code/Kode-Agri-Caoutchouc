@@ -9,6 +9,7 @@ from core.models import (ZERO, Article, ErreurMetier, comptabiliser, date_saisie
                          stock)
 from production.models import EUDR_COLIS, Colis
 from production.services import _deplacer, ventilation_par_grade
+from .frais import Frais, commander_frais, resume
 from .models import (ChargeLogistique, Conteneur, DocumentLiasse, EquivalentConteneur, FactureVente, LigneSousContrat,
                      SousContrat, capacite_conteneur)
 
@@ -133,24 +134,24 @@ def receptionner_terre_plein(conteneur, user=None, data=None):
 
 @transaction.atomic
 def cloturer_voyage(voyage, user=None, data=None):
-    """RG-5.18 / RG-5.19 : la clôture crée la réception du voyage et celle des frais d'immobilisation."""
+    """RG-5.18 / RG-5.19 : la clôture commande au transporteur le voyage et, s'il y a lieu, l'immobilisation du camion."""
     if voyage.statut != 'A_CLOTURER':
         raise ErreurMetier('Le voyage n\'est clôturable que lorsque tous ses conteneurs sont empotés.')
     if voyage.frais_immobilisation and not voyage.motif_immobilisation:
         raise ErreurMetier('Le motif de l\'immobilisation du camion est obligatoire.')
-    d = timezone.localdate()
-    tarif = param('TARIF_VOYAGE_BITRAIN' if voyage.type_transport == 'BITRAIN' else 'TARIF_VOYAGE_SIMPLE')
-    _charge('VOYAGE', d, voyage.transporteur, f'Voyage {voyage.numero} ({voyage.get_type_transport_display()})', tarif,
-            voyage=voyage)
-    if voyage.frais_immobilisation:
-        _charge('IMMOBILISATION', d, voyage.transporteur, f'Immobilisation camion — {voyage.motif_immobilisation}',
-                voyage.frais_immobilisation, voyage=voyage)
+    frais = [Frais('VOYAGE_BITRAIN' if voyage.type_transport == 'BITRAIN' else 'VOYAGE_SIMPLE', 1,
+                   f'Voyage {voyage.numero} ({voyage.get_type_transport_display()})')]
+    if voyage.frais_immobilisation > 0:
+        frais.append(Frais('IMMOBILISATION', 1, voyage.motif_immobilisation, voyage.frais_immobilisation))
+    commandes = commander_frais(voyage.transporteur, timezone.localdate(), frais, voyage=voyage, user=user)
     voyage.statut = 'CLOTURE'
     voyage.save()
     journaliser(user, voyage, 'Clôture')
+    return f'Voyage {voyage.numero} clôturé. {resume(commandes)}'
 
 
 def _charge(type_, d, tiers, libelle, montant, sous_contrat=None, voyage=None):
+    """Réception de frais générée aux taux des paramètres généraux : ne sert plus qu'au DUS et à la parafiscalité."""
     montant = Decimal(montant).quantize(Decimal('1'))
     if montant <= 0:
         return None
@@ -287,13 +288,14 @@ def apres_enregistrement_equivalent(eq):
 
 @transaction.atomic
 def transferer_port(sc, user=None, data=None):
-    """RG-5.20 : transfert terre-plein → port des conteneurs présents, avec ses réceptions d'achat."""
+    """RG-5.20 : transfert terre-plein → port des conteneurs présents ; une commande de frais par transporteur."""
     d = _date(data)
-    conteneurs = list(sc.conteneurs.filter(statut='TERRE_PLEIN'))
+    conteneurs = list(sc.conteneurs.select_related('voyage__transporteur').filter(statut='TERRE_PLEIN'))
     if not conteneurs:
         raise ErreurMetier('Aucun conteneur de ce sous-contrat n\'est au terre-plein.')
     port = entrepot('PORT')
     franchise = int(param('FRANCHISE_JOURS'))
+    frais = {}                      # transporteur → frais de ses conteneurs
     for c in conteneurs:
         if d < c.date_terre_plein:
             raise ErreurMetier('La date d\'entrée au port précède l\'entrée au terre-plein.')
@@ -303,13 +305,16 @@ def transferer_port(sc, user=None, data=None):
                   f'Gate In conteneur {c.numero_serie}')
         c.statut, c.date_port = 'PORT', d
         c.save()
-        _charge('TRANSFERT_PORT', d, c.voyage.transporteur, f'Conteneur {c.numero_serie}', param('FORFAIT_TRANSFERT_PORT'), sc)
-        _charge('FRANCHISE', d, c.voyage.transporteur, f'Conteneur {c.numero_serie}', param('FORFAIT_FRANCHISE'), sc)
+        lignes = frais.setdefault(c.voyage.transporteur, [])
+        lignes += [Frais('TRANSFERT_PORT', 1, f'Conteneur {c.numero_serie}'), Frais('FRANCHISE', 1, f'Conteneur {c.numero_serie}')]
         depassement = (d - c.date_terre_plein).days - franchise
         if depassement > 0:
-            _charge('HORS_FRANCHISE', d, c.voyage.transporteur, f'Conteneur {c.numero_serie} — {depassement} jour(s)',
-                    depassement * param('STOCKAGE_HORS_FRANCHISE'), sc)
-    return f'{len(conteneurs)} conteneur(s) transféré(s) au port.'
+            lignes.append(Frais('HORS_FRANCHISE', depassement,
+                                f'Conteneur {c.numero_serie} — {depassement} jour(s) au-delà de la franchise'))
+    commandes = []
+    for transporteur, lignes in frais.items():
+        commandes += commander_frais(transporteur, d, lignes, sous_contrat=sc, user=user)
+    return f'{len(conteneurs)} conteneur(s) transféré(s) au port. {resume(commandes)}'
 
 
 def _declaration(sc):
@@ -339,9 +344,11 @@ def generer_parafiscalite(sc, user=None, data=None):
 
 @transaction.atomic
 def expedier_sous_contrat(sc, user=None, data=None):
-    """Départ du navire : sortie de stock, frais de transit (RG-5.21)."""
+    """Départ du navire : sortie de stock, commande des frais de transit au transitaire (RG-5.21)."""
     if sc.statut != 'VALIDE':
         raise ErreurMetier('Le sous-contrat doit être validé et non encore expédié.')
+    if not sc.transitaire_id:
+        raise ErreurMetier('Renseignez le transitaire du sous-contrat : il reçoit la commande des frais de transit.')
     conteneurs = list(sc.conteneurs.all())
     if not conteneurs:
         raise ErreurMetier('Aucun conteneur n\'est rattaché à ce sous-contrat.')
@@ -364,13 +371,13 @@ def expedier_sous_contrat(sc, user=None, data=None):
         c.save()
     comptabiliser('SORTIE_PF', d, f'Sortie de stock — {sc.numero}', cout, piece=sc.numero,
                   analytique_debit=ventilation_par_grade(sortis), analytique_credit=ventilation_par_grade(sortis, -1))
-    _charge('TRANSIT', d, sc.transitaire, f'Frais de transit {sc.numero} — {len(conteneurs)} conteneur(s)',
-            len(conteneurs) * param('FRAIS_TRANSIT_CONTENEUR'), sc)
-    for f in sc.frais.all():
-        _charge('SUPPLEMENT', d, sc.transitaire, f.libelle, f.montant, sc)
+    frais = [Frais('TRANSIT', len(conteneurs), f'{len(conteneurs)} conteneur(s)')]
+    frais += [Frais('SUPPLEMENT', 1, f.libelle, f.montant) for f in sc.frais.all() if f.montant > 0]
+    commandes = commander_frais(sc.transitaire, d, frais, sous_contrat=sc, user=user)
     sc.statut, sc.date_depart_bateau = 'EXPEDIE', d
     sc.save()
     journaliser(user, sc, 'Expédition', f'Embarqué le {d:%d/%m/%Y}')
+    return f'Sous-contrat {sc.numero} expédié le {d:%d/%m/%Y}. {resume(commandes)}'
 
 
 @transaction.atomic
