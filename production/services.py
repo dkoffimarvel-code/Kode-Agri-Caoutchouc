@@ -5,7 +5,7 @@ from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 
-from core.models import (ZERO, Article, ErreurMetier, MouvementStock, comptabiliser, comptabiliser_stock, date_saisie, entrepot,
+from core.models import (ZERO, Article, ErreurMetier, MouvementStock, comptabiliser_stock, date_saisie, entrepot,
                          journaliser, mode_inventaire, mouvement, param, prochain_numero, stock, verifier_periode)
 from .models import (MOTIFS, TESTS, Colis, ColisPanier, ControlePanier, HistoriqueSpec, OFMelange, OFProduction,
                      SeuilGrade, statut_defaut)
@@ -248,8 +248,8 @@ def sortir_colis(colis_libelles, d, piece, libelle):
         if colis.of.type == 'PRODUCTION':
             sortis.append((colis, valeur))
     cout = sum((v for _, v in sortis), ZERO)
-    comptabiliser('SORTIE_PF', d, libelle, cout, piece=piece, analytique_debit=ventilation_par_grade(sortis),
-                  analytique_credit=ventilation_par_grade(sortis, -1))
+    comptabiliser_stock('SORTIE_PF', mode_inventaire('PF'), d, libelle, cout, piece=piece,
+                        analytique_debit=ventilation_par_grade(sortis), analytique_credit=ventilation_par_grade(sortis, -1))
     return cout
 
 
@@ -442,16 +442,17 @@ def cloturer_of(of, user=None, data=None):
             c.cout_revient = part
             c.save()
         # Analytique : la production valorisée entre au centre de stock et en variation de stock, par grade.
-        valeurs = [(c, c.cout_revient) for c in colis]
-        comptabiliser('ENTREE_PF', d, f'Production valorisée — {of.numero}', total, piece=of.numero,
-                      analytique_debit=ventilation_par_grade(valeurs), analytique_credit=ventilation_par_grade(valeurs))
+        # En inventaire intermittent, les mêmes lignes analytiques sans écriture de stock (voir comptabiliser_stock).
+        valeurs, mode = [(c, c.cout_revient) for c in colis], mode_inventaire('PF')
+        comptabiliser_stock('ENTREE_PF', mode, d, f'Production valorisée — {of.numero}', total, piece=of.numero,
+                            analytique_debit=ventilation_par_grade(valeurs), analytique_credit=ventilation_par_grade(valeurs))
         # Colis sortis avant la clôture : ils ont quitté le stock à leur valeur de matière ; le complément de leur coût
         # complet en sort maintenant (0 kg : les kilos sont sortis à la vente).
         if complements:
-            comptabiliser('SORTIE_PF', d, f'Coût complet des colis déjà sortis — {of.numero}',
-                          sum((e for _, e in complements), ZERO), piece=of.numero,
-                          analytique_debit=ventilation_par_grade(complements, 0),
-                          analytique_credit=ventilation_par_grade(complements, 0))
+            comptabiliser_stock('SORTIE_PF', mode, d, f'Coût complet des colis déjà sortis — {of.numero}',
+                                sum((e for _, e in complements), ZERO), piece=of.numero,
+                                analytique_debit=ventilation_par_grade(complements, 0),
+                                analytique_credit=ventilation_par_grade(complements, 0))
     else:
         of.cout_matiere = sum((c.cout_revient for c in colis), ZERO)
 

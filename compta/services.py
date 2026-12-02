@@ -9,9 +9,9 @@ from django.db import transaction
 from django.db.models import Q, Sum
 from django.utils import timezone
 
-from core.models import (ZERO, CompteTresorerie, ErreurMetier, LigneEcriture, MouvementTresorerie, Tiers, axes_de,
-                         comptabiliser, compte_regle, ecrire, journal_regle, journaliser, lettrer, mouvement,
-                         mouvement_tresorerie, param)
+from core.models import (ZERO, CompteTresorerie, ErreurMetier, LigneEcriture, MouvementStock, MouvementTresorerie, Tiers,
+                         axes_de, comptabiliser, comptabiliser_stock, compte_regle, ecrire, journal_regle, journaliser,
+                         lettrer, mode_inventaire, mouvement, mouvement_tresorerie, param)
 from production.services import sortir_colis, ventilation_par_grade
 from .models import (CENT, Avoir, EcheancePlan, EcheanceTresorerie, FactureClient, FactureFournisseur, ImputationAvoir,
                      LigneAvoir, LigneFacture, LigneFactureClient, LigneReleve, PlanPeriodique, ReleveBancaire, fin_de_mois)
@@ -894,6 +894,11 @@ def _comptabiliser_avoir_local(a, f, lignes):
     client = f.client
     porteur = compte_porteur(f.numero, client, 'debit') or client.compte_tiers or compte_regle('FACTURE_CLIENT', 'debit')
     produits, retours = {}, []
+    # Mode du retour (M2-2) : en permanent, toujours le grand livre ; en intermittent, celui de la vente d'origine.
+    mode = mode_inventaire('PF')
+    if mode == 'INTERMITTENT':
+        vente = MouvementStock.objects.filter(reference=f.numero, colis__isnull=False, quantite__lt=0).first()
+        mode = vente.mode if vente else mode
     for l in lignes:
         lf = l.ligne_facture
         compte = lf.compte or compte_regle('FACTURE_CLIENT', 'credit')
@@ -904,7 +909,7 @@ def _comptabiliser_avoir_local(a, f, lignes):
             if a.nature in RETOURS:
                 valeur = _cout_vendu(f, colis)
                 mouvement(a.date, colis.article, colis.entrepot, colis.poids, valeur, a.numero, f'Retour client — {client.nom}',
-                          colis=colis)
+                          colis=colis, mode=mode)
                 colis.expedie = False
                 colis.save()
                 lf.retourne = True
@@ -924,8 +929,8 @@ def _comptabiliser_avoir_local(a, f, lignes):
            f.numero, 'FACTURE_CLIENT')
     if retours:
         cout = sum((v for _c, v in retours), ZERO)
-        comptabiliser('SORTIE_PF', a.date, f'Retour en stock — {a.numero}', -cout, piece=a.numero,
-                      analytique_debit=ventilation_par_grade(retours, -1), analytique_credit=ventilation_par_grade(retours))
+        comptabiliser_stock('SORTIE_PF', mode, a.date, f'Retour en stock — {a.numero}', -cout, piece=a.numero,
+                            analytique_debit=ventilation_par_grade(retours, -1), analytique_credit=ventilation_par_grade(retours))
 
 
 def _comptabiliser_avoir_export(a, f, lignes):

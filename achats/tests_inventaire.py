@@ -276,3 +276,33 @@ class ProduitsFinis(Base):
         e.of.refresh_from_db()
         # Un OF d'essai n'a pas d'entrée en stock : sa date vient de l'historique « Clôture », daté du jour du test.
         self.assertEqual((a.of.date_cloture, e.of.date_cloture), (jour(20), timezone.localdate()))
+
+
+class ProduitsFinisIntermittent(Base):
+    def test_cloture_et_ventes_sans_ecriture_generale(self):
+        self.regler('PF', 'INTERMITTENT')
+        a, b, c = colis_en_stock({}, {}, {})                 # 2 394 000 F de coût complet, 798 000 F par colis
+        self.vendre(a, jour(10))
+        prs.cloturer_of(a.of, data={'date': '2026-03-20'})
+        self.vendre(b, jour(25))
+        self.assertFalse(LigneEcriture.objects.filter(compte__numero__in=('361', '736')).exists())
+        self.assertEqual(self.analytique('activite', origine='ENTREE_PF'), {'': 2394000, 'STOCK_PF': -2394000})
+        # Sorties : a à sa matière (735 000), son complément (63 000), b au coût complet (798 000).
+        self.assertEqual(self.analytique('activite', origine='SORTIE_PF'), {'': -1596000, 'STOCK_PF': 1596000})
+        self.assertEqual(self.analytique('grade__code', centre_cout__code='STK-PF'), {'TSR10': 798000})   # c, en stock
+
+    def test_le_retour_suit_le_mode(self):
+        a, b = colis_en_stock({}, {})
+        prs.cloturer_of(a.of, data={'date': '2026-03-05'})
+        fa = self.vendre(a, jour(10))                         # permanent : grand livre
+        self.regler('PF', 'INTERMITTENT')
+        fb = self.vendre(b, jour(11))                         # intermittent : déversement
+        ra, rb = self.retourner(fa, jour(12)), self.retourner(fb, jour(13))
+        self.assertEqual(LigneEcriture.objects.get(ecriture__piece=ra.numero, compte__numero='361').debit, 798000)
+        self.assertFalse(LigneEcriture.objects.filter(ecriture__piece=rb.numero, compte__numero='361').exists())
+        self.assertEqual([MouvementStock.objects.get(reference=r.numero).mode for r in (ra, rb)],
+                         ['PERMANENT', 'INTERMITTENT'])
+        fb2 = self.vendre(b, jour(14))                        # encore en intermittent
+        self.regler('PF', 'PERMANENT')
+        rb2 = self.retourner(fb2, jour(15))                   # en permanent, le retour passe au grand livre
+        self.assertEqual(LigneEcriture.objects.get(ecriture__piece=rb2.numero, compte__numero='361').debit, 798000)
