@@ -151,6 +151,14 @@ class Budgets(Demo):
     def test_tracabilite_allegee(self):
         self.assertLess(self.requetes(f'/tracabilite/?q={Colis.objects.order_by("pk").first().numero_serie}'), 45)
 
+    def test_la_tracabilite_prechargee_trouve_le_lot_cherche(self):
+        """Le préchargement garde la recherche : le lot cherché, quelle que soit la casse, et rien pour un numéro inconnu."""
+        from planteurs.models import LotFDT
+        lot = LotFDT.objects.exclude(pk=LotFDT.objects.first().pk).order_by('-pk').first()
+        self.assertEqual(self.client.get(f'/tracabilite/?q={lot.numero.lower()}').context['lot'], lot)
+        inconnu = self.client.get('/tracabilite/?q=LOT-INCONNU-999').context
+        self.assertEqual((inconnu.get('lot'), inconnu.get('introuvable')), (None, True))
+
     def test_rendu_identique(self):
         import re
         from production.ecrans import LesColis
