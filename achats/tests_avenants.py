@@ -711,4 +711,7 @@ class Relecture(Base):
         # 40 % des frais restent sur la ligne ; coût complet : 4 × 100 USD × 605 + 40 000 F de frais.
         self.assertEqual(d.ventilation()[0][1:], (D('40.00'), 40000, 282000))
         self.client.force_login(self.acheteur)
-        self.assertContains(self.client.get(f'/e/dossiers-import/{d.pk}/'), 'la part des quantités annulées')
+        page = self.client.get(f'/e/dossiers-import/{d.pk}/')
+        self.assertContains(page, 'la part des quantités annulées')
+        self.assertEqual((page.context['part_ventilee'], page.context['frais_ventiles']), (D('40.00'), 40000))
+        self.assertContains(page, 'Total — 40 % des frais ventilés')
