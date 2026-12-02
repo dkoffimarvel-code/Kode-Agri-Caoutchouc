@@ -115,6 +115,17 @@ class Contrats(TestCase):
         clore_contrat(c, self.log)
         self.assertIsNone(tarif(self.kone, 'VOYAGE_SIMPLE', self.j))
 
+    def test_un_contrat_echu_ne_tarife_plus(self):
+        """Passé son terme, un contrat resté signé ne couvre plus rien ; le contrat qui lui succède prend le relais."""
+        c = self.contrat(self.j, self.jours(30), VOYAGE_SIMPLE=140000)
+        signer_contrat(c, self.dg)
+        self.assertEqual(tarif(self.kone, 'VOYAGE_SIMPLE', self.jours(30)), (c, 140000))     # le dernier jour compte
+        self.assertIsNone(tarif(self.kone, 'VOYAGE_SIMPLE', self.jours(31)))                 # le lendemain du terme
+        suivant = self.contrat(self.jours(40), self.jours(70), VOYAGE_SIMPLE=150000)
+        signer_contrat(suivant, self.dg)
+        self.assertIsNone(tarif(self.kone, 'VOYAGE_SIMPLE', self.jours(35)))                 # entre les deux contrats
+        self.assertEqual(tarif(self.kone, 'VOYAGE_SIMPLE', self.jours(40)), (suivant, 150000))
+
     def test_un_tarif_est_positif(self):
         with self.assertRaises(ValidationError):
             TarifLogistique(contrat=self.contrat(self.j, self.j), prestation='TRANSIT', prix_unitaire=0).full_clean()

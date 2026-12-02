@@ -63,6 +63,25 @@ class FournisseurDeDemande(Base):
                                                 'taux_change': '1', 'delai_jours': '0'})
         self.assertFalse(Offre.objects.filter(fournisseur=generique).exists())
 
+    def test_un_fournisseur_retire_n_est_plus_propose_a_la_demande(self):
+        retire = Tiers.objects.create(type='FRAIS_GENERAUX', nom='Fournisseur retiré', actif=False)
+        self.client.force_login(self.acheteur)
+        choix = self.client.get('/e/demandes-achat/nouveau/').context['form'].fields['fournisseur'].queryset
+        self.assertIn(self.cfao, choix)
+        self.assertNotIn(retire, choix)
+
+    def test_sans_generique_parametre_l_offre_et_la_commande_se_saisissent(self):
+        """Paramètre vidé : plus de fournisseur générique à écarter, les deux formulaires s'ouvrent quand même."""
+        Parametre.objects.filter(cle='FOURNISSEUR_DEMANDE_ACHAT').update(valeur='')
+        self.assertIsNone(fournisseur_generique())
+        self.client.force_login(self.acheteur)
+        for adresse in ('/e/offres/nouveau/', '/e/commandes-achat/nouveau/'):
+            try:
+                page = self.client.get(adresse)
+            except AttributeError as e:
+                self.fail(f'{adresse} : {e!r}')
+            self.assertIn(self.cfao, page.context['form'].fields['fournisseur'].queryset, adresse)
+
     def test_le_generique_n_est_pas_propose_a_la_facturation_des_receptions(self):
         """Sans commande, le générique n'a rien à facturer : la page des réceptions à facturer ne le propose pas."""
         from core.ecrans import COMPTA
