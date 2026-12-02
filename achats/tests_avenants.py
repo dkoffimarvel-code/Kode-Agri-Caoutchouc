@@ -280,6 +280,21 @@ class Annulation(Base):
         self.assertEqual(rec.valeur(), valeur)
         self.assertEqual(cmd.lignes.get(article=self.b).quantite, 0)
 
+    def test_l_annulation_du_reste_cloture_le_dossier_d_import(self):
+        """Une commande d'import annulée ou soldée par une demande approuvée clôture son dossier d'import : il ne se
+        valide plus et sort des dossiers en cours."""
+        from achats.models import DossierImport
+        etranger = Tiers.objects.get(nom='Rubber Machinery Sdn Bhd')
+        imp = CommandeAchat.objects.create(fournisseur=etranger, date=timezone.localdate(), entrepot=self.magasin,
+                                           devise='USD', taux_change=D('605'))
+        LigneCommande.objects.create(commande=imp, article=self.c, quantite=6, prix_unitaire=D('420'))
+        s.soumettre_commande(imp)
+        s.valider_commande(imp, self.direction)
+        av.demander_annulation(imp, self.acheteur, {'motif': 'Fournisseur en rupture'})
+        ap.approuver(imp.avenants.get(), self.direction)
+        self.assertEqual((CommandeAchat.objects.get(pk=imp.pk).statut, DossierImport.objects.get(commande=imp).statut),
+                         ('ANNULEE', 'CLOTURE'))
+
 
 class Ecrans(Base):
     def test_ecrans_avenant(self):
