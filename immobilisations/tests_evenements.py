@@ -1,15 +1,29 @@
 """Tests du lot 4 (module 3, § 5.3) : valeurs issues des événements d'une fiche et recalcul du plan, dépréciation,
 réévaluation, unités d'œuvre, plusieurs factures, inventaire physique, import du parc et annulations."""
-from datetime import date
+from datetime import date, timedelta
 
-from django.contrib.auth.models import User
+from django.contrib.auth.models import Group, User
+from django.core.management import call_command
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 
+from core.ecrans import CDG, COMPTA
+from core.models import Ecriture, EcritureAnalytique, ErreurMetier, Parametre, Tiers
 from immobilisations import services as s
-from immobilisations.models import Immobilisation, SortieImmobilisation
+from immobilisations.models import DepreciationImmobilisation, Immobilisation, SortieImmobilisation
 from immobilisations.tests import Base
+
+
+def utilisateur(nom, *roles):
+    u = User.objects.create_user(nom, f'{nom}@example.com', 'x')
+    u.groups.add(*Group.objects.filter(name__in=roles))
+    return u
+
+
+def lignes(ecriture):
+    return sorted((l.compte.numero, l.debit, l.credit) for l in ecriture.lignes.all())
 
 
 class Valeurs(Base):
@@ -77,3 +91,132 @@ class Valeurs(Base):
             self.en_service(designation=f'Presse {n}', valeur=6000000)
         s.comptabiliser_dotations(date(2026, 3, 1))
         self.assertEqual(requetes(), avant)
+
+
+class Depreciations(Base):
+    """§ 5.3.2 — dépréciation et reprise : écriture 6914 / 29x ou 29x / 7914, plan recalculé, sortie qui la solde."""
+
+    def depreciation(self, i, montant, jour='2026-03-31', sens='DOTATION'):
+        return DepreciationImmobilisation.objects.create(immobilisation=i, date=date.fromisoformat(jour), sens=sens,
+                                                         montant=montant, motif='Baisse de rendement')
+
+    def deprecie(self):
+        """Janvier à mars comptabilisés, puis 1 170 000 F de dépréciation au 31 mars : 90 000 F par mois dès avril."""
+        i = self.en_service()
+        s.comptabiliser_dotations(date(2026, 3, 1))
+        d = self.depreciation(i, 1170000)
+        s.valider_depreciation(d)
+        d.refresh_from_db()
+        return i, d
+
+    def test_dotation_6914_29x_avec_les_axes_et_plan_recalcule(self):
+        i, d = self.deprecie()
+        self.assertEqual(d.statut, 'VALIDEE')
+        self.assertEqual(lignes(d.ecriture), [('2941', 0, 1170000), ('6914', 1170000, 0)])
+        self.assertEqual((d.ecriture.journal.code, d.ecriture.piece, d.ecriture.date), ('OD', d.numero, date(2026, 3, 31)))
+        a = EcritureAnalytique.objects.get(ligne__ecriture=d.ecriture)
+        self.assertEqual((a.centre_cout.code, a.montant), ('PROD-U01', 1170000))
+        self.assertEqual((i.depreciation(), i.vnc()), (1170000, 10530000))
+        prevues = i.echeances.filter(statut='PREVUE').order_by('date')
+        self.assertEqual((prevues.count(), {e.montant for e in prevues}, prevues.first().date, prevues.last().date),
+                         (117, {90000}, date(2026, 4, 30), date(2035, 12, 31)))
+        self.assertEqual(Immobilisation.objects.avec_valeurs().get(pk=i.pk).depreciation(), 1170000)
+
+    def test_reprise_7914_au_plus_le_solde(self):
+        i, _ = self.deprecie()
+        s.comptabiliser_dotations(date(2026, 4, 1))                       # avril : 90 000 F
+        with self.assertRaisesMessage(ErreurMetier, 'solde'):
+            s.valider_depreciation(self.depreciation(i, 1170001, '2026-04-30', 'REPRISE'))
+        r = self.depreciation(i, 580000, '2026-04-30', 'REPRISE')
+        s.valider_depreciation(r)
+        r.refresh_from_db()
+        self.assertEqual(lignes(r.ecriture), [('2941', 580000, 0), ('7914', 0, 580000)])
+        self.assertEqual(EcritureAnalytique.objects.get(ligne__ecriture=r.ecriture).centre_cout.code, 'PROD-U01')
+        self.assertEqual((i.depreciation(), i.vnc()), (590000, 11020000))
+        self.assertEqual({e.montant for e in i.echeances.filter(statut='PREVUE')}, {95000})
+        self.assertEqual(i.echeances.filter(statut='PREVUE').count(), 116)
+
+    def test_les_dotations_anterieures_doivent_etre_comptabilisees(self):
+        i = self.en_service()                                     # janvier à mars restent à comptabiliser
+        with self.assertRaisesMessage(ErreurMetier, 'dotations'):
+            s.valider_depreciation(self.depreciation(i, 100000))
+        s.comptabiliser_dotations(date(2026, 2, 1))               # mars, daté du 31, reste dû au 31 mars
+        with self.assertRaisesMessage(ErreurMetier, 'dotations'):
+            s.valider_depreciation(self.depreciation(i, 100000))
+        # Mars court encore au 15 : admise, au plus la valeur nette après la dotation de mars (11 700 000 F).
+        with self.assertRaisesMessage(ErreurMetier, 'valeur nette'):
+            s.valider_depreciation(self.depreciation(i, 11700001, '2026-03-15'))
+        s.valider_depreciation(self.depreciation(i, 100000, '2026-03-15'))
+
+    def test_controles(self):
+        """Dotation au-delà de la valeur nette, montant nul, date future, période verrouillée, bien qui n'est pas en
+        service : refusés, et rien n'est écrit."""
+        i = self.en_service()
+        s.comptabiliser_dotations(date(2026, 3, 1))                       # valeur nette 11 700 000 F
+        brouillon = self.immobilisation(designation='Presse')
+        demain = (timezone.localdate() + timedelta(days=1)).isoformat()
+        ecritures = Ecriture.objects.count()
+        for document, message in ((self.depreciation(i, 11700001), 'valeur nette'), (self.depreciation(i, 0), 'positif'),
+                                  (self.depreciation(i, 100000, demain), 'futur'),
+                                  (self.depreciation(brouillon, 100000), 'en service')):
+            with self.assertRaisesMessage(ErreurMetier, message):
+                s.valider_depreciation(document)
+        Parametre.objects.update_or_create(cle='DATE_VERROU', defaults={'valeur': '2026-03-31'})
+        with self.assertRaisesMessage(ErreurMetier, 'verrouillée'):
+            s.valider_depreciation(self.depreciation(i, 100000))
+        self.assertEqual(Ecriture.objects.count(), ecritures)
+        self.assertFalse(DepreciationImmobilisation.objects.filter(statut='VALIDEE').exists())
+        self.assertEqual(i.echeances.filter(statut='PREVUE').count(), 117)
+
+    def test_la_sortie_solde_la_depreciation(self):
+        """Cession au 30/04/2026 à 10 000 000 F : valeur nette 10 440 000 F (12 000 000 − 390 000 − 1 170 000),
+        moins-value 440 000 F ; l'écriture de sortie débite le 2941 de 1 170 000 F."""
+        i, _ = self.deprecie()
+        acheteur = Tiers.objects.create(type='CLIENT', nom='Repreneur de matériel', devise='XOF')
+        sortie = SortieImmobilisation.objects.create(immobilisation=i, date=date(2026, 4, 30), type='CESSION',
+                                                     prix_cession=10000000, acquereur=acheteur)
+        self.assertEqual(sortie.apercu(), {'complement': 90000, 'amortissements': 390000, 'vnc': 10440000,
+                                           'resultat': -440000})
+        s.valider_sortie(sortie)
+        sortie.refresh_from_db()
+        self.assertEqual((sortie.amortissements, sortie.vnc, sortie.resultat), (390000, 10440000, -440000))
+        self.assertEqual(lignes(Ecriture.objects.get(piece=sortie.numero)),
+                         [('2411', 0, 12000000), ('2841', 390000, 0), ('2941', 1170000, 0), ('812', 10440000, 0)])
+        i.refresh_from_db()
+        self.assertEqual((i.amortissements_cumules(), i.depreciation(), i.vnc()), (10830000, 1170000, 0))
+
+    def test_la_sortie_ne_precede_pas_une_depreciation(self):
+        i, _ = self.deprecie()
+        sortie = SortieImmobilisation.objects.create(immobilisation=i, date=date(2026, 3, 20), type='REBUT')
+        with self.assertRaisesMessage(ErreurMetier, 'dépréciation'):
+            s.valider_sortie(sortie)
+
+    def test_initialiser_complete_le_compte_de_depreciation(self):
+        i = self.en_service()
+        Immobilisation.objects.filter(pk=i.pk).update(compte_depreciation=None)
+        self.materiel.__class__.objects.filter(pk=self.materiel.pk).update(compte_depreciation=None)
+        call_command('initialiser', verbosity=0)
+        i.refresh_from_db()
+        self.materiel.refresh_from_db()
+        self.assertEqual((i.compte_depreciation.numero, self.materiel.compte_depreciation.numero), ('2941', '2941'))
+
+    def test_ecran_de_saisie_et_droits(self):
+        i = self.en_service()
+        s.comptabiliser_dotations(date(2026, 3, 1))
+        self.client.force_login(utilisateur('comptable', COMPTA))
+        fiche = self.client.get(reverse('detail', args=['immobilisations', i.pk]))
+        creer = reverse('creer', args=['depreciations-immobilisations']) + f'?immobilisation={i.pk}'
+        self.assertContains(fiche, creer.replace('&', '&amp;'))
+        self.assertEqual(self.client.get(creer).status_code, 200)
+        reponse = self.client.post(reverse('creer', args=['depreciations-immobilisations']), {
+            'immobilisation': i.pk, 'date': '2026-03-31', 'sens': 'DOTATION', 'montant': '1170000', 'motif': 'Expertise'})
+        d = DepreciationImmobilisation.objects.get()
+        self.assertRedirects(reponse, reverse('detail', args=['depreciations-immobilisations', d.pk]),
+                             fetch_redirect_response=False)
+        self.client.post(reverse('action', args=['depreciations-immobilisations', d.pk, 'valider']))
+        d.refresh_from_db()
+        self.assertEqual(d.statut, 'VALIDEE')
+        self.client.force_login(utilisateur('controleur', CDG))
+        self.assertEqual(self.client.get(reverse('detail', args=['depreciations-immobilisations', d.pk])).status_code, 200)
+        self.assertEqual(self.client.post(reverse('action', args=['depreciations-immobilisations', d.pk, 'valider'])).status_code,
+                         403)

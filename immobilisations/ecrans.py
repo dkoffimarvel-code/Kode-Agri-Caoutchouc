@@ -5,13 +5,14 @@ from core.crud import Action, Choix, Lignes, Ressource, enregistrer, page
 from core.ecrans import ADMIN, CDG, COMPTA, DG
 from core.models import CentreCout, Usine
 from . import services as s
-from .models import CategorieImmobilisation, EcheanceAmortissement, Immobilisation, SortieImmobilisation
+from .models import (CategorieImmobilisation, DepreciationImmobilisation, EcheanceAmortissement, Immobilisation,
+                     SortieImmobilisation)
 
 G = 'Immobilisations'
 EQUIPE = [COMPTA, ADMIN]                 # saisie, mise en service, dotations, sorties
 LECTURE = [COMPTA, ADMIN, CDG, DG]
 REGLES = ['methode', 'duree', 'coefficient', 'compte_immobilisation', 'compte_en_cours', 'compte_amortissement',
-          'compte_dotation', 'centre_cout']
+          'compte_dotation', 'compte_depreciation', 'centre_cout']
 
 
 @enregistrer
@@ -26,7 +27,7 @@ class Categories(Ressource):
     sections = [('Catégorie', ['code', 'libelle', 'creation_automatique', 'actif']),
                 ('Amortissement', ['methode', 'duree', 'coefficient', 'taux']),
                 ('Comptes et rattachement analytique', ['compte_immobilisation', 'compte_en_cours', 'compte_amortissement',
-                                                        'compte_dotation', 'centre_cout'])]
+                                                        'compte_dotation', 'compte_depreciation', 'centre_cout'])]
     lignes = [Lignes('Immobilisations de la catégorie', 'immobilisations',
                      ('numero', 'designation', 'usine', 'date_mise_en_service', 'valeur', 'vnc', 'statut'))]
     roles = EQUIPE
@@ -51,10 +52,12 @@ class Parc(Ressource):
                 ('Acquisition', ['date_acquisition', 'valeur', 'valeur_brute', 'fournisseur', 'facture', 'bon_capex',
                                  'compte_acquisition']),
                 ('Amortissement', ['date_mise_en_service', 'methode', 'duree', 'coefficient', 'taux', 'amortissements_anterieurs',
-                                   'date_reprise', 'amortissements_cumules', 'vnc', 'fin_amortissement']),
+                                   'date_reprise', 'amortissements_cumules', 'depreciation', 'vnc', 'fin_amortissement',
+                                   'date_effet_plan']),
                 ('Comptes et rattachement analytique', ['compte_immobilisation', 'compte_en_cours', 'compte_amortissement',
-                                                        'compte_dotation', 'centre_cout'])]
-    lignes = [Lignes('Sorties', 'sorties', ('numero', 'date', 'type', 'prix_cession', 'vnc', 'resultat', 'statut'))]
+                                                        'compte_dotation', 'compte_depreciation', 'centre_cout'])]
+    lignes = [Lignes('Dépréciations', 'depreciations', ('numero', 'date', 'sens', 'montant', 'motif', 'statut')),
+              Lignes('Sorties', 'sorties', ('numero', 'date', 'type', 'prix_cession', 'vnc', 'resultat', 'statut'))]
     actions = [
         Action('service', 'Mettre en service', s.mettre_en_service, lambda i: i.statut == 'BROUILLON', style='primaire',
                champs=[('date', 'Date de mise en service (vide : celle de la fiche)', 'date', False)]),
@@ -86,6 +89,9 @@ class Parc(Ressource):
         liens = []
         if obj.echeances.exists():
             liens.append(('Échéances mensuelles', reverse('liste', args=['echeances-amortissement']) + f'?immobilisation={obj.pk}'))
+        if obj.statut == 'EN_SERVICE':
+            liens.append(('Déprécier ou reprendre une dépréciation', reverse('creer', args=['depreciations-immobilisations'])
+                          + f'?immobilisation={obj.pk}'))
         if obj.statut == 'EN_SERVICE' and not obj.sorties.filter(statut='BROUILLON').exists():
             liens.append(('Céder ou mettre au rebut', reverse('creer', args=['sorties-immobilisations'])
                           + f'?immobilisation={obj.pk}'))
@@ -118,6 +124,30 @@ class Echeances(Ressource):
         if request.GET.get('immobilisation', '').isdigit():
             echeances = echeances.filter(immobilisation_id=request.GET['immobilisation'])
         return echeances
+
+
+@enregistrer
+class Depreciations(Ressource):
+    """§ 5.3.2 — dépréciation d'une immobilisation en service, ou reprise : écriture, puis plan recalculé."""
+    modele = DepreciationImmobilisation
+    slug = 'depreciations-immobilisations'
+    groupe = G
+    titre = 'Dépréciations d\'immobilisations'
+    colonnes = ('numero', 'date', 'immobilisation', 'sens', 'montant', 'motif', 'statut', 'ecriture')
+    recherche = ('numero', 'immobilisation__numero', 'immobilisation__designation')
+    filtres = ('sens', 'statut')
+    periode = 'date'
+    champs = ['immobilisation', 'date', 'sens', 'montant', 'motif']
+    sections = [('Dépréciation', ['numero', 'immobilisation', 'date', 'sens', 'montant', 'motif', 'statut', 'ecriture'])]
+    actions = [Action('valider', 'Valider', s.valider_depreciation, lambda x: x.statut == 'BROUILLON', style='primaire',
+                      confirmer='Valider ? L\'écriture est passée et le plan d\'amortissement du bien est recalculé à partir du '
+                                'mois suivant.')]
+    suppression = True
+    roles = EQUIPE
+    lecteurs = [CDG]
+
+    def modifiable(self, obj):
+        return obj.statut == 'BROUILLON'
 
 
 @enregistrer

@@ -47,6 +47,7 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('REP', 'Répartition de charges indirectes', 'REP-', 'AAAA', 4, 'ANNUELLE'),
     ('BUD', 'Budget', 'BUD-', 'AAAA', 2, 'ANNUELLE'), ('CPX', 'Bon à budgétiser CAPEX', 'CPX-', 'AAAA', 4, 'ANNUELLE'),
     ('IMM', 'Fiche immobilisation', 'IMM-', '', 5, 'JAMAIS'), ('SOR', 'Sortie d\'immobilisation', 'SOR-', 'AAAA', 4, 'ANNUELLE'),
+    ('DPI', 'Dépréciation d\'immobilisation', 'DPI-', 'AAAA', 4, 'ANNUELLE'),
     ('MAT', 'Matricule salarié', 'MAT-', '', 4, 'JAMAIS'), ('NDF', 'Note de frais', 'NDF-', 'AAAA', 4, 'ANNUELLE'),
     ('RBF', 'Remboursement de notes de frais', 'RBF-', 'AAAA', 4, 'ANNUELLE'),
     ('CTT', 'Contrat de travail', 'CTT-', 'AAAA', 4, 'ANNUELLE'),
@@ -111,6 +112,11 @@ COMPTES = [('321', 'Stock de fond de tasse'), ('322', 'Stock d\'intrants'), ('36
            ('4451', 'TVA récupérable sur immobilisations'), ('481', 'Fournisseurs d\'investissements'),
            ('6813', 'Dotations aux amortissements des immobilisations corporelles'),
            ('812', 'Valeurs comptables des cessions d\'immobilisations'), ('822', 'Produits des cessions d\'immobilisations'),
+           ('2931', 'Dépréciations des bâtiments et installations'),
+           ('2941', 'Dépréciations du matériel et outillage industriel'),
+           ('2944', 'Dépréciations du matériel de bureau et informatique'), ('2945', 'Dépréciations du matériel de transport'),
+           ('6914', 'Dotations aux dépréciations des immobilisations corporelles'),
+           ('7914', 'Reprises de dépréciations des immobilisations corporelles'),
            ('6053', 'Carburants et autres énergies'), ('6055', 'Fournitures de bureau non stockables'),
            ('6183', 'Déplacements du personnel'), ('6383', 'Réceptions et restauration'), ('6384', 'Missions — hébergement'),
            ('4286', 'Personnel — notes de frais à payer'),
@@ -127,15 +133,15 @@ CATEGORIES_FRAIS = [  # code, libellé, compte de charge, TVA récupérable
     ('RESTAURATION', 'Restauration', '6383', False), ('FOURNITURES', 'Fournitures', '6055', True),
     ('TRANSPORT', 'Transport et péages', '6183', False),
 ]
-CATEGORIES_IMMOBILISATIONS = [  # code, libellé, durée, immobilisation, en cours, amortissement, dotation, compte analytique
-    ('BATIMENTS', 'Bâtiments et installations', 20, '231', '239', '2831', '6813', None),
-    ('MATERIEL', 'Matériel et outillage industriel', 10, '2411', None, '2841', '6813', 'PROD-U01'),
-    ('TRANSPORT', 'Matériel de transport', 5, '245', None, '2845', '6813', None),
-    ('BUREAU', 'Matériel de bureau et informatique', 3, '2441', None, '2844', '6813', 'ADMIN'),
+CATEGORIES_IMMOBILISATIONS = [  # code, libellé, durée, immobilisation, en cours, amortissement, dotation, analytique, dépréciation
+    ('BATIMENTS', 'Bâtiments et installations', 20, '231', '239', '2831', '6813', None, '2931'),
+    ('MATERIEL', 'Matériel et outillage industriel', 10, '2411', None, '2841', '6813', 'PROD-U01', '2941'),
+    ('TRANSPORT', 'Matériel de transport', 5, '245', None, '2845', '6813', None, '2945'),
+    ('BUREAU', 'Matériel de bureau et informatique', 3, '2441', None, '2844', '6813', 'ADMIN', '2944'),
 ]
 # Rubrique du compte de résultat de gestion de chaque compte de charge ou de produit (à défaut : frais administratifs).
 ACTIVITES_COMPTES = {'6032': 'ACHAT_FDT', '7078': 'ACHAT_FDT', '6033': 'USINAGE', '6041': 'USINAGE', '6042': 'USINAGE',
-                     '6043': 'USINAGE', '605': 'USINAGE', '624': 'USINAGE', '6813': 'USINAGE', '6181': 'MISE_A_FOB', '676': 'FRAIS_VENTE',
+                     '6043': 'USINAGE', '605': 'USINAGE', '624': 'USINAGE', '6813': 'USINAGE', '6914': 'USINAGE', '7914': 'USINAGE', '6181': 'MISE_A_FOB', '676': 'FRAIS_VENTE',
                      '776': 'FRAIS_VENTE', '7021': 'CA', '7022': 'CA', '736': 'STOCK_PF'}
 TYPES_MAINTENANCE = [  # code, libellé, famille, déclencheur, objet (§ 10.2)
     ('SYSTEMATIQUE', 'Préventive systématique', 'PREVENTIF', 'CALENDRIER', 'Entretien planifié : graissage, vidange, remplacement d\'usure'),
@@ -186,6 +192,7 @@ REGLES = [  # événement, journal, compte débité, compte crédité — None :
     ('REPRISE_STOCKS', 'OD', None, '791'), ('REPRISE_CREANCES', 'OD', None, '791'),
     ('ACQUISITION_IMMOBILISATION', None, None, '481'), ('MISE_EN_SERVICE', 'OD', None, None),
     ('DOTATION_AMORTISSEMENT', 'OD', None, None), ('SORTIE_IMMOBILISATION', 'OD', '812', None),
+    ('DEPRECIATION_IMMOBILISATION', 'OD', '6914', None), ('REPRISE_DEPRECIATION_IMMO', 'OD', None, '7914'),
     ('CESSION_IMMOBILISATION', None, None, '822'),
     ('NOTE_DE_FRAIS', 'ACH', None, '4286'), ('REMBOURSEMENT_FRAIS', 'TRE', None, None),
     ('PAIE', 'PAI', None, '422'), ('PAIEMENT_SALAIRES', 'TRE', '422', None), ('ACOMPTE_SALAIRE', 'TRE', '4212', None),
@@ -357,12 +364,19 @@ class Command(BaseCommand):
         for code, lib, charge, recuperable in CATEGORIES_FRAIS:
             CategorieFrais.objects.get_or_create(code=code, defaults=dict(libelle=lib, compte=c(charge),
                                                                           tva_recuperable=recuperable))
-        from immobilisations.models import CategorieImmobilisation
-        for code, lib, duree, immobilisation, en_cours, amortissement, dotation, centre in CATEGORIES_IMMOBILISATIONS:
+        from immobilisations.models import CategorieImmobilisation, Immobilisation
+        for code, lib, duree, immobilisation, en_cours, amortissement, dotation, centre, depreciation in CATEGORIES_IMMOBILISATIONS:
             CategorieImmobilisation.objects.get_or_create(code=code, defaults=dict(
                 libelle=lib, methode='LINEAIRE', duree=duree, compte_immobilisation=c(immobilisation),
                 compte_en_cours=c(en_cours) if en_cours else None, compte_amortissement=c(amortissement),
-                compte_dotation=c(dotation), centre_cout=CentreCout.objects.filter(code=centre).first()))
+                compte_dotation=c(dotation), compte_depreciation=c(depreciation),
+                centre_cout=CentreCout.objects.filter(code=centre).first()))
+            # Base existante : le compte de dépréciation, nouveau, complète la catégorie là où il manque (§ 5.3.2).
+            CategorieImmobilisation.objects.filter(code=code, compte_depreciation__isnull=True).update(
+                compte_depreciation=c(depreciation))
+        for categorie in CategorieImmobilisation.objects.filter(compte_depreciation__isnull=False):
+            Immobilisation.objects.filter(categorie=categorie, compte_depreciation__isnull=True).update(
+                compte_depreciation=categorie.compte_depreciation)
         for code, (ordre, seuils) in GRILLE.items():
             for test, (mini, maxi) in seuils.items():
                 SeuilGrade.objects.get_or_create(article=Article.objects.get(code=code), test=test,

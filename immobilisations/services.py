@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from django.db.models import Q, Sum
 
 from core.models import ZERO, ErreurMetier, compte_regle, date_saisie, ecrire, journal_regle, journaliser, param_texte
-from .models import EcheanceAmortissement, Immobilisation
+from .models import DepreciationImmobilisation, EcheanceAmortissement, Immobilisation, fcfa
 from .plan import fin_de_mois
 
 
@@ -99,6 +99,54 @@ def mettre_en_service(immo, user=None, data=None):
     return f'{immo.numero} en service : tableau d\'amortissement de {n} échéances validé.'
 
 
+# ---------------------------------------------------------------- Événements d'une fiche en service (§ 5.3.2, § 5.3.3)
+
+def dotations_a_jour(immo, jour):
+    """Les échéances datées jusqu'à ce jour sont-elles toutes comptabilisées ?"""
+    return immo.dotations_a_jour(jour)
+
+
+def controler_date_evenement(immo, jour, nature='opération'):
+    """Bien en service, date ni future ni antérieure au début de l'amortissement, période ouverte, dotations à jour."""
+    try:
+        immo.controler_evenement(jour, nature)
+    except ValidationError as e:
+        raise ErreurMetier(' '.join(e.messages))
+
+
+def _mois_suivant(jour):
+    return fin_de_mois(jour.year, jour.month) + timedelta(days=1)
+
+
+@transaction.atomic
+def valider_depreciation(dpi, user=None, data=None):
+    """§ 5.3.2 — passe l'écriture de la dépréciation (6914 / 29x) ou de sa reprise (29x / 7914), avec les axes de la
+    dotation aux amortissements, puis recalcule le plan à partir du mois suivant."""
+    if dpi.statut != 'BROUILLON':
+        raise ErreurMetier('Cette dépréciation est déjà validée.')
+    try:
+        dpi.controler()
+    except ValidationError as e:
+        raise ErreurMetier(' '.join(e.messages))
+    immo = dpi.immobilisation
+    nature = 'Dépréciation' if dpi.sens == 'DOTATION' else 'Reprise de dépréciation'
+    axes = {'centre_cout': immo.centre_cout, 'usine': immo.usine, 'libelle': f'{nature} {immo.numero} — {immo.designation}'}
+    if dpi.sens == 'DOTATION':
+        evenement = 'DEPRECIATION_IMMOBILISATION'
+        lignes = [(compte_regle(evenement, 'debit'), None, dpi.montant, 0, axes), (immo.compte_depreciation, None, 0, dpi.montant)]
+    else:
+        evenement = 'REPRISE_DEPRECIATION_IMMO'
+        lignes = [(immo.compte_depreciation, None, dpi.montant, 0), (compte_regle(evenement, 'credit'), None, 0, dpi.montant, axes)]
+    dpi.ecriture = ecrire(journal_regle(evenement), dpi.date, f'{axes["libelle"]} — {dpi.motif}'[:200], lignes, dpi.numero,
+                          evenement)
+    dpi.statut = 'VALIDEE'
+    dpi.save()
+    n = replanifier(immo, _mois_suivant(dpi.date))
+    journaliser(user, immo, nature, f'{dpi.numero} du {dpi.date:%d/%m/%Y} — {fcfa(dpi.montant)} FCFA ; plan recalculé sur {n} échéances')
+    return (f'{dpi.numero} validée : {fcfa(dpi.montant)} FCFA, valeur nette comptable {fcfa(immo.vnc())} FCFA ; '
+            f'plan recalculé sur {n} échéances.')
+
+
 # ---------------------------------------------------------------- Dotations aux amortissements (§ 3.4, § 8.4.2)
 
 def _dues(mois, immobilisation=None):
@@ -182,13 +230,14 @@ def valider_sortie(sortie, user=None, data=None):
     immo.echeances.filter(statut='PREVUE', date__gt=jour).delete()
     comptabiliser_dotations(jour, user, immo, report=jour)
     sommes = immo.sommes()
-    brute = immo.valeur_brute(sommes)
+    brute, depreciation = immo.valeur_brute(sommes), immo.depreciation(sommes)
     sortie.amortissements = immo.amortissements_cumules(sommes)
-    sortie.vnc = brute - immo.depreciation(sommes) - sortie.amortissements
+    sortie.vnc = brute - depreciation - sortie.amortissements
     sortie.resultat = sortie.prix_cession - sortie.vnc
     libelle = f'{sortie.get_type_display()} — {immo.numero} {immo.designation}'
     ecrire(journal_regle('SORTIE_IMMOBILISATION'), jour, libelle, [
         (immo.compte_amortissement, None, sortie.amortissements, 0),
+        (immo.compte_depreciation, None, depreciation, 0),               # le solde de dépréciation est soldé (§ 5.3.2)
         (compte_regle('SORTIE_IMMOBILISATION', 'debit'), None, sortie.vnc, 0, {'usine': immo.usine}),
         (immo.compte_immobilisation, None, 0, brute)], sortie.numero, 'SORTIE_IMMOBILISATION')
     if sortie.prix_cession:

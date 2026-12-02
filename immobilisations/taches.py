@@ -5,7 +5,7 @@ from django.utils import timezone
 from core.crud import a_role
 from core.ecrans import ADMIN, COMPTA
 
-from .models import EcheanceAmortissement, Immobilisation, SortieImmobilisation
+from .models import DepreciationImmobilisation, EcheanceAmortissement, Immobilisation, SortieImmobilisation
 
 EQUIPE = [COMPTA, ADMIN]
 
@@ -20,4 +20,6 @@ def taches(user):
             ('Mois écoulés dont les dotations aux amortissements restent à comptabiliser',
              en_retard.dates('date', 'month').count(), reverse('immobilisations-dotations')),
             ('Sorties d\'immobilisations à valider', SortieImmobilisation.objects.filter(statut='BROUILLON').count(),
-             reverse('liste', args=['sorties-immobilisations']) + '?statut=BROUILLON')]
+             reverse('liste', args=['sorties-immobilisations']) + '?statut=BROUILLON'),
+            ('Dépréciations d\'immobilisations à valider', DepreciationImmobilisation.objects.filter(statut='BROUILLON').count(),
+             reverse('liste', args=['depreciations-immobilisations']) + '?statut=BROUILLON')]

@@ -1,4 +1,5 @@
 """Module 3 — Gestion des immobilisations : catégories, parc, tableaux d'amortissement, sorties."""
+from datetime import date as date_type
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
@@ -7,11 +8,16 @@ from django.db.models import DecimalField, OuterRef, Subquery, Sum, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from core.models import ZERO, CentreCout, Compte, CompteTresorerie, Document, Ecriture, ErreurMetier, Tiers, Usine
+from core.models import (ZERO, CentreCout, Compte, CompteTresorerie, Document, Ecriture, ErreurMetier, Tiers, Usine,
+                         param_texte, periode_ouverte)
 from .plan import coefficient_degressif, echeancier, fin_de_mois, prorata
 
 METHODES = [('LINEAIRE', 'Linéaire'), ('DEGRESSIF', 'Dégressif')]
 MONTANT = DecimalField(max_digits=18, decimal_places=2)
+
+
+def fcfa(montant):
+    return f'{montant:,.0f}'.replace(',', '\u202f')
 
 
 def somme_de(modele, champ='montant', **filtres):
@@ -23,7 +29,9 @@ def somme_de(modele, champ='montant', **filtres):
 
 def sommes_des_evenements():
     """Les sommes dont découlent les valeurs d'une fiche (§ 5.3.1), par nom d'annotation."""
-    return {'somme_dotations': somme_de(EcheanceAmortissement, statut='COMPTABILISEE')}
+    return {'somme_dotations': somme_de(EcheanceAmortissement, statut='COMPTABILISEE'),
+            'somme_depreciations': somme_de(DepreciationImmobilisation, statut='VALIDEE', sens='DOTATION'),
+            'somme_reprises': somme_de(DepreciationImmobilisation, statut='VALIDEE', sens='REPRISE')}
 
 
 class ImmobilisationQuerySet(models.QuerySet):
@@ -50,6 +58,10 @@ class Regles(models.Model):
                                              verbose_name='Compte d\'amortissement cumulé')
     compte_dotation = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
                                         limit_choices_to={'nature': 'CHARGE'}, verbose_name='Compte de dotation')
+    compte_depreciation = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                            limit_choices_to={'numero__startswith': '29'},
+                                            verbose_name='Compte de dépréciation',
+                                            help_text='Crédité par une dépréciation du bien, débité par sa reprise (§ 5.3.2).')
     centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
                                     verbose_name='Compte analytique',
                                     help_text='Centre de coûts qui reçoit la dotation : il la rattache à une activité, '
@@ -59,7 +71,7 @@ class Regles(models.Model):
         abstract = True
 
     REGLES = ('methode', 'duree', 'coefficient', 'compte_immobilisation', 'compte_en_cours', 'compte_amortissement',
-              'compte_dotation', 'centre_cout')
+              'compte_dotation', 'compte_depreciation', 'centre_cout')
 
     def controler_regles(self):
         erreurs = {}
@@ -111,7 +123,8 @@ class Immobilisation(Regles, Document):
     STATUTS = [('BROUILLON', 'À mettre en service'), ('EN_SERVICE', 'En service'), ('CEDEE', 'Cédée'),
                ('REBUT', 'Mise au rebut')]
     FIGES = ('categorie', 'valeur', 'date_mise_en_service', 'amortissements_anterieurs', 'date_reprise', 'methode', 'duree',
-             'coefficient', 'compte_immobilisation', 'compte_en_cours', 'compte_amortissement', 'compte_dotation')
+             'coefficient', 'compte_immobilisation', 'compte_en_cours', 'compte_amortissement', 'compte_dotation',
+             'compte_depreciation')
     designation = models.CharField('Désignation', max_length=150)
     categorie = models.ForeignKey(CategorieImmobilisation, on_delete=models.PROTECT, related_name='immobilisations',
                                   verbose_name='Catégorie')
@@ -213,7 +226,8 @@ class Immobilisation(Regles, Document):
 
     def depreciation(self, sommes=None):
         """Solde des dépréciations validées : dotations moins reprises."""
-        return ZERO
+        sommes = sommes or self.sommes()
+        return sommes['somme_depreciations'] - sommes['somme_reprises']
     depreciation.short_description = 'Dépréciation'
 
     def amortissements_cumules(self, sommes=None):
@@ -228,6 +242,42 @@ class Immobilisation(Regles, Document):
         sommes = sommes or self.sommes()
         return self.valeur_brute(sommes) - self.amortissements_cumules(sommes) - self.depreciation(sommes)
     vnc.short_description = 'Valeur nette comptable'
+
+    def valeur_nette_au(self, jour):
+        """Valeur nette comptable à cette date : celle comptabilisée, moins les dotations prévues jusqu'à la fin de son
+        mois (le mois d'un événement est doté sur le plan d'avant, le plan recalculé part du mois suivant)."""
+        fin = fin_de_mois(jour.year, jour.month)
+        return self.vnc() - (self.echeances.filter(statut='PREVUE', date__lte=fin).aggregate(t=Sum('montant'))['t'] or ZERO)
+
+    # ---- Événements datés d'une fiche en service : dépréciation, réévaluation (§ 5.3.2, § 5.3.3)
+
+    def dotations_a_jour(self, jour):
+        """Les échéances datées jusqu'à ce jour sont-elles toutes comptabilisées ?"""
+        return not self.echeances.filter(statut='PREVUE', date__lte=jour).exists()
+
+    def controler_evenement(self, jour, nature):
+        """Contrôles communs aux événements datés du bien ; lève ValidationError. `nature` : « dépréciation »…"""
+        if self.statut != 'EN_SERVICE':
+            raise ValidationError(f'{self.numero} n\'est pas en service : {self.get_statut_display().lower()}.')
+        debut = self.date_reprise or self.date_mise_en_service
+        if jour > timezone.localdate():
+            raise ValidationError({'date': f'Une {nature} se valide à sa date ou après : elle ne peut pas être datée dans le '
+                                           'futur.'})
+        if jour < debut:
+            raise ValidationError({'date': f'Une {nature} ne peut pas précéder le début de l\'amortissement '
+                                           f'({debut:%d/%m/%Y}).'})
+        if not periode_ouverte(jour):
+            verrou = date_type.fromisoformat(param_texte('DATE_VERROU'))
+            raise ValidationError({'date': f'La période est verrouillée jusqu\'au {verrou:%d/%m/%Y} : une {nature} ne peut pas '
+                                           f'être datée du {jour:%d/%m/%Y}.'})
+        if not self.dotations_a_jour(jour):
+            raise ValidationError({'date': f'Des dotations aux amortissements datées jusqu\'au {jour:%d/%m/%Y} restent à '
+                                           'comptabiliser : comptabilisez-les avant cette opération.'})
+
+    def derniere_operation(self):
+        """La dernière opération validée qui a changé la valeur du bien : (date, libellé), ou None."""
+        d = self.depreciations.filter(statut='VALIDEE').order_by('-date', '-id').first()
+        return (d.date, f'la {d.get_sens_display().lower()} de dépréciation {d.numero}') if d else None
 
     def dotations_jusqu_au(self, jour):
         """Dotations qui resteraient à passer si l'immobilisation sortait ce jour-là : [(échéance, montant)].
@@ -325,6 +375,9 @@ class SortieImmobilisation(Document):
         if derniere and self.date < derniere.date.replace(day=1):
             erreurs['date'] = (f'Des dotations sont comptabilisées jusqu\'au {derniere.date:%d/%m/%Y} : la sortie ne peut pas '
                                'être antérieure à ce mois.')
+        operation = immo.derniere_operation()
+        if 'date' not in erreurs and operation and self.date < operation[0]:
+            erreurs['date'] = f'La sortie ne peut pas précéder {operation[1]} du {operation[0]:%d/%m/%Y}.'
         if self.prix_cession < 0 or (self.type == 'REBUT' and self.prix_cession):
             erreurs['prix_cession'] = 'Une mise au rebut n\'a pas de prix de cession ; un prix de cession est positif.'
         elif self.prix_cession and not self.acquereur_id:
@@ -346,3 +399,45 @@ class SortieImmobilisation(Document):
         amortissements = immo.amortissements_cumules(sommes) + complement
         vnc = immo.valeur_brute(sommes) - immo.depreciation(sommes) - amortissements
         return {'complement': complement, 'amortissements': amortissements, 'vnc': vnc, 'resultat': self.prix_cession - vnc}
+
+
+class DepreciationImmobilisation(Document):
+    """§ 5.3.2 — dépréciation d'une immobilisation en service (dotation 6914 / 29x), ou sa reprise (29x / 7914)."""
+    SOUCHE = 'DPI'
+    SENS = [('DOTATION', 'Dotation'), ('REPRISE', 'Reprise')]
+    STATUTS = [('BROUILLON', 'À valider'), ('VALIDEE', 'Validée')]
+    immobilisation = models.ForeignKey(Immobilisation, on_delete=models.PROTECT, related_name='depreciations',
+                                       limit_choices_to={'statut': 'EN_SERVICE'}, verbose_name='Immobilisation')
+    date = models.DateField('Date')
+    sens = models.CharField('Sens', max_length=8, choices=SENS, default='DOTATION')
+    montant = models.DecimalField('Montant', max_digits=18, decimal_places=2)
+    motif = models.CharField('Motif', max_length=200, help_text='Indice de perte de valeur, expertise, test de dépréciation…')
+    statut = models.CharField('Statut', max_length=9, choices=STATUTS, default='BROUILLON', editable=False)
+    ecriture = models.ForeignKey(Ecriture, null=True, blank=True, on_delete=models.PROTECT, related_name='+', editable=False,
+                                 verbose_name='Pièce comptable')
+
+    class Meta:
+        verbose_name = 'Dépréciation d\'immobilisation'
+        verbose_name_plural = 'Dépréciations d\'immobilisations'
+        ordering = ['-date', '-id']
+
+    def controler(self):
+        """Contrôles communs à la saisie et à la validation ; lève ValidationError."""
+        immo = self.immobilisation
+        immo.controler_evenement(self.date, 'dépréciation')
+        if self.montant is None or self.montant <= 0:
+            raise ValidationError({'montant': 'Le montant d\'une dépréciation ou d\'une reprise est positif.'})
+        if not immo.compte_depreciation_id:
+            raise ValidationError(f'Renseignez le compte de dépréciation (29) de {immo.numero} ou de sa catégorie.')
+        if self.sens == 'DOTATION':
+            plafond = immo.valeur_nette_au(self.date)
+            if self.montant > plafond:
+                raise ValidationError({'montant': 'Une dépréciation ne dépasse pas la valeur nette comptable du bien à sa date : '
+                                                  f'{fcfa(plafond)} FCFA.'})
+        elif self.montant > immo.depreciation():
+            raise ValidationError({'montant': 'Une reprise ne dépasse pas le solde de dépréciation du bien : '
+                                              f'{fcfa(immo.depreciation())} FCFA.'})
+
+    def clean(self):
+        if self.immobilisation_id and self.date and self.montant is not None and self.statut == 'BROUILLON':
+            self.controler()
