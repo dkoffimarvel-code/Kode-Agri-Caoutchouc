@@ -62,6 +62,17 @@ class Contrats(TestCase):
         self.assertEqual((c.statut, c.signe_par, c.date_signature), ('SIGNE', self.dg, self.j))
         self.assertTrue(c.numero.startswith('CTL-'))
 
+    def test_un_contrat_signe_ou_clos_ne_se_signe_plus(self):
+        c = self.contrat(self.j, self.jours(364), VOYAGE_SIMPLE=140000)
+        signer_contrat(c, self.dg)
+        for statut in ('SIGNE', 'CLOS'):
+            with self.assertRaisesMessage(ErreurMetier, 'Ce contrat est déjà signé.'):
+                signer_contrat(c, self.dg)
+            c.refresh_from_db()
+            self.assertEqual(c.statut, statut)
+            if statut == 'SIGNE':
+                clore_contrat(c, self.log)
+
     def test_sans_tarif_pas_de_signature(self):
         with self.assertRaisesMessage(ErreurMetier, 'Saisissez au moins un tarif'):
             signer_contrat(self.contrat(self.j, self.jours(30)), self.dg)

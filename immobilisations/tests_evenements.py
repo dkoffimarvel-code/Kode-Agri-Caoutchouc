@@ -1008,6 +1008,10 @@ class Inventaires(Base):
         self.client.force_login(self.compta)
         self.assertEqual(requetes(2), requetes(6))
 
+    def test_le_responsable_propose_est_qui_cree_l_inventaire(self):
+        self.client.force_login(self.compta)
+        self.assertEqual(self.client.get(self.url('creer')).context['form'].fields['responsable'].initial, self.compta.pk)
+
     def test_droits(self):
         """CDG et DG consultent (200) mais ne préparent ni ne clôturent (403)."""
         self.parc_u01()
