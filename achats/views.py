@@ -5,7 +5,7 @@ from django.shortcuts import get_object_or_404, render
 
 from core.crud import REGISTRE, a_role, role_requis
 from core.ecrans import ACHATS, ADMIN, COMPTA, DG, MAGASIN
-from core.models import param_texte
+from core.models import mode_inventaire
 from . import services
 from .models import CommandeAchat, DemandeAchat
 
@@ -24,7 +24,7 @@ def etat_stocks(request):
     role_requis(request.user, [MAGASIN, ADMIN, ACHATS, COMPTA, DG])
     lignes, total = services.etat_des_stocks()
     return render(request, 'achats/etat_stocks.html', {'lignes': lignes, 'total': total,
-                                                       'mode': param_texte('MODE_INVENTAIRE').upper()})
+                                                       'mode': mode_inventaire('ACHATS')})
 
 
 @login_required

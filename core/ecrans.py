@@ -2,7 +2,8 @@
 from .crud import Action, Lignes, Ressource, a_role, enregistrer, page
 from django.db.models import Case, IntegerField, Value, When
 
-from .models import (SANS_JOURNAL, SCHEMAS, Article, Campagne, CategorieArticle, CentreCout, CentreGestion,
+from .models import (CLES_MODES_INVENTAIRE, SANS_JOURNAL, SCHEMAS, Article, Campagne, CategorieArticle, CentreCout,
+                     CentreGestion,
                      CircuitApprobation, Compte, ConfigurationFNE, Courriel, EchangeFNE,
                      Ecriture,
                      Entrepot, FormatReleve, Historique, Journal, MouvementStock, Parametre, PositionFiscale, RegleComptable,
@@ -176,6 +177,10 @@ class Parametres(Ressource):
     champs = ['libelle', 'valeur']
     creation = False
     roles = [ADMIN]
+
+    def modifiable(self, obj):
+        # Un mode d'inventaire ne change qu'en alignant d'abord le compte de stock (page « Régularisation des stocks »).
+        return obj.cle not in CLES_MODES_INVENTAIRE
 
 
 @enregistrer

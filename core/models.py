@@ -34,6 +34,10 @@ class Parametre(models.Model):
     def __str__(self):
         return f'{self.libelle} = {self.valeur}'
 
+    def clean(self):
+        if self.cle in CLES_MODES_INVENTAIRE and (self.valeur or '').strip().upper() not in dict(MODES_INVENTAIRE):
+            raise ValidationError({'valeur': 'Valeur attendue : PERMANENT ou INTERMITTENT.'})
+
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
         vider_cache_parametres()
@@ -59,6 +63,8 @@ PARAMS_DEFAUT = {
     'TAUX_DUS': ('Taux du DUS (% du prix de référence CAF du mois)', '1.5'),
     'FRANCHISE_JOURS': ('Jours de franchise au terre-plein', '10'),
     'MODE_INVENTAIRE': ('Mode d\'inventaire des achats stockés (PERMANENT ou INTERMITTENT)', 'PERMANENT'),
+    'MODE_INVENTAIRE_FDT': ('Mode d\'inventaire du fond de tasse (PERMANENT ou INTERMITTENT)', 'PERMANENT'),
+    'MODE_INVENTAIRE_PF': ('Mode d\'inventaire des produits finis (PERMANENT ou INTERMITTENT)', 'PERMANENT'),
     'FOURNISSEUR_DEMANDE_ACHAT': ('Fournisseur générique des demandes d\'achat (code du fournisseur)', ''),
     'PIECES_IMPORT_OBLIGATOIRES': ('Pièces jointes exigées pour valider un dossier d\'import', '1'),
     'TOLERANCE_FACTURE': ('Tolérance d\'écart facture / réception (%)', '2'),
@@ -100,6 +106,12 @@ PARAMS_DEFAUT = {
 }
 
 
+# Inventaire permanent ou intermittent (M2-2) : un mode par famille de stock, chacun dans son paramètre.
+MODES_INVENTAIRE = [('PERMANENT', 'Permanent'), ('INTERMITTENT', 'Intermittent')]
+FAMILLES_STOCK = {'ACHATS': ('MODE_INVENTAIRE', 'Achats stockés'), 'FDT': ('MODE_INVENTAIRE_FDT', 'Fond de tasse'),
+                  'PF': ('MODE_INVENTAIRE_PF', 'Produits finis')}
+CLES_MODES_INVENTAIRE = {cle for cle, _ in FAMILLES_STOCK.values()}
+
 # Le temps d'une requête (core.middleware.CacheParametres), chaque paramètre n'est lu qu'une fois ; l'enregistrement ou
 # la suppression d'un paramètre vide le cache. Hors requête (commandes, tâches planifiées), tout est relu à chaque fois.
 _CACHE_PARAMETRES = ContextVar('cache_parametres', default=None)
@@ -132,6 +144,11 @@ def param_texte(cle):
     if cache is not None:
         cache[cle] = valeur
     return valeur
+
+
+def mode_inventaire(famille):
+    """PERMANENT ou INTERMITTENT : le mode d'inventaire en vigueur pour la famille de stock (clé de FAMILLES_STOCK)."""
+    return 'INTERMITTENT' if param_texte(FAMILLES_STOCK[famille][0]).upper() == 'INTERMITTENT' else 'PERMANENT'
 
 
 def param(cle):
@@ -746,6 +763,18 @@ class Parcelle(models.Model):
 
 # ---------------------------------------------------------------- Stock
 
+def famille_stock(article):
+    """Famille de stock de l'article (FAMILLES_STOCK) : fond de tasse, produits finis (en-cours et déclassés compris) ou
+    achats stockés ; None pour un article hors stock comptable (service, conteneur, consommable non stocké)."""
+    if article.categorie == 'MP':
+        return 'FDT'
+    if article.categorie in ('PF', 'ENCOURS', 'DECLASSE'):
+        return 'PF'
+    if article.famille_id and article.stockable:
+        return 'ACHATS'
+    return None
+
+
 class MouvementStock(models.Model):
     date = models.DateField('Date')
     article = models.ForeignKey(Article, on_delete=models.PROTECT, verbose_name='Article')
@@ -758,6 +787,8 @@ class MouvementStock(models.Model):
                               related_name='mouvements', verbose_name='N° de série')
     reference = models.CharField('Pièce', max_length=40)
     libelle = models.CharField('Libellé', max_length=150)
+    mode = models.CharField('Mode d\'inventaire', max_length=12, choices=MODES_INVENTAIRE, default='PERMANENT',
+                            editable=False, help_text='Mode de la famille de l\'article au moment du mouvement.')
 
     class Meta:
         verbose_name = 'Mouvement de stock'
@@ -768,12 +799,17 @@ class MouvementStock(models.Model):
         return f'{self.reference} {self.article} {self.quantite}'
 
 
-def mouvement(d, article, entrepot_, quantite, valeur, reference, libelle, lot=None, colis=None):
+def mouvement(d, article, entrepot_, quantite, valeur, reference, libelle, lot=None, colis=None, mode=None):
+    """Mouvement de stock ; il garde le mode d'inventaire de la famille de l'article, sauf mode imposé (retour suivant sa
+    vente d'origine)."""
     if isinstance(article, str):
         article = Article.objects.get(code=article)
+    if not mode:
+        famille = famille_stock(article)
+        mode = mode_inventaire(famille) if famille else 'PERMANENT'
     return MouvementStock.objects.create(date=d, article=article, entrepot=entrepot_, quantite=quantite,
                                          valeur=Decimal(valeur).quantize(Decimal('0.01')), reference=reference,
-                                         libelle=libelle, lot=lot, colis=colis)
+                                         libelle=libelle, lot=lot, colis=colis, mode=mode)
 
 
 def stock(**filtres):
@@ -897,6 +933,8 @@ SCHEMAS = {s.code: s for s in (
              ('RECEPTION_FDT', 'Réception du fond de tasse (biens reçus non facturés)', '', '', 'C'),
              ('FACTURE_FDT', 'Facture d\'achat du fond de tasse (décompte)', '', '', 'DC'),
              ('PRIME_FDT', 'Primes acquises ventilées sur le coût du fond de tasse', '', '', 'C'),
+             ('ACHAT_FDT', 'Achat de fond de tasse en inventaire intermittent (compte débité à la réception et sur les primes)',
+              '', 'compte crédité de la réception ou des primes', ''),
              ('RECUP_AVANCE', 'Récupération d\'avance', '', '', 'DC'),
              ('RETENUE', 'Retenue coopérative', '', '', 'D'),
              ('REGLEMENT_VIREMENT', 'Règlement par virement', '', _TRESORERIE, 'D'),
@@ -909,7 +947,9 @@ SCHEMAS = {s.code: s for s in (
              ('SORTIE_MAGASIN', 'Sortie de stock magasin (consommation)',
               f'compte de variation de stock de {_CATEGORIE}', f'compte de stock de {_CATEGORIE}', ''),
              ('ECART_INVENTAIRE', 'Écart d\'inventaire',
-              f'compte de stock de {_CATEGORIE}', f'compte de variation de stock de {_CATEGORIE}', '')) +
+              f'compte de stock de {_CATEGORIE}', f'compte de variation de stock de {_CATEGORIE}', ''),
+             ('REGULARISATION_STOCK', 'Régularisation d\'un stock en inventaire intermittent (et alignement au changement de '
+              'mode)', 'compte de stock de la famille', 'compte de variation de stock de la famille', '')) +
     _schemas('Production',
              ('CONSO_FDT', 'Consommation de fond de tasse en production', '', '', ''),
              ('ENTREE_PF', 'Entrée en stock du produit fini', '', '', '')) +
@@ -973,8 +1013,9 @@ SCHEMAS = {s.code: s for s in (
               _TRESORERIE, '', 'C'))
 )}
 # Les écarts s'ajoutent à l'écriture de la facture ou du règlement, l'acquisition et le produit de cession à celle de
-# leur facture : ces règles n'ont pas de journal propre.
-SANS_JOURNAL = {'ECART_ACHATS', 'ECART_CHANGE', 'ACQUISITION_IMMOBILISATION', 'CESSION_IMMOBILISATION'}
+# leur facture, l'achat de fond de tasse en intermittent à la réception et aux primes : ces règles n'ont pas de journal
+# propre.
+SANS_JOURNAL = {'ECART_ACHATS', 'ECART_CHANGE', 'ACQUISITION_IMMOBILISATION', 'CESSION_IMMOBILISATION', 'ACHAT_FDT'}
 
 
 class RegleComptable(models.Model):
