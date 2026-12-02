@@ -201,6 +201,18 @@ class Avenant(Base):
         ap.approuver(a, self.direction)
         self.assertEqual(cmd.lignes.get(article=self.b).prix_unitaire, 2400)
 
+    def test_le_deja_recu_de_chaque_ligne(self):
+        """La colonne « Déjà reçu » de l'avenant : la quantité reçue de la ligne de commande ; rien pour une ligne
+        nouvelle, que la fiche affiche sans erreur."""
+        cmd = self.commande()
+        self.recevoir(cmd, {self.a: 6, self.b: 0})
+        a = self.avenant(cmd)
+        self.assertEqual([(l.article, l.recu()) for l in a.lignes.order_by('id')], [(self.a, 6), (self.b, 0)])
+        nouvelle = LigneAvenant.objects.create(avenant=a, article=self.c, quantite=2, prix_unitaire=500)
+        self.assertEqual(nouvelle.recu(), 0)
+        self.client.force_login(self.acheteur)
+        self.assertContains(self.client.get(f'/e/avenants-commande/{a.pk}/'), 'TAMIS-GR')
+
     def test_une_reception_validee_entre_temps_bloque_l_execution(self):
         cmd = self.commande()
         a = self.avenant(cmd)
