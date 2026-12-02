@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% load kode %}{% block titre %}Business plan et scénarios{% endblock %}
 {% block contenu %}
-<div class="entete"><div><h1>Business plan et scénarios</h1><p class="sous-titre">{% if plan %}{{ plan.libelle }} — prix de vente en {{ plan.devise }} par tonne, au taux de {{ plan.taux_change|num }} FCFA{% if plan.marge_cible is not None %} · marge nette cible : {{ plan.marge_cible|num }} %{% endif %}.{% else %}Projection de l'activité sur trois à cinq ans.{% endif %}</p></div>
+<div class="entete"><div><h1>Business plan et scénarios</h1><p class="sous-titre">{% if plan %}{{ plan.libelle }} — prix de vente en {{ plan.devise }} par tonne, au cours de {{ plan.taux_change|taux }} {{ devise_societe.symbole }}{% if plan.marge_cible is not None %} · marge nette cible : {{ plan.marge_cible|num }} %{% endif %}.{% else %}Projection de l'activité sur trois à cinq ans.{% endif %}</p></div>
 <div class="actions">{% if plan %}<a class="btn" href="{% url 'detail' 'business-plans' plan.pk %}">Hypothèses du plan</a>{% endif %}<a class="btn" href="{% url 'liste' 'business-plans' %}">Tous les plans</a></div></div>
 {% if plan %}<form class="filtres" method="get">
 <select name="plan" onchange="this.form.submit()">{% for p in plans %}<option value="{{ p.pk|id }}" {% if p == plan %}selected{% endif %}>{{ p.libelle }}</option>{% endfor %}</select>
@@ -8,7 +8,7 @@
 <label class="plage">Tonnage collecté <input type="number" name="tonnage" value="{{ scenario.tonnage }}" style="width:80px"> %</label>
 <label class="plage">Taux de change <input type="number" name="change" value="{{ scenario.change }}" style="width:80px"> %</label>
 <button class="btn primaire">Simuler</button>{% if simulation %}<a class="btn" href="?plan={{ plan.pk|id }}">Revenir au plan de base</a>{% endif %}</form>
-{% if annees %}<div class="tableau"><table class="serre"><thead><tr><th rowspan="2">FCFA</th>{% for b, sim in annees %}<th class="num" colspan="{% if simulation %}3{% else %}1{% endif %}">{{ b.annee|id }}</th>{% endfor %}</tr>
+{% if annees %}<div class="tableau"><table class="serre"><thead><tr><th rowspan="2">{{ devise_societe.symbole }}</th>{% for b, sim in annees %}<th class="num" colspan="{% if simulation %}3{% else %}1{% endif %}">{{ b.annee|id }}</th>{% endfor %}</tr>
 {% if simulation %}<tr>{% for b, sim in annees %}<th class="num">Base</th><th class="num prevu">Scénario</th><th class="num prevu">Écart</th>{% endfor %}</tr>{% endif %}</thead>
 {% for libelle, cle, style, valeurs in lignes %}<tr class="{{ style }}"><td>{{ libelle }}</td>{% for base, sim in valeurs %}{% if cle in unitaires %}<td class="num">{{ base|num }}</td>{% if simulation %}<td class="num prevu">{{ sim|num }}</td><td class="num prevu">{% ecart sim base %}</td>{% endif %}{% else %}<td class="num">{{ base|montant }}</td>{% if simulation %}<td class="num prevu">{{ sim|montant }}</td><td class="num prevu">{% ecart sim base True %}</td>{% endif %}{% endif %}{% endfor %}</tr>{% endfor %}
 <tr><td>Volumes par grade (kg)</td>{% for b, sim in annees %}<td class="num">{% for v in b.volumes %}{{ v.grade.code }} : {{ v.kg|montant }}<br>{% endfor %}</td>{% if simulation %}<td class="num prevu">{% for v in sim.volumes %}{{ v.grade.code }} : {{ v.kg|montant }}<br>{% endfor %}</td><td class="prevu"></td>{% endif %}{% endfor %}</tr>

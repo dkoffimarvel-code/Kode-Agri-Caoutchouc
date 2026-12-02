@@ -20,6 +20,7 @@ from django.utils import timezone
 from compta import services as cs
 from compta.models import FactureFournisseur, LigneFacture
 from core import approbations as ap
+from core.crud import nombre
 from core.ecrans import ACHATS, ADMIN, CDG, COMPTA, DG
 from core.models import (CentreCout, CircuitApprobation, Compte, Ecriture, EcritureAnalytique, ErreurMetier, EtapeCircuit,
                          Historique, LigneEcriture, Parametre, Tiers, Usine)
@@ -29,7 +30,7 @@ from immobilisations.importation import COLONNES, importer_parc, modele_import, 
 from immobilisations.models import (CategorieImmobilisation, ComplementValeur, DemandeAnnulationImmobilisation,
                                     DepreciationImmobilisation, Immobilisation,
                                     ImportParc, InventaireImmobilisations, LigneInventaireImmobilisation,
-                                    ReevaluationImmobilisation, SortieImmobilisation, fcfa)
+                                    ReevaluationImmobilisation, SortieImmobilisation)
 from immobilisations.tests import AidesFacture, Base, solde
 from maintenance.models import Compteur, Equipement, Releve
 from parc.models import Vehicule
@@ -257,7 +258,7 @@ class Depreciations(Base):
             page = self.client.get(reverse('detail', args=['sorties-immobilisations', sortie.pk])).content.decode()
             for libelle, montant in (('Valeur brute', 12000000), ('Amortissements cumulés à la sortie', 390000),
                                      ('Dépréciation soldée', 1170000), ('Valeur nette comptable', 10440000)):
-                self.assertIn(f'<td>{libelle}</td><td class="num">{fcfa(montant)}</td>', page, f'{etat} : {libelle}')
+                self.assertIn(f'<td>{libelle}</td><td class="num">{nombre(montant)}</td>', page, f'{etat} : {libelle}')
             if etat == 'aperçu':
                 self.assertIn('la dépréciation soldée', page)
                 s.valider_sortie(sortie)
@@ -267,8 +268,8 @@ class Depreciations(Base):
         self.deprecie()                         # brute 12 000 000, amortissements 300 000, dépréciation 1 170 000
         self.client.force_login(utilisateur('comptable', COMPTA))
         parc = self.client.get(reverse('immobilisations-parc')).content.decode()
-        self.assertIn(f'<div class="v">{fcfa(1170000)}</div><div class="l">Dépréciations</div>', parc)
-        self.assertIn(''.join(f'<td class="num">{fcfa(m)}</td>' for m in (12000000, 300000, 1170000, 10530000)), parc)
+        self.assertIn(f'<div class="v">{nombre(1170000)}</div><div class="l">Dépréciations</div>', parc)
+        self.assertIn(''.join(f'<td class="num">{nombre(m)}</td>' for m in (12000000, 300000, 1170000, 10530000)), parc)
         self.assertIn('FCFA de valeur brute', parc)
         liste = self.client.get(reverse('liste', args=['immobilisations']))
         self.assertEqual(liste.context['entetes'][5:8], ['Valeur brute', 'Amortissements cumulés', 'Dépréciation'])

@@ -8,7 +8,7 @@ from django.db import models
 from django.db.models import Sum
 
 from core.models import (RUBRIQUES, ZERO, Article, Campagne, CentreCout, Compte, Document, ErreurMetier, Usine,
-                         ZoneCollecte, activite_de)
+                         ZoneCollecte, activite_de, devise_societe, en_devise_societe, valider_devise)
 
 MOIS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre',
         'Décembre']
@@ -321,16 +321,16 @@ class BonCapex(Document):
             raise ValidationError({'dotation': 'La dotation doit être positive.'})
 
     def engage(self):
-        """Commandes validées rattachées au bon, en FCFA."""
+        """Commandes validées rattachées au bon, dans la devise de la société."""
         return sum((c.total_fcfa() for c in self.commandes.filter(statut__in=('VALIDEE', 'SOLDEE'))), ZERO)
     engage.short_description = 'Engagé'
 
     def realise(self):
-        """Factures fournisseurs validées sur ces commandes, en FCFA hors taxes."""
+        """Factures fournisseurs validées sur ces commandes, dans la devise de la société, hors taxes."""
         from compta.models import LigneFacture
         lignes = LigneFacture.objects.filter(ligne_reception__reception__commande__bon_capex=self,
                                              facture__statut__in=('VALIDEE', 'PAYEE')).select_related('facture')
-        return sum(((l.montant() * l.facture.taux_change).quantize(Decimal('1')) for l in lignes), ZERO)
+        return sum((en_devise_societe(l.montant(), l.facture.taux_change) for l in lignes), ZERO)
     realise.short_description = 'Réalisé'
 
     def disponible(self):
@@ -385,14 +385,15 @@ class CoutStandard(models.Model):
 
 class Indicateur(models.Model):
     """Cible et seuil d'alerte d'un indicateur clé du tableau de bord (§ 9.3)."""
-    # code : (libellé, unité, l'alerte se déclenche au-dessus du seuil ?, définition)
+    # code : (libellé, unité — {devise} y devient le symbole de la devise de tenue —, l'alerte se déclenche au-dessus du
+    # seuil ?, définition)
     DEFINITIONS = {
-        'COUT_FOB': ('Coût de revient FOB', 'F/kg', True, 'Cascade matière + usinage + mise à FOB'),
+        'COUT_FOB': ('Coût de revient FOB', '{devise}/kg', True, 'Cascade matière + usinage + mise à FOB'),
         'MARGE': ('Marge nette', '%', False, '(Prix de vente − coût complet) / prix de vente'),
         'RENDEMENT': ('Rendement usinage', '%', False, 'Tonnage produit / tonnage de fond de tasse traité'),
-        'USINAGE': ('Coût d\'usinage', 'F/kg', True, 'Charges de transformation / tonnage produit'),
+        'USINAGE': ('Coût d\'usinage', '{devise}/kg', True, 'Charges de transformation / tonnage produit'),
         'ECART_BUDGET': ('Écart budgétaire global', '%', True, '(Réalisé − budget) / budget, sur les charges, en cumul'),
-        'TRESORERIE': ('Trésorerie nette', 'FCFA', False, 'Position consolidée des comptes de trésorerie'),
+        'TRESORERIE': ('Trésorerie nette', '{devise}', False, 'Position consolidée des comptes de trésorerie'),
         'COUVERTURE': ('Couverture de trésorerie', 'jours', False,
                        'Trésorerie nette / décaissement quotidien moyen des 90 derniers jours'),
     }
@@ -409,7 +410,7 @@ class Indicateur(models.Model):
         return self.get_code_display()
 
     def unite(self):
-        return self.DEFINITIONS[self.code][1]
+        return unite_indicateur(self.code)
     unite.short_description = 'Unité'
 
     def sens(self):
@@ -421,13 +422,18 @@ class Indicateur(models.Model):
     definition.short_description = 'Définition'
 
 
+def unite_indicateur(code, symbole=None):
+    """L'unité d'un indicateur clé, dans la devise de tenue : « €/kg », « FCFA », « % »."""
+    return Indicateur.DEFINITIONS[code][1].replace('{devise}', symbole or devise_societe().symbole)
+
+
 # ---------------------------------------------------------------- Business plan pluriannuel (§ 9.2.5)
 
 class BusinessPlan(models.Model):
     """Projection sur trois à cinq ans : cadre du budget annuel et support des simulations de scénarios."""
     libelle = models.CharField('Libellé', max_length=120)
-    devise = models.CharField('Devise des prix de vente', max_length=3, default='USD')
-    taux_change = models.DecimalField('Taux de change (FCFA pour 1 unité)', max_digits=12, decimal_places=4)
+    devise = models.CharField('Devise des prix de vente', max_length=3, default='USD', validators=[valider_devise])
+    taux_change = models.DecimalField('Cours (devise de la société pour 1 unité)', max_digits=18, decimal_places=8)
     indexation_fdt = models.DecimalField('Indexation du fond de tasse sur le cours (%)', max_digits=5, decimal_places=2,
                                          default=ZERO, help_text='Part d\'une variation du cours de vente répercutée sur le '
                                                                  'prix d\'achat du fond de tasse dans les scénarios.')

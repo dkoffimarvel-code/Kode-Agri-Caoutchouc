@@ -227,7 +227,7 @@ class OrdresTravail(Ressource):
                roles=RESPONSABLES + [PARC], champs=[('contrat', 'Sous contrat-cadre (commande d\'appel directe)', Choix(_contrats_flotte), False),
                                                     ('article', 'Sinon, prestation à acheter', Choix(_prestations), False),
                                                     ('prestataire', 'Garage pressenti', Choix(_prestataires), False),
-                                                    ('cotation', 'Sa cotation initiale (FCFA HT)', 'number', False)]),
+                                                    ('cotation', 'Sa cotation initiale (HT)', 'number', False)]),
         Action('demarrer', 'Démarrer l\'intervention', s.demarrer, lambda o: o.statut == 'PLANIFIE', style='primaire', roles=EQUIPE + [PARC]),
         Action('sortir', 'Sortir les pièces du magasin', s.sortir_pieces, lambda o: o.statut == 'EN_COURS'),
         Action('verifier', 'Vérifier les pièces', s.verifier_pieces, lambda o: o.statut == 'ATTENTE_PIECE'),
@@ -354,7 +354,7 @@ class ContratsMaintenance(Ressource):
         Action('facturer', 'Saisir la facture du forfait', ct.facturer_forfait, lambda c: c.type == 'FORFAIT' and c.statut != 'BROUILLON',
                roles=ct.FACTURATION, champs=[('reference', 'N° de la facture du prestataire', 'text', True),
                                              ('date', 'Date de la facture', 'date', True), ('periode', 'Mois facturé', 'month', True),
-                                             ('montant', 'Montant HT (FCFA)', 'number', True)]),
+                                             ('montant', 'Montant HT (devise de la société)', 'number', True)]),
         Action('clore', 'Clore le contrat', ct.clore, lambda c: c.statut == 'ACTIF', style='danger', roles=RESPONSABLES + [DG],
                confirmer='Le contrat ne couvrira plus de nouvelle intervention.'),
     ]

@@ -258,7 +258,7 @@ class SousTraitance(Demo):
             'equipement': ligne.pk, 'date_debut': f'{self.aujourd_hui:%Y-%m-%d}', 'date_fin': f'{self.aujourd_hui + timedelta(days=365):%Y-%m-%d}',
             'type': 'INTERVENTION', 'article': Article.objects.get(code='PREST-SECH').pk, 'prix_intervention': '380000'})
         contrat = ContratMaintenance.objects.get(equipement=ligne)
-        self.assertEqual((contrat.statut, contrat.tarif()), ('BROUILLON', '380 000 FCFA par intervention'))
+        self.assertEqual((contrat.statut, contrat.tarif()), ('BROUILLON', '380\u202f000 FCFA par intervention'))
         page = self.client.get(f'/e/contrats-maintenance/{contrat.pk}/')
         self.assertNotContains(page, '/action/signer/')                   # la signature revient à la direction
         self.assertEqual(self.client.post(f'/e/contrats-maintenance/{contrat.pk}/action/signer/').status_code, 403)

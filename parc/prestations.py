@@ -12,9 +12,9 @@ from django.utils import timezone
 
 from core.crud import a_role
 from core.ecrans import ACHATS, ADMIN, PARC, RESP_MAINT
-from core.models import Article, Tiers, entrepot, journaliser
+from core.models import Article, Tiers, en_devise_societe, entrepot, journaliser, montant_affiche
 from maintenance import services as ms
-from maintenance.models import ContratMaintenance, quantite
+from maintenance.models import ContratMaintenance
 from .services import GESTIONNAIRES, _exiger, _exiger_role
 
 CONFIENT = [PARC, RESP_MAINT, ADMIN]                  # qui qualifie l'OT d'un véhicule « intervention externe »
@@ -23,10 +23,6 @@ ACHETEURS = [ACHATS, ADMIN]                           # à qui l'écart d'une fa
 
 def _choisi(modele, valeur, **filtres):
     return modele.objects.filter(pk=valeur, **filtres).first() if str(valeur or '').isdigit() else None
-
-
-def _fcfa(valeur):
-    return f'{quantite(valeur)} FCFA'
 
 
 def _demande_approuvee(objet, entrepot_, article, centre, user, date_besoin, ot=None, affectation=None, prestataire=None, cotation=None):
@@ -108,7 +104,7 @@ def confier(ot, user=None, data=None):
         _approuver(ot.commande, user)
         journaliser(user, ot, 'Confié à un garage', f'Contrat-cadre {contrat.numero} — commande {ot.commande.numero}')
         return (f'{ot.numero} confié à {contrat.prestataire.nom} sous le contrat-cadre {contrat.numero} : commande {ot.commande.numero} '
-                f'de {_fcfa(ot.commande.total())}, approuvée par la signature du contrat.')
+                f'de {montant_affiche(ot.commande.total())}, approuvée par la signature du contrat.')
     article = _choisi(Article, data.get('article'), type_achat='SERVICE')
     _exiger(article is not None, 'Indiquez la prestation à acheter (un article de service), ou le contrat-cadre du garage.')
     prestataire = _choisi(Tiers, data.get('prestataire'), type='FRAIS_GENERAUX', actif=True)
@@ -117,7 +113,7 @@ def confier(ot, user=None, data=None):
     ot.save()
     da = _demande_approuvee(objet, magasin, article, centre, user, ot.date_prevue, ot=ot, prestataire=prestataire, cotation=cotation)
     journaliser(user, ot, 'Confié à un garage', f'Demande d\'achat {da.numero}')
-    suite = (f', avec la cotation initiale de {prestataire.nom} ({_fcfa(cotation)}) que les achats mettent en concurrence' if cotation
+    suite = (f', avec la cotation initiale de {prestataire.nom} ({montant_affiche(cotation)}) que les achats mettent en concurrence' if cotation
              else ' : les achats consultent les garages')
     return f'{ot.numero} confié à un garage : demande d\'achat {da.numero} approuvée d\'office (RG-11.2){suite}.'
 
@@ -153,11 +149,11 @@ def commander(aff, user=None, data=None):
         _approuver(aff.commande, user)
         journaliser(user, aff, 'Commande de la tournée', f'Contrat-cadre {contrat.numero} — {aff.commande.numero}')
         return (f'Tournée {aff.numero} commandée à {contrat.prestataire.nom} sous le contrat-cadre {contrat.numero} : commande '
-                f'{aff.commande.numero} de {_fcfa(aff.commande.total())}, approuvée par la signature du contrat.')
+                f'{aff.commande.numero} de {montant_affiche(aff.commande.total())}, approuvée par la signature du contrat.')
     da = _demande_approuvee(objet, magasin, aff.article, aff.beneficiaire, user, timezone.localtime(aff.depart_prevu).date(),
                             affectation=aff, prestataire=aff.prestataire, cotation=aff.cotation)
     journaliser(user, aff, 'Commande de la tournée', f'Demande d\'achat {da.numero}')
-    suite = (f', avec la cotation initiale de {aff.prestataire.nom} ({_fcfa(aff.cotation)}) que les achats mettent en concurrence'
+    suite = (f', avec la cotation initiale de {aff.prestataire.nom} ({montant_affiche(aff.cotation)}) que les achats mettent en concurrence'
              if aff.prestataire_id and aff.cotation else ' : les achats consultent les transporteurs')
     return f'Tournée {aff.numero} : demande d\'achat {da.numero} approuvée d\'office (RG-11.2){suite}.'
 
@@ -248,7 +244,7 @@ def _ligne(nature, objet, sujet, prestataire, demande, commande, clos, forfait=F
     from core.models import ZERO
     lignes = list(LigneFacture.objects.filter(ligne_reception__reception__commande=commande).select_related('facture')) if commande else []
     factures = sorted({l.facture for l in lignes}, key=lambda f: f.pk)
-    facture_ht = sum(((l.montant() * l.facture.taux_change).quantize(ZERO) for l in lignes), ZERO)
+    facture_ht = sum((en_devise_societe(l.montant(), l.facture.taux_change) for l in lignes), ZERO)
     engage = commande.total_fcfa() if commande is not None else None
     return {'nature': nature, 'objet': objet, 'sujet': sujet, 'prestataire': (commande.fournisseur if commande else prestataire),
             'demande': demande, 'commande': commande, 'engage': engage, 'factures': factures, 'facture_ht': facture_ht,

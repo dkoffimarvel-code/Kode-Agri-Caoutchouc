@@ -5,7 +5,7 @@ from decimal import Decimal as D
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from compta import services as cs
@@ -13,7 +13,8 @@ from compta.models import FactureClient, FactureFournisseur, LigneFacture, Regle
 from core.models import (CentreCout, Compte, CompteTresorerie, Ecriture, EcritureAnalytique, ErreurMetier, LigneEcriture,
                          MouvementTresorerie, Parametre, Tiers)
 from immobilisations import services as s
-from immobilisations.models import CategorieImmobilisation, Immobilisation, SortieImmobilisation, fcfa
+from core.crud import nombre
+from immobilisations.models import CategorieImmobilisation, Immobilisation, SortieImmobilisation
 from immobilisations.plan import echeancier, fin_de_mois
 
 J = date(2026, 3, 10)
@@ -27,8 +28,9 @@ def par_exercice(plan):
     return annuites
 
 
-class Tableau(SimpleTestCase):
-    """Échéancier mensuel des dotations sur toute la durée d'utilité (§ 3.2)."""
+class Tableau(TestCase):
+    """Échéancier mensuel des dotations sur toute la durée d'utilité (§ 3.2), à l'arrondi de la devise de tenue : le
+    franc d'une base en XOF."""
 
     def test_lineaire_mis_en_service_le_premier_du_mois(self):
         plan = echeancier(12000000, 10, 'LINEAIRE', date(2026, 1, 1))
@@ -866,7 +868,7 @@ class Ecrans(TestCase):
         total = sum(lignes.values())
         self.assertEqual((page.context['total'], len(lignes)), (total, 8))
         reponse = self.client.post('/immobilisations/dotations/', {'mois': f'{mois:%Y-%m}'}, follow=True)
-        self.assertContains(reponse, f'{fcfa(total)} FCFA de dotations pour 8 immobilisation(s)')     # espaces fines insécables
+        self.assertContains(reponse, f'{nombre(total)} FCFA de dotations pour 8 immobilisation(s)')     # espaces fines insécables
         piece, = reponse.context['pieces']
         self.assertEqual((piece['equilibree'], piece['debit'], piece['credit'], len(piece['lignes'])), (True, total, total, 8))
         self.assertEqual(reponse.context['apercu'], [])

@@ -1,6 +1,6 @@
 """Module 3 — Gestion des immobilisations : catégories, parc, tableaux d'amortissement, sorties."""
 from datetime import date as date_type, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -10,15 +10,11 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from core.models import (ZERO, CentreCout, Compte, CompteTresorerie, DemandeApprouvable, Document, Ecriture, ErreurMetier,
-                         Tiers, Usine, param_texte, periode_ouverte)
+                         Tiers, Usine, arrondi, devise_societe, montant_affiche, param_texte, periode_ouverte)
 from .plan import coefficient_degressif, echeancier, fin_de_mois, prorata
 
 METHODES = [('LINEAIRE', 'Linéaire'), ('DEGRESSIF', 'Dégressif'), ('UNITES', 'Unités d\'œuvre')]
 MONTANT = DecimalField(max_digits=18, decimal_places=2)
-
-
-def fcfa(montant):
-    return f'{montant:,.0f}'.replace(',', '\u202f')
 
 
 def somme_de(modele, champ='montant', **filtres):
@@ -366,8 +362,8 @@ class Immobilisation(Regles, Document):
 
         Unités d'un mois : son dernier relevé moins les unités déjà dotées (relevé de départ et unités des échéances) ;
         un mois sans relevé n'est pas doté, ses unités passent au mois du relevé suivant. Dotation : valeur nette en début
-        de mois × unités ÷ unités restantes, plafonnée au reste à amortir, au franc. `arret` (date de sortie) arrête le
-        calcul au dernier relevé de ce jour-là.
+        de mois × unités ÷ unités restantes, plafonnée au reste à amortir, à l'arrondi de la devise de tenue. `arret`
+        (date de sortie) arrête le calcul au dernier relevé de ce jour-là.
         """
         if self.methode != 'UNITES' or self.statut != 'EN_SERVICE' or not self.compteur_id or self.releve_depart is None:
             return []
@@ -381,15 +377,14 @@ class Immobilisation(Regles, Document):
             par_mois[(jour.year, jour.month)] = valeur                  # le dernier relevé du mois
         dotees = deja['unites'] or ZERO
         base, restantes = self.releve_depart + dotees, (self.unites_prevues or ZERO) - dotees
-        nette, dotations = self.vnc() - (deja['prevues'] or ZERO), []
+        nette, dotations, devise = self.vnc() - (deja['prevues'] or ZERO), [], devise_societe()
         for (annee, numero), valeur in par_mois.items():
             unites = valeur - base
             if nette <= 0:
                 break
             if unites <= 0:
                 continue
-            montant = nette if unites >= restantes else min(
-                (nette * unites / restantes).quantize(Decimal(1), rounding=ROUND_HALF_UP), nette)
+            montant = nette if unites >= restantes else min(arrondi(nette * unites / restantes, devise), nette)
             if montant <= 0:
                 continue
             dotations.append((min(fin_de_mois(annee, numero), limite), montant, unites))
@@ -559,10 +554,10 @@ class DepreciationImmobilisation(Document):
             plafond = immo.valeur_nette_au(self.date)
             if self.montant > plafond:
                 raise ValidationError({'montant': 'Une dépréciation ne dépasse pas la valeur nette comptable du bien à sa date : '
-                                                  f'{fcfa(plafond)} FCFA.'})
+                                                  f'{montant_affiche(plafond)}.'})
         elif self.montant > immo.depreciation():
             raise ValidationError({'montant': 'Une reprise ne dépasse pas le solde de dépréciation du bien : '
-                                              f'{fcfa(immo.depreciation())} FCFA.'})
+                                              f'{montant_affiche(immo.depreciation())}.'})
 
     def clean(self):
         if self.immobilisation_id and self.date and self.montant is not None and self.statut == 'BROUILLON':
@@ -602,12 +597,12 @@ class ReevaluationImmobilisation(Document):
         sommes = immo.sommes()
         depreciation = immo.depreciation(sommes)
         if depreciation:
-            raise ValidationError(f'{immo.numero} porte une dépréciation de {fcfa(depreciation)} FCFA : reprenez-la d\'abord, '
+            raise ValidationError(f'{immo.numero} porte une dépréciation de {montant_affiche(depreciation)} : reprenez-la d\'abord, '
                                   'la réévaluation part d\'une valeur nette sans dépréciation.')
         vnc = immo.vnc(sommes)
         if self.valeur_reevaluee is None or self.valeur_reevaluee <= vnc:
             raise ValidationError({'valeur_reevaluee': f'La valeur réévaluée doit dépasser la valeur nette comptable '
-                                                       f'({fcfa(vnc)} FCFA) : une baisse de valeur passe par une dépréciation.'})
+                                                       f'({montant_affiche(vnc)}) : une baisse de valeur passe par une dépréciation.'})
 
     def clean(self):
         if self.immobilisation_id and self.date and self.valeur_reevaluee is not None and self.statut == 'BROUILLON':

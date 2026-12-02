@@ -21,7 +21,15 @@ from core.models import (FAMILLES_STOCK, Article, CategorieArticle, CentreCout, 
                          Entrepot, ErreurMetier, LigneEcriture, MouvementTresorerie, Parametre, Parcelle, Societe, Tiers, Usine,
                          montant_affiche)
 from core.tests_devises import passer_en
+from core.ecrans import PARC
 from frais.models import CategorieFrais, DepenseFrais, NoteFrais
+from gestion import services as gs
+from immobilisations import services as ims
+from immobilisations.models import CategorieImmobilisation, Immobilisation
+from maintenance.models import Releve, TempsPasse
+from maintenance.tests import utilisateur
+from parc import services as pcs
+from parc.models import Plein, Vehicule
 from planteurs import services as ps
 from planteurs.models import CommandeAchatFDT, LotFDT, PrixApromac, TicketPesee
 from rh import missions as rm
@@ -401,3 +409,45 @@ class NotesDeFrais(EnEuros):
         contenu = self.page(f'/e/notes-frais/{n.pk}/')
         for texte in ('65\u202f595,70', 'XOF', '0,00152449'):
             self.assertIn(texte, contenu)
+
+
+class GestionEtParcs(EnEuros):
+    """Contrôle de gestion, immobilisations, maintenance et parc d'une société tenue en euros : les aides des tests de
+    chaque application, montants au centime."""
+
+    def test_plein_de_carburant_au_centime(self):
+        centre = CentreCout.objects.create(code='VH0001', libelle='Camion de collecte VH0001', type='INDIRECT', unite_oeuvre='km')
+        camion = Vehicule.objects.create(
+            immatriculation='4521 JK 01', type='CAMION', categorie='COLLECTE', marque='Renault', modele='Kerax 380', capacite=19,
+            reservoir=300, consommation_reference=32, usine=Usine.objects.get(code='U01'), centre_cout=centre,
+            carburant=Article.objects.get(code='GASOIL'))
+        Releve.objects.create(compteur=camion.compteur_principal(), date=date(2026, 2, 1), valeur=84000)
+        plein = Plein.objects.create(vehicule=camion, date=date(2026, 2, 15), compteur=84600, quantite=D('45.5'), source='CARTE',
+                                     fournisseur=Tiers.objects.create(type='FRAIS_GENERAUX', nom='Petro Ivoire'),
+                                     prix_unitaire=D('1.789'), complet=True, carte='PI-0042')
+        message = pcs.valider_plein(plein, utilisateur('parc', PARC))
+        plein.refresh_from_db()
+        self.assertEqual(plein.montant, D('81.40'))                                  # 45,5 × 1,789 = 81,3995
+        self.assertTrue(message.startswith(f'Plein {plein.numero} validé : 45,5 L, 81,40 €.'), message)
+
+    def test_dotation_au_centime(self):
+        i = Immobilisation.objects.create(designation='Séchoir 3', categorie=CategorieImmobilisation.objects.get(code='MATERIEL'),
+                                          valeur=D('12345.67'), duree=5, date_acquisition=date(2026, 1, 1))
+        ims.mettre_en_service(i, None, {'date': '2026-01-01'})
+        montants = list(i.echeances.order_by('date').values_list('montant', flat=True))
+        self.assertEqual((len(montants), montants[0], sum(montants)), (60, D('205.76'), D('12345.67')))
+
+    def test_main_d_oeuvre_au_centime(self):
+        self.assertEqual(TempsPasse(heures=D('2.5'), taux_horaire=D('37.35')).cout(), D('93.38'))     # 93,375
+
+    def test_tresorerie_nette_en_euros(self):
+        CompteTresorerie.objects.filter(compte__numero='521').update(solde_initial=D('1000.50'))
+        self.assertEqual(gs.tresorerie_nette(date(2026, 3, 31)), D('1000.50'))
+        self.page('/gestion/tresorerie/')
+
+    def test_indicateurs_en_euros(self):
+        contenu = self.page('/gestion/')
+        self.assertIn('€/kg', contenu)
+        self.assertNotIn('F/kg', contenu)
+        self.assertNotIn('F par kilo', contenu)
+        self.assertIn('en € par kilo', self.page('/gestion/couts/'))

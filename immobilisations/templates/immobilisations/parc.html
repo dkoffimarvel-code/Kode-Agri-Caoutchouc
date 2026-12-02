@@ -9,13 +9,13 @@
 <select name="usine" onchange="this.form.submit()"><option value="">Site : tous</option>{% for u in usines %}<option value="{{ u.pk|id }}" {% if u == usine %}selected{% endif %}>{{ u }}</option>{% endfor %}</select>
 <button class="btn">Afficher</button></form>
 <div class="kpis">
-<div class="kpi"><div class="v">{{ p.valeur_brute|montant }}</div><div class="l">Valeur brute en service (FCFA)</div></div>
+<div class="kpi"><div class="v">{{ p.valeur_brute|montant }}</div><div class="l">Valeur brute en service ({{ devise_societe.symbole }})</div></div>
 <div class="kpi"><div class="v">{{ p.amortissements|montant }}</div><div class="l">Amortissements cumulés</div></div>
 <div class="kpi"><div class="v">{{ p.depreciations|montant }}</div><div class="l">Dépréciations</div></div>
 <div class="kpi"><div class="v">{{ p.vnc|montant }}</div><div class="l">Valeur nette comptable</div></div>
 <div class="kpi"><div class="v">{{ p.en_service }}</div><div class="l">Immobilisations en service</div></div>
-<div class="kpi"><div class="v">{{ p.a_mettre_en_service }}</div><div class="l">À mettre en service</div><div class="d">{{ p.valeur_en_attente|montant }} FCFA</div></div>
-<div class="kpi"><div class="v">{{ p.sorties }}</div><div class="l">Cédées ou mises au rebut</div><div class="d">{{ p.valeur_sortie|montant }} FCFA de valeur brute</div></div>
+<div class="kpi"><div class="v">{{ p.a_mettre_en_service }}</div><div class="l">À mettre en service</div><div class="d">{{ p.valeur_en_attente|montant }} {{ devise_societe.symbole }}</div></div>
+<div class="kpi"><div class="v">{{ p.sorties }}</div><div class="l">Cédées ou mises au rebut</div><div class="d">{{ p.valeur_sortie|montant }} {{ devise_societe.symbole }} de valeur brute</div></div>
 </div>
 <div class="deux">
 <div class="carte"><h2>En service, par catégorie</h2><table><thead><tr><th>Catégorie</th><th class="num">Nombre</th><th class="num">Valeur brute</th><th class="num">Valeur nette</th></tr></thead>

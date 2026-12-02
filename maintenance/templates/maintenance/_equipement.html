@@ -4,11 +4,11 @@
 <div class="kpi"><div class="v"><span class="badge {% if objet.etat == 'En service' %}ok{% else %}ko{% endif %}">{{ objet.etat }}</span></div><div class="l">État</div></div>
 {% if fiabilite %}<div class="kpi"><div class="v">{% if fiabilite.disponibilite is not None %}{{ fiabilite.disponibilite|jours }} %{% else %}—{% endif %}</div><div class="l">Disponibilité depuis le 1er janvier</div></div>
 <div class="kpi"><div class="v">{{ fiabilite.pannes }}</div><div class="l">Pannes</div><div class="d">MTBF {{ fiabilite.mtbf|num }} h · MTTR {{ fiabilite.mttr|num }} h</div></div>{% endif %}
-<div class="kpi"><div class="v">{{ arbitrage.cout_12_mois|montant }}</div><div class="l">Coût de maintenance sur douze mois (FCFA)</div>{% if arbitrage.vnc is not None %}<div class="d">Valeur nette comptable : {{ arbitrage.vnc|montant }}</div>{% endif %}</div>
+<div class="kpi"><div class="v">{{ arbitrage.cout_12_mois|montant }}</div><div class="l">Coût de maintenance sur douze mois ({{ devise_societe.symbole }})</div>{% if arbitrage.vnc is not None %}<div class="d">Valeur nette comptable : {{ arbitrage.vnc|montant }}</div>{% endif %}</div>
 </div>
 {% if arbitrage.a_etudier %}<p class="note"><span class="badge ko">Remplacement à étudier</span> Sur douze mois, la maintenance a coûté plus que la valeur nette comptable de l'immobilisation.</p>{% endif %}
 <h2>Historique des interventions</h2>
-<div class="tableau"><table><thead><tr><th>OT</th><th>Date</th><th>Équipement</th><th>Type</th><th>Cause</th><th class="num">Arrêt (h)</th><th class="num">Coût (FCFA)</th><th>Statut</th></tr></thead>
+<div class="tableau"><table><thead><tr><th>OT</th><th>Date</th><th>Équipement</th><th>Type</th><th>Cause</th><th class="num">Arrêt (h)</th><th class="num">Coût ({{ devise_societe.symbole }})</th><th>Statut</th></tr></thead>
 {% for ot in ordres %}<tr><td><a href="{% url 'detail' 'ordres-travail' ot.pk %}">{{ ot.numero }}</a></td><td>{{ ot.date|date:'d/m/Y' }}</td><td>{{ ot.equipement.designation }}</td><td>{{ ot.type }}</td><td>{{ ot.cause|default:'—' }}</td><td class="num">{{ ot.duree_arret|jours }}</td><td class="num">{{ ot.cout_total|montant }}</td><td>{% valeur ot 'statut' %}</td></tr>
 {% empty %}<tr><td colspan="8" class="vide">Aucune intervention enregistrée.</td></tr>{% endfor %}</table></div>
 {% if pieces_critiques %}<h2>Pièces critiques</h2><p>{% for p in pieces_critiques %}{{ p.article.designation }} (minimum {{ p.stock_minimum|jours }}){% if not forloop.last %}, {% endif %}{% endfor %} — <a href="{% url 'maintenance-pieces' %}">état du stock</a>.</p>{% endif %}

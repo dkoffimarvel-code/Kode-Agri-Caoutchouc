@@ -74,7 +74,7 @@ class Contrats(BaseContrats):
     def test_le_contrat_se_signe_par_la_direction_et_couvre_son_perimetre(self):
         contrat = self.contrat(signer=False)
         self.assertEqual((contrat.numero, contrat.statut, contrat.couvre(self.bruleur), contrat.tarif()),
-                         ('CTM-2026-0001', 'BROUILLON', False, '450 000 FCFA par intervention'))
+                         ('CTM-2026-0001', 'BROUILLON', False, '450\u202f000 FCFA par intervention'))
         with self.assertRaisesMessage(ErreurMetier, 'direction'):
             ct.signer(contrat, self.resp)
         self.assertIn('31/12/2026', ct.signer(contrat, self.dg))
@@ -110,7 +110,7 @@ class Contrats(BaseContrats):
         self.contrat(signer=False, date_fin=date(2026, 1, 1)).full_clean()         # un contrat d'un jour
         forfait = self.contrat(signer=False, type='FORFAIT', prix_intervention=None, montant_forfait=300000, facturation='TRIMESTRIELLE')
         forfait.full_clean()
-        self.assertEqual(forfait.tarif(), '300 000 FCFA trimestrielle')
+        self.assertEqual(forfait.tarif(), '300\u202f000 FCFA trimestrielle')
         incomplet = self.contrat(signer=False, prix_intervention=None)
         with self.assertRaisesMessage(ErreurMetier, 'prix'):
             ct.signer(incomplet, self.dg)                                 # la signature contrôle le contrat
@@ -130,7 +130,7 @@ class Circuits(BaseContrats):
         ot = self.ot(equipement=self.bruleur, description='Révision du brûleur par le constructeur', date_prevue=date(2026, 3, 9))
         with self.assertRaisesMessage(ErreurMetier, 'responsable'):
             ct.externaliser(ot, self.tech, {'contrat': contrat.pk})
-        self.assertIn('pré-remplie au tarif du contrat (450 000 FCFA)', ct.externaliser(ot, self.resp, {'contrat': contrat.pk}))
+        self.assertIn('pré-remplie au tarif du contrat (450\u202f000 FCFA)', ct.externaliser(ot, self.resp, {'contrat': contrat.pk}))
         da = DemandeAchat.objects.get(ordre_travail=ot)
         offre, = da.offres.all()
         self.assertEqual((ot.externe, ot.contrat, ot.prestataire, da.statut, da.date_besoin, da.entrepot, offre.fournisseur),

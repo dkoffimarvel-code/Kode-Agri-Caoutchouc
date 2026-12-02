@@ -2,7 +2,7 @@
 <div class="kpis">
 <div class="kpi"><div class="v"><span class="badge {% if objet.etat == 'Disponible' %}ok{% elif objet.etat == 'Hors parc' %}attente{% else %}ko{% endif %}">{{ objet.etat }}</span></div><div class="l">État</div></div>
 <div class="kpi"><div class="v">{{ objet.releve_affiche }}</div><div class="l">Dernier relevé du compteur</div></div>
-<div class="kpi"><div class="v">{{ cout.total|montant }}</div><div class="l">Coût depuis le 1er janvier (FCFA)</div><div class="d">{% if cout.par_unite is not None %}{{ cout.par_unite|num }} FCFA par {{ cout.unite }}{% else %}—{% endif %}</div></div>
+<div class="kpi"><div class="v">{{ cout.total|montant }}</div><div class="l">Coût depuis le 1er janvier ({{ devise_societe.symbole }})</div><div class="d">{% if cout.par_unite is not None %}{{ cout.par_unite|num }} {{ devise_societe.symbole }} par {{ cout.unite }}{% else %}—{% endif %}</div></div>
 </div>
 {% if non_conformites %}<p class="note"><span class="badge ko">Non conforme</span> {% for n in non_conformites %}{{ n }}{% if not forloop.last %} ; {% endif %}{% endfor %} — à régulariser : le véhicule ne part plus en mission.</p>{% endif %}
 <h2>Coût de revient depuis le 1er janvier</h2>
@@ -18,6 +18,6 @@
 {% for plan in plans %}<tr><td><a href="{% url 'detail' 'plans-preventifs' plan.pk %}">{{ plan.libelle }}</a></td><td>{{ plan.frequence }}</td><td>{{ plan.echeance }}</td><td class="num">{{ plan.avance|qte }} {{ objet.unite }}</td><td>{% if plan.actif %}Oui{% else %}Non{% endif %}</td></tr>
 {% empty %}<tr><td colspan="5" class="vide">Aucun plan d'entretien : le responsable maintenance les crée au kilométrage ou aux heures-moteur.</td></tr>{% endfor %}</table></div>
 <h2>Historique d'entretien</h2>
-<div class="tableau"><table><thead><tr><th>OT</th><th>Date</th><th>Type</th><th>Travaux</th><th class="num">Coût (FCFA)</th><th>Statut</th></tr></thead>
+<div class="tableau"><table><thead><tr><th>OT</th><th>Date</th><th>Type</th><th>Travaux</th><th class="num">Coût ({{ devise_societe.symbole }})</th><th>Statut</th></tr></thead>
 {% for ot in ordres %}<tr><td><a href="{% url 'detail' 'ordres-travail' ot.pk %}">{{ ot.numero }}</a></td><td>{{ ot.date|date:'d/m/Y' }}</td><td>{{ ot.type }}</td><td>{{ ot.description|truncatechars:70 }}</td><td class="num">{{ ot.cout_total|montant }}</td><td>{% valeur ot 'statut' %}</td></tr>
 {% empty %}<tr><td colspan="6" class="vide">Aucune intervention enregistrée.</td></tr>{% endfor %}</table></div>

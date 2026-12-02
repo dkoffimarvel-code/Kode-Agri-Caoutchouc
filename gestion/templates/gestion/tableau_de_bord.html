@@ -9,7 +9,7 @@
 <div class="d">{% if i.cible is not None %}Cible : {{ i.cible|num }}<br>{% endif %}{% if i.standard is not None %}Standard : {{ i.standard|num }}<br>{% endif %}{% if i.seuil is not None %}Seuil d'alerte : {% if i.haut %}au-dessus de{% else %}en dessous de{% endif %} {{ i.seuil|num }}<br>{% endif %}
 Période précédente : {{ i.precedent|num }}{% if i.variation is not None %} ({% if i.variation > 0 %}+{% endif %}{{ i.variation|num }}){% endif %}</div></div>{% endfor %}</div>
 <div class="deux">
-<div class="carte"><h2>Cascade du coût de revient — F par kilo</h2><table>
+<div class="carte"><h2>Cascade du coût de revient — {{ devise_societe.symbole }} par kilo</h2><table>
 <tr><td>Matière — coût d'achat FDT</td><td class="num">{{ cascade.matiere|num }}</td></tr>
 <tr><td>Coût d'usinage</td><td class="num">{{ cascade.usinage|num }}</td></tr>
 <tr><td>Frais de mise à FOB</td><td class="num">{{ cascade.mise_a_fob|num }}</td></tr>
@@ -20,7 +20,7 @@ Période précédente : {{ i.precedent|num }}{% if i.variation is not None %} ({
 <tr><td>Prix de vente moyen</td><td class="num">{{ cascade.prix_vente|num }}</td></tr>
 <tr class="fort"><td>Marge nette</td><td class="num">{{ cascade.marge|num }}</td></tr></table>
 <p class="note">{{ cascade.kg_produits|num }} kg produits, {{ cascade.kg_vendus|num }} kg vendus, {{ cascade.kg_fdt|num }} kg de fond de tasse traités. <a href="{% url 'gestion-couts' %}?{{ request.GET.urlencode }}">Reporting des coûts</a></p></div>
-<div class="carte"><h2>Résultat de gestion — FCFA</h2><table>
+<div class="carte"><h2>Résultat de gestion — {{ devise_societe.symbole }}</h2><table>
 <tr><td>Chiffre d'affaires</td><td class="num">{{ resultat.CA|montant }}</td></tr>
 <tr><td>Marge sur coût de production</td><td class="num">{{ resultat.MARGE_PRODUCTION|montant }}</td></tr>
 <tr><td>Marge sur coût de revient FOB</td><td class="num">{{ resultat.MARGE_FOB|montant }}</td></tr>
