@@ -49,6 +49,7 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('IMM', 'Fiche immobilisation', 'IMM-', '', 5, 'JAMAIS'), ('SOR', 'Sortie d\'immobilisation', 'SOR-', 'AAAA', 4, 'ANNUELLE'),
     ('DPI', 'Dépréciation d\'immobilisation', 'DPI-', 'AAAA', 4, 'ANNUELLE'),
     ('RVI', 'Réévaluation d\'immobilisation', 'RVI-', 'AAAA', 4, 'ANNUELLE'),
+    ('INI', 'Inventaire physique des immobilisations', 'INI-', 'AAAA', 4, 'ANNUELLE'),
     ('MAT', 'Matricule salarié', 'MAT-', '', 4, 'JAMAIS'), ('NDF', 'Note de frais', 'NDF-', 'AAAA', 4, 'ANNUELLE'),
     ('RBF', 'Remboursement de notes de frais', 'RBF-', 'AAAA', 4, 'ANNUELLE'),
     ('CTT', 'Contrat de travail', 'CTT-', 'AAAA', 4, 'ANNUELLE'),

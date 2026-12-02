@@ -7,7 +7,7 @@ from core.models import CentreCout, Usine
 from maintenance.models import Compteur
 from . import services as s
 from .models import (CategorieImmobilisation, DepreciationImmobilisation, EcheanceAmortissement, Immobilisation,
-                     ReevaluationImmobilisation, SortieImmobilisation)
+                     InventaireImmobilisations, ReevaluationImmobilisation, SortieImmobilisation)
 
 G = 'Immobilisations'
 EQUIPE = [COMPTA, ADMIN]                 # saisie, mise en service, dotations, sorties
@@ -220,6 +220,61 @@ class Sorties(Ressource):
 
     def contexte(self, obj, request):
         return {'apercu': obj.apercu()}
+
+
+@enregistrer
+class Inventaires(Ressource):
+    """§ 5.3.6 — inventaire physique : préparation, feuille de comptage, saisie du comptage, clôture et état des écarts."""
+    modele = InventaireImmobilisations
+    slug = 'inventaires-immobilisations'
+    groupe = G
+    titre = 'Inventaires physiques'
+    colonnes = ('numero', 'date', 'usine', 'responsable', 'statut')
+    recherche = ('numero', 'observation')
+    filtres = ('statut', 'usine')
+    periode = 'date'
+    champs = ['date', 'usine', 'responsable', 'observation']
+    sections = [('Inventaire', ['numero', 'date', 'usine', 'responsable', 'statut', 'observation'])]
+    lignes = [Lignes('Biens à compter', 'lignes', ('immobilisation', 'immobilisation__usine', 'designation',
+                                                  'localisation_attendue', 'trouve', 'localisation', 'etat', 'observation'),
+                     champs=['designation', 'trouve', 'localisation', 'etat', 'observation'],
+                     editable=lambda i: i.statut == 'EN_COURS', supprimable=False,
+                     actions=[Action('retirer', 'Retirer', s.retirer_ligne_inventaire,
+                                     lambda l: not l.immobilisation_id and l.inventaire.statut == 'EN_COURS', style='danger',
+                                     confirmer='Retirer ce bien non répertorié de l\'inventaire ?')])]
+    actions = [
+        Action('preparer', 'Préparer', s.preparer_inventaire, lambda i: i.statut == 'BROUILLON', style='primaire',
+               confirmer='Préparer ? Les biens en service du site sont chargés, à vérifier ; le site ne change plus.'),
+        Action('cloturer', 'Clôturer', s.cloturer_inventaire, lambda i: i.statut == 'EN_COURS', style='primaire',
+               confirmer='Clôturer ? Les localisations constatées passent sur les fiches et l\'état des écarts est arrêté ; '
+                         'les lignes ne changent plus.'),
+    ]
+    suppression = True
+    roles = EQUIPE
+    lecteurs = [CDG, DG]
+
+    def champs_pour(self, obj):
+        # Une fois les biens chargés, le site ne change plus : les lignes sont celles de ce site.
+        return self.champs if obj is None or obj.statut == 'BROUILLON' else [c for c in self.champs if c != 'usine']
+
+    def modifiable(self, obj):
+        return obj.statut != 'CLOTURE'
+
+    def formulaire(self, form, request, obj):
+        if obj is None and 'responsable' in form.fields:
+            form.fields['responsable'].initial = request.user.pk
+
+    def formulaire_ligne(self, lignes, form, request, obj):
+        if form.instance.immobilisation_id:        # bien attendu : sa désignation est celle de sa fiche
+            form.fields['designation'].disabled = True
+        else:                                      # bien non répertorié : trouvé, par définition
+            form.fields.pop('trouve', None)
+
+    def liens(self, obj):
+        if obj.statut == 'BROUILLON':
+            return []
+        return [('Feuille de comptage', reverse('immobilisations-feuille-comptage', args=[obj.pk])),
+                ('État des écarts', reverse('immobilisations-ecarts-inventaire', args=[obj.pk]))]
 
 
 page(G, 'Parc des immobilisations', 'immobilisations-parc', LECTURE)

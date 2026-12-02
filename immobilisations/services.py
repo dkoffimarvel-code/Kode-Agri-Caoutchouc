@@ -8,7 +8,8 @@ from decimal import Decimal
 from django.db.models import F, Q, Sum
 
 from core.models import ZERO, ErreurMetier, compte_regle, date_saisie, ecrire, journal_regle, journaliser, param_texte
-from .models import DepreciationImmobilisation, EcheanceAmortissement, Immobilisation, fcfa
+from .models import (DepreciationImmobilisation, EcheanceAmortissement, Immobilisation, LigneInventaireImmobilisation,
+                     fcfa)
 from .plan import fin_de_mois, jours_360
 
 DIXIEME = Decimal('0.1')
@@ -570,3 +571,82 @@ def pieces_du_mois(mois):
         pieces.append({'ecriture': ecriture, 'lignes': list(lignes.values()), 'debit': debit, 'credit': credit,
                        'equilibree': debit == credit})
     return pieces
+
+
+# ---------------------------------------------------------------- Inventaire physique (§ 5.3.6)
+
+def _pluriel(n, singulier, pluriel):
+    return f'{n} {singulier if n < 2 else pluriel}'
+
+
+@transaction.atomic
+def preparer_inventaire(inv, user=None, data=None):
+    """« Préparer » : une ligne à vérifier par bien en service du site (de tout le parc, sans site), avec la localisation
+    que porte sa fiche ; le comptage commence."""
+    if inv.statut != 'BROUILLON':
+        raise ErreurMetier('Cet inventaire est déjà préparé : complétez ses lignes.')
+    biens = Immobilisation.objects.filter(statut='EN_SERVICE').order_by('localisation', 'numero')
+    if inv.usine_id:
+        biens = biens.filter(usine_id=inv.usine_id)
+    lignes = LigneInventaireImmobilisation.objects.bulk_create(
+        LigneInventaireImmobilisation(inventaire=inv, immobilisation=i, designation=i.designation,
+                                      localisation_attendue=i.localisation) for i in biens)
+    inv.statut = 'EN_COURS'
+    inv.save(update_fields=['statut'])
+    journaliser(user, inv, 'Préparation', _pluriel(len(lignes), 'bien à compter', 'biens à compter'))
+    return (f'{_pluriel(len(lignes), "bien à compter", "biens à compter")} : imprimez la feuille de comptage, puis '
+            'saisissez le résultat ligne par ligne et ajoutez les biens trouvés sans fiche.')
+
+
+@transaction.atomic
+def cloturer_inventaire(inv, user=None, data=None):
+    """« Clôturer » : refusée tant qu'un bien reste à vérifier. Les localisations constatées passent sur les fiches
+    (journalisé) et l'état des écarts est arrêté ; aucune sortie n'en découle : mettre au rebut un bien manquant est une
+    décision comptable, prise depuis l'état des écarts."""
+    if inv.statut != 'EN_COURS':
+        raise ErreurMetier('Cet inventaire est déjà clôturé.' if inv.statut == 'CLOTURE'
+                           else 'Cet inventaire n\'a pas de biens à compter : préparez-le d\'abord.')
+    restants = list(inv.lignes.filter(trouve='A_VERIFIER').values_list('immobilisation__numero', flat=True))
+    if restants:
+        n = len(restants)
+        raise ErreurMetier(f'Clôture impossible : {n} {"bien reste" if n < 2 else "biens restent"} à vérifier '
+                           f'({", ".join(restants[:10])}{", …" if n > 10 else ""}). Indiquez pour chacun s\'il a été trouvé.')
+    reportees = 0
+    for ligne in inv.lignes.filter(immobilisation__isnull=False, trouve='OUI').exclude(localisation='') \
+            .select_related('immobilisation'):
+        immo = ligne.immobilisation
+        if ligne.localisation != immo.localisation:
+            avant, immo.localisation = immo.localisation, ligne.localisation
+            immo.save(update_fields=['localisation'])
+            journaliser(user, immo, 'Localisation inventoriée', f'{avant or "—"} → {immo.localisation} (inventaire {inv.numero})')
+            reportees += 1
+    inv.statut = 'CLOTURE'
+    inv.save(update_fields=['statut'])
+    e = ecarts_inventaire(inv)
+    bilan = (f'{_pluriel(len(e["manquants"]), "manquant", "manquants")}, '
+             f'{_pluriel(len(e["non_repertories"]), "bien non répertorié", "biens non répertoriés")}, '
+             f'{_pluriel(len(e["hors_service"]), "bien hors service", "biens hors service")}')
+    journaliser(user, inv, 'Clôture', bilan)
+    return (f'Inventaire clôturé : {_pluriel(reportees, "localisation reportée", "localisations reportées")} sur les fiches ; '
+            f'{bilan}. Voyez l\'état des écarts.')
+
+
+def ecarts_inventaire(inv):
+    """État des écarts : biens attendus non trouvés, biens trouvés sans fiche, biens attendus trouvés hors service, et
+    biens trouvés ailleurs qu'à leur localisation attendue (reportée sur la fiche à la clôture)."""
+    lignes = list(inv.lignes.select_related('immobilisation__usine'))
+    return {'manquants': [l for l in lignes if l.immobilisation_id and l.trouve == 'NON'],
+            'non_repertories': [l for l in lignes if not l.immobilisation_id],
+            'hors_service': [l for l in lignes if l.immobilisation_id and l.trouve == 'OUI' and l.etat == 'HORS_SERVICE'],
+            'deplaces': [l for l in lignes if l.deplace()]}
+
+
+def retirer_ligne_inventaire(ligne, user=None, data=None):
+    """Retire un bien non répertorié saisi par erreur. Un bien attendu ne se retire pas : il est trouvé ou non, sans quoi
+    l'état des écarts perdrait un manquant."""
+    if ligne.immobilisation_id:
+        raise ErreurMetier('Un bien attendu ne se retire pas de l\'inventaire : indiquez s\'il a été trouvé.')
+    if ligne.inventaire.statut != 'EN_COURS':
+        raise ErreurMetier('Cet inventaire est clôturé : ses lignes ne changent plus.')
+    ligne.delete()
+    return 'Bien non répertorié retiré de l\'inventaire.'

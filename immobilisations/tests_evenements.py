@@ -11,16 +11,16 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from core.ecrans import CDG, COMPTA
+from core.ecrans import CDG, COMPTA, DG
 from django.db.models import Sum
 
 from compta import services as cs
 from compta.models import FactureFournisseur, LigneFacture
-from core.models import (CentreCout, Compte, Ecriture, EcritureAnalytique, ErreurMetier, LigneEcriture, Parametre, Tiers,
-                         Usine)
+from core.models import (CentreCout, Compte, Ecriture, EcritureAnalytique, ErreurMetier, Historique, LigneEcriture,
+                         Parametre, Tiers, Usine)
 from immobilisations import services as s
 from immobilisations.models import (CategorieImmobilisation, DepreciationImmobilisation, Immobilisation,
-                                    ReevaluationImmobilisation,
+                                    InventaireImmobilisations, LigneInventaireImmobilisation, ReevaluationImmobilisation,
                                     SortieImmobilisation)
 from immobilisations.tests import AidesFacture, Base, solde
 from maintenance.models import Compteur, Equipement, Releve
@@ -717,3 +717,251 @@ class FacturesMultiples(AidesFacture):
         import_module('compta.migrations.0009_plusieurs_factures_par_fiche').renseigner_valeur_immobilisee(apps, None)
         self.assertEqual(list(LigneFacture.objects.values_list('immobilisation__designation', 'valeur_immobilisee')),
                          [('Presse à balles', 8000000)])
+
+
+class Inventaires(Base):
+    """§ 5.3.6 — inventaire physique du parc : préparation, comptage, clôture et état des écarts."""
+
+    def setUp(self):
+        self.compta = utilisateur('compta', COMPTA)
+
+    def parc_u01(self):
+        """À U01 : le séchoir et la presse en service à l'« Atelier A », un broyeur à mettre en service ; à U02, un groupe
+        électrogène en service."""
+        u01 = Usine.objects.get(code='U01')
+        sechoir = self.en_service(usine=u01, localisation='Atelier A')
+        presse = self.en_service(designation='Presse', usine=u01, localisation='Atelier A', numero_serie='PR-778')
+        self.immobilisation(designation='Broyeur', usine=u01, localisation='Atelier A')
+        self.en_service(designation='Groupe électrogène', usine=Usine.objects.get(code='U02'), localisation='Local technique')
+        return sechoir, presse
+
+    def pompe(self):
+        return self.en_service(designation='Pompe', usine=Usine.objects.get(code='U01'), localisation='Station')
+
+    def inventaire(self, **champs):
+        return InventaireImmobilisations.objects.create(**{'date': date(2026, 6, 30), 'usine': Usine.objects.get(code='U01'),
+                                                           'responsable': self.compta, **champs})
+
+    def compter(self, ligne, **champs):
+        for nom, valeur in champs.items():
+            setattr(ligne, nom, valeur)
+        ligne.full_clean()
+        ligne.save()
+
+    def url(self, nom, *args):
+        return reverse(nom, args=['inventaires-immobilisations', *args])
+
+    def test_preparer_charge_les_biens_en_service_du_site(self):
+        """Deux fiches en service à U01, une à mettre en service, une en service sur un autre site : deux lignes, à
+        vérifier, avec leur localisation attendue. Sans site, l'inventaire couvre tout le parc en service."""
+        sechoir, presse = self.parc_u01()
+        inv = self.inventaire()
+        self.assertEqual((inv.numero[:4], inv.statut), ('INI-', 'BROUILLON'))
+        s.preparer_inventaire(inv, self.compta)
+        inv.refresh_from_db()
+        self.assertEqual(inv.statut, 'EN_COURS')
+        self.assertEqual([(l.immobilisation, l.designation, l.localisation_attendue, l.trouve, l.localisation)
+                          for l in inv.lignes.all()],
+                         [(sechoir, 'Séchoir 3', 'Atelier A', 'A_VERIFIER', ''), (presse, 'Presse', 'Atelier A', 'A_VERIFIER', '')])
+        with self.assertRaisesMessage(ErreurMetier, 'déjà préparé'):
+            s.preparer_inventaire(inv, self.compta)
+        tout = self.inventaire(usine=None)
+        s.preparer_inventaire(tout, self.compta)
+        self.assertEqual(sorted(l.designation for l in tout.lignes.all()), ['Groupe électrogène', 'Presse', 'Séchoir 3'])
+
+    def test_cloture_reporte_les_localisations_et_liste_les_ecarts(self):
+        """Trouvée à « Atelier B » : la fiche y passe. Non trouvée : manquante, avec le lien de mise au rebut. Un bien
+        non répertorié et un bien hors service figurent à l'état des écarts. Aucune sortie n'est créée. La presse est
+        saisie de façon contradictoire (non trouvée, avec une localisation et un état) : elle reste manquante, sans plus ;
+        la pompe, hors service, est trouvée à sa place ; le compresseur non répertorié, hors service lui aussi, ne
+        figure qu'aux non répertoriés."""
+        sechoir, presse = self.parc_u01()
+        pompe = self.pompe()
+        bascule = self.en_service(designation='Bascule', usine=Usine.objects.get(code='U01'), localisation='Quai')
+        inv = self.inventaire()
+        s.preparer_inventaire(inv, self.compta)
+        ligne = {l.immobilisation: l for l in inv.lignes.all()}
+        self.compter(ligne[bascule], trouve='OUI')                  # localisation constatée vide : à sa place
+        self.compter(ligne[sechoir], trouve='OUI', localisation='Atelier B', etat='USAGE')
+        self.compter(ligne[presse], trouve='NON', localisation='Atelier C', etat='HORS_SERVICE')
+        self.compter(ligne[pompe], trouve='OUI', localisation='Station', etat='HORS_SERVICE')
+        inconnu = LigneInventaireImmobilisation(inventaire=inv, designation='Compresseur sans plaque', localisation='Atelier B',
+                                                etat='HORS_SERVICE', observation='Aucune étiquette')
+        self.compter(inconnu)
+        self.assertEqual(inconnu.trouve, 'OUI')
+        self.client.force_login(self.compta)
+        ecarts = reverse('immobilisations-ecarts-inventaire', args=[inv.pk])
+        rebut = reverse('creer', args=['sorties-immobilisations']) + f'?immobilisation={presse.pk}&type=REBUT'
+        provisoire = self.client.get(ecarts).content.decode()
+        self.assertIn('provisoire', provisoire)
+        self.assertNotIn(rebut, provisoire)                  # la décision attend la clôture
+        s.cloturer_inventaire(inv, self.compta)
+        for objet in (inv, sechoir, presse, pompe, bascule):
+            objet.refresh_from_db()
+        self.assertEqual(inv.statut, 'CLOTURE')
+        self.assertEqual((sechoir.localisation, presse.localisation, pompe.localisation, bascule.localisation),
+                         ('Atelier B', 'Atelier A', 'Station', 'Quai'))
+        self.assertEqual(list(Historique.objects.filter(action='Localisation inventoriée').values_list('objet_id', 'detail')),
+                         [(str(sechoir.pk), f'Atelier A → Atelier B (inventaire {inv.numero})')])
+        etat = s.ecarts_inventaire(inv)
+        self.assertEqual({cle: [l.immobilisation or l.designation for l in lignes] for cle, lignes in etat.items()},
+                         {'manquants': [presse], 'non_repertories': ['Compresseur sans plaque'], 'hors_service': [pompe],
+                          'deplaces': [sechoir]})
+        self.assertFalse(SortieImmobilisation.objects.exists())
+        page = self.client.get(ecarts).content.decode()
+        self.assertIn(rebut, page)
+        for texte in ('Compresseur sans plaque', 'Aucune étiquette', 'Pompe', 'Atelier B'):
+            self.assertIn(texte, page)
+        self.assertEqual(self.client.get(rebut).context['form'].initial, {'immobilisation': str(presse.pk), 'type': 'REBUT'})
+        self.client.force_login(utilisateur('cdg', CDG))                 # le contrôle de gestion consulte, sans décider
+        self.assertNotIn(rebut, self.client.get(ecarts).content.decode())
+        self.client.force_login(self.compta)
+        Immobilisation.objects.filter(pk=presse.pk).update(statut='REBUT')     # sortie du parc depuis : plus de lien
+        self.assertNotIn(rebut, self.client.get(ecarts).content.decode())
+
+    def test_cloture_refusee_avec_des_lignes_a_verifier(self):
+        sechoir, presse = self.parc_u01()
+        inv = self.inventaire()
+        s.preparer_inventaire(inv, self.compta)
+        self.compter(inv.lignes.get(immobilisation=sechoir), trouve='OUI', localisation='Atelier B')
+        with self.assertRaisesMessage(ErreurMetier, f'1 bien reste à vérifier ({presse.numero})'):
+            s.cloturer_inventaire(inv, self.compta)
+        inv.refresh_from_db()
+        sechoir.refresh_from_db()
+        self.assertEqual((inv.statut, sechoir.localisation), ('EN_COURS', 'Atelier A'))
+        with self.assertRaisesMessage(ErreurMetier, 'préparez'):
+            s.cloturer_inventaire(self.inventaire(), self.compta)
+
+    def test_feuille_de_comptage_par_localisation(self):
+        """Une section par localisation attendue, dans l'ordre des localisations puis des numéros ; les biens déjà saisis
+        comme non répertoriés n'y figurent pas (la feuille sert au comptage). Liens depuis l'inventaire une fois préparé."""
+        pompe = self.pompe()
+        sechoir, presse = self.parc_u01()
+        inv = self.inventaire()
+        self.client.force_login(self.compta)
+        self.assertNotIn(reverse('immobilisations-feuille-comptage', args=[inv.pk]),
+                         self.client.get(self.url('detail', inv.pk)).content.decode())
+        s.preparer_inventaire(inv, self.compta)
+        LigneInventaireImmobilisation.objects.create(inventaire=inv, designation='Établi', localisation='Atelier A')
+        r = self.client.get(reverse('immobilisations-feuille-comptage', args=[inv.pk]))
+        self.assertTemplateUsed(r, 'impression.html')
+        self.assertEqual([(section['localisation'], [l.immobilisation for l in section['lignes']]) for section in r.context['sections']],
+                         [('Atelier A', [sechoir, presse]), ('Station', [pompe])])
+        page = r.content.decode()
+        for texte in (inv.numero, 'PR-778', 'Biens non répertoriés', 'Trouvé', 'Localisation constatée'):
+            self.assertIn(texte, page)
+        detail = self.client.get(self.url('detail', inv.pk)).content.decode()
+        self.assertIn(reverse('immobilisations-feuille-comptage', args=[inv.pk]), detail)
+        self.assertIn(reverse('immobilisations-ecarts-inventaire', args=[inv.pk]), detail)
+
+    def test_inventaire_de_tous_les_sites(self):
+        """Sans site, une « Station » à U01 et une autre à U02 font deux sections de la feuille, chacune avec son site ;
+        l'état des écarts situe chaque manquant sur son site."""
+        u01, u02 = Usine.objects.get(code='U01'), Usine.objects.get(code='U02')
+        pompe = self.pompe()
+        pompe2 = self.en_service(designation='Pompe de reprise', usine=u02, localisation='Station')
+        tout = self.inventaire(usine=None)
+        s.preparer_inventaire(tout, self.compta)
+        self.client.force_login(self.compta)
+        r = self.client.get(reverse('immobilisations-feuille-comptage', args=[tout.pk]))
+        self.assertEqual([(section['site'], section['localisation'], [l.immobilisation for l in section['lignes']])
+                          for section in r.context['sections']], [(u01, 'Station', [pompe]), (u02, 'Station', [pompe2])])
+        self.assertIn(f'{u02} — Station', r.content.decode())
+        self.assertIn('Site', self.client.get(self.url('detail', tout.pk)).context['tableaux'][0]['entetes'])
+        tout.lignes.update(trouve='NON')
+        page = self.client.get(reverse('immobilisations-ecarts-inventaire', args=[tout.pk])).content.decode()
+        self.assertIn(f'{u02} — Station', page)
+        site = self.inventaire()                                      # un seul site : ni section ni état ne le répètent
+        s.preparer_inventaire(site, self.compta)
+        r = self.client.get(reverse('immobilisations-feuille-comptage', args=[site.pk]))
+        self.assertEqual([(section['site'], section['localisation']) for section in r.context['sections']], [(None, 'Station')])
+
+    def test_saisie_des_lignes_a_l_ecran(self):
+        """Un bien attendu garde sa désignation et ne se retire pas ; un bien non répertorié exige sa désignation, est
+        trouvé d'office et se retire tant que l'inventaire n'est pas clôturé. Le site ne change plus après la préparation."""
+        sechoir, presse = self.parc_u01()
+        inv = self.inventaire()
+        s.preparer_inventaire(inv, self.compta)
+        self.client.force_login(self.compta)
+        attendue = inv.lignes.get(immobilisation=sechoir)
+        self.client.post(self.url('ligne_modifier', inv.pk, 'lignes', attendue.pk),
+                         {'designation': 'Autre chose', 'trouve': 'OUI', 'localisation': 'Atelier B', 'etat': 'USAGE'})
+        attendue.refresh_from_db()
+        self.assertEqual((attendue.designation, attendue.trouve, attendue.localisation, attendue.etat),
+                         ('Séchoir 3', 'OUI', 'Atelier B', 'USAGE'))
+        ajout = self.url('ligne_ajouter', inv.pk, 'lignes')
+        self.client.post(ajout, {'lignes-designation': ' ', 'lignes-localisation': 'Cour'})
+        self.assertEqual(inv.lignes.count(), 2)
+        for designation in ('Compresseur', 'Établi'):
+            self.client.post(ajout, {'lignes-designation': designation, 'lignes-localisation': 'Cour', 'lignes-trouve': 'NON'})
+        compresseur, etabli = inv.lignes.filter(immobilisation=None).order_by('id')
+        self.assertEqual((compresseur.designation, compresseur.trouve), ('Compresseur', 'OUI'))
+        retirer = lambda l: self.url('ligne_action', inv.pk, 'lignes', l.pk, 'retirer')   # noqa: E731
+        page = self.client.get(self.url('detail', inv.pk)).content.decode()
+        self.assertNotIn('name="lignes-trouve"', page)
+        self.assertIn('name="lignes-designation"', page)
+        self.assertIn(retirer(compresseur), page)
+        self.assertNotIn(retirer(attendue), page)
+        self.client.post(retirer(attendue))
+        self.client.post(retirer(compresseur))
+        self.assertEqual(list(inv.lignes.values_list('designation', flat=True)), ['Séchoir 3', 'Presse', 'Établi'])
+        self.assertNotIn('usine', self.client.get(self.url('modifier', inv.pk)).context['form'].fields)
+        self.compter(inv.lignes.get(immobilisation=presse), trouve='OUI')
+        s.cloturer_inventaire(inv, self.compta)
+        self.client.post(retirer(etabli))
+        self.assertTrue(inv.lignes.filter(pk=etabli.pk).exists())
+        self.assertNotIn(retirer(etabli), self.client.get(self.url('detail', inv.pk)).content.decode())
+        self.assertEqual(self.client.post(self.url('supprimer', inv.pk)).status_code, 404)    # clôturé : il fait foi
+        self.assertTrue(InventaireImmobilisations.objects.filter(pk=inv.pk).exists())
+        en_cours = self.inventaire()
+        s.preparer_inventaire(en_cours, self.compta)
+        self.client.post(self.url('supprimer', en_cours.pk))
+        self.assertFalse(InventaireImmobilisations.objects.filter(pk=en_cours.pk).exists())
+
+    def test_les_pages_ne_dependent_pas_du_nombre_de_biens(self):
+        u01 = Usine.objects.get(code='U01')
+
+        def requetes(n):
+            for k in range(n):
+                self.en_service(designation=f'Bien {k}', usine=u01, localisation=f'Atelier {k % 2}')
+            inv = self.inventaire(usine=None)
+            s.preparer_inventaire(inv, self.compta)
+            for k in range(n):
+                LigneInventaireImmobilisation.objects.create(inventaire=inv, designation=f'Établi {k}')
+            inv.lignes.filter(immobilisation__isnull=False).update(trouve='NON')
+            comptes = []
+            for url in (self.url('detail', inv.pk), reverse('immobilisations-feuille-comptage', args=[inv.pk]),
+                        reverse('immobilisations-ecarts-inventaire', args=[inv.pk])):
+                self.assertEqual(self.client.get(url).status_code, 200)     # l'en-tête d'impression se met en cache
+                with CaptureQueriesContext(connection) as c:
+                    self.client.get(url)
+                comptes.append(len(c))
+            return comptes
+
+        self.client.force_login(self.compta)
+        self.assertEqual(requetes(2), requetes(6))
+
+    def test_droits(self):
+        """CDG et DG consultent (200) mais ne préparent ni ne clôturent (403)."""
+        self.parc_u01()
+        inv, compte = self.inventaire(), self.inventaire()
+        s.preparer_inventaire(compte, self.compta)
+        compte.lignes.update(trouve='OUI')
+        for nom, role in (('cdg', CDG), ('dg', DG)):
+            self.client.force_login(utilisateur(nom, role))
+            for url in (self.url('liste'), self.url('detail', compte.pk),
+                        reverse('immobilisations-feuille-comptage', args=[compte.pk]),
+                        reverse('immobilisations-ecarts-inventaire', args=[compte.pk])):
+                self.assertEqual(self.client.get(url).status_code, 200, url)
+            self.assertEqual(self.client.post(self.url('action', inv.pk, 'preparer')).status_code, 403)
+            self.assertEqual(self.client.post(self.url('action', compte.pk, 'cloturer')).status_code, 403)
+            self.assertEqual(self.client.get(self.url('creer')).status_code, 403)
+        inv.refresh_from_db()
+        compte.refresh_from_db()
+        self.assertEqual((inv.statut, compte.statut), ('BROUILLON', 'EN_COURS'))
+        self.client.force_login(self.compta)
+        self.client.post(self.url('action', inv.pk, 'preparer'))
+        self.client.post(self.url('action', compte.pk, 'cloturer'))
+        inv.refresh_from_db()
+        compte.refresh_from_db()
+        self.assertEqual((inv.statut, compte.statut), ('EN_COURS', 'CLOTURE'))

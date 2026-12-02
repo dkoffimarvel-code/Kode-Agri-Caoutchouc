@@ -1,0 +1,25 @@
+{% extends 'impression.html' %}{% load kode %}{% block titre %}État des écarts {{ inv.numero }}{% endblock %}
+{% block reference %}<b>État des écarts d'inventaire</b><br>Inventaire {{ inv.numero }}<br>{{ inv.date|date:'d/m/Y' }}{% endblock %}
+{% block contenu %}
+<p>Site : <b>{{ inv.usine|default:'tous les sites' }}</b> — responsable du comptage : <b>{{ inv.responsable.get_full_name|default:inv.responsable.username }}</b> — {{ inv.get_statut_display|lower }}</p>
+{% if inv.statut != 'CLOTURE' %}<p class="note">Le comptage n'est pas clôturé : cet état est provisoire.</p>{% endif %}
+<h3>Biens manquants ({{ e.manquants|length }})</h3>
+{% if e.manquants %}<table><thead><tr><th>N°</th><th>Désignation</th><th>Localisation attendue</th><th>Observation</th><th></th></tr></thead>
+{% for l in e.manquants %}<tr><td><a href="{% url 'detail' 'immobilisations' l.immobilisation_id %}">{{ l.immobilisation.numero }}</a></td><td>{{ l.designation }}</td><td>{% if not inv.usine_id and l.immobilisation.usine %}{{ l.immobilisation.usine }} — {% endif %}{{ l.localisation_attendue }}</td><td>{{ l.observation }}</td>
+<td>{% if peut_agir and inv.statut == 'CLOTURE' and l.immobilisation.statut == 'EN_SERVICE' %}<a href="{% url 'creer' 'sorties-immobilisations' %}?immobilisation={{ l.immobilisation_id|id }}&type=REBUT">Mettre au rebut</a>{% endif %}</td></tr>{% endfor %}</table>
+<p class="note">Aucune sortie n'est créée d'office : la mise au rebut d'un bien manquant est une décision comptable.</p>
+{% else %}<p>Aucun.</p>{% endif %}
+<h3>Biens non répertoriés ({{ e.non_repertories|length }})</h3>
+{% if e.non_repertories %}<table><thead><tr><th>Désignation</th><th>Localisation</th><th>État</th><th>Observation</th></tr></thead>
+{% for l in e.non_repertories %}<tr><td>{{ l.designation }}</td><td>{{ l.localisation }}</td><td>{{ l.get_etat_display }}</td><td>{{ l.observation }}</td></tr>{% endfor %}</table>
+{% else %}<p>Aucun.</p>{% endif %}
+<h3>Biens hors service ({{ e.hors_service|length }})</h3>
+{% if e.hors_service %}<table><thead><tr><th>N°</th><th>Désignation</th><th>Localisation</th><th>Observation</th></tr></thead>
+{% for l in e.hors_service %}<tr><td><a href="{% url 'detail' 'immobilisations' l.immobilisation_id %}">{{ l.immobilisation.numero }}</a></td><td>{{ l.designation }}</td><td>{% if not inv.usine_id and l.immobilisation.usine %}{{ l.immobilisation.usine }} — {% endif %}{{ l.localisation|default:l.localisation_attendue }}</td><td>{{ l.observation }}</td></tr>{% endfor %}</table>
+{% else %}<p>Aucun.</p>{% endif %}
+<h3>Biens déplacés ({{ e.deplaces|length }})</h3>
+{% if e.deplaces %}<table><thead><tr><th>N°</th><th>Désignation</th><th>Localisation attendue</th><th>Localisation constatée</th></tr></thead>
+{% for l in e.deplaces %}<tr><td><a href="{% url 'detail' 'immobilisations' l.immobilisation_id %}">{{ l.immobilisation.numero }}</a></td><td>{{ l.designation }}</td><td>{% if not inv.usine_id and l.immobilisation.usine %}{{ l.immobilisation.usine }} — {% endif %}{{ l.localisation_attendue|default:'—' }}</td><td>{{ l.localisation }}</td></tr>{% endfor %}</table>
+<p class="note">{% if inv.statut == 'CLOTURE' %}Ces localisations ont été reportées sur les fiches à la clôture.{% else %}Ces localisations seront reportées sur les fiches à la clôture.{% endif %}</p>
+{% else %}<p>Aucun.</p>{% endif %}
+{% endblock %}

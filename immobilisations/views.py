@@ -1,10 +1,11 @@
 """Pages du module 3 : vue d'ensemble du parc et comptabilisation des dotations."""
 from datetime import date
+from itertools import groupby
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 
@@ -12,7 +13,7 @@ from core.crud import a_role, nombre, role_requis
 from core.models import Usine
 from . import services as s
 from .ecrans import EQUIPE, LECTURE
-from .models import CategorieImmobilisation, Immobilisation
+from .models import CategorieImmobilisation, Immobilisation, InventaireImmobilisations
 
 MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre']
 
@@ -73,3 +74,32 @@ def dotations(request):
         'manquants': [] if a_venir else s.releves_manquants(mois),
         'total': sum(l['montant'] for l in apercu), 'pieces': s.pieces_du_mois(mois), 'a_venir': a_venir,
         'peut_agir': a_role(request.user, EQUIPE) and not a_venir})
+
+
+def _inventaire(request, pk):
+    role_requis(request.user, LECTURE)
+    return get_object_or_404(InventaireImmobilisations.objects.select_related('usine', 'responsable'), pk=pk)
+
+
+@login_required
+def feuille_comptage(request, pk):
+    """§ 5.3.6 — feuille de comptage imprimable : une section par localisation attendue (par site et localisation pour
+    un inventaire de tous les sites, où deux sites peuvent avoir un « Atelier A »), les colonnes du comptage à remplir à
+    la main, et des lignes vierges pour les biens trouvés sans fiche."""
+    inv = _inventaire(request, pk)
+    tous = inv.usine_id is None
+    site = lambda l: l.immobilisation.usine if tous else None                 # noqa: E731
+    lignes = sorted(inv.lignes.filter(immobilisation__isnull=False).select_related('immobilisation__usine'),
+                    key=lambda l: (site(l).code if site(l) else '', l.localisation_attendue, l.immobilisation.numero))
+    sections = [{'site': usine, 'localisation': localisation, 'lignes': list(groupe)}
+                for (usine, localisation), groupe in groupby(lignes, key=lambda l: (site(l), l.localisation_attendue))]
+    return render(request, 'immobilisations/feuille_comptage.html', {'inv': inv, 'sections': sections, 'vierges': range(8)})
+
+
+@login_required
+def ecarts_inventaire(request, pk):
+    """§ 5.3.6 — état des écarts : manquants (avec, après la clôture, le lien de mise au rebut), biens non répertoriés,
+    biens hors service et biens déplacés."""
+    inv = _inventaire(request, pk)
+    return render(request, 'immobilisations/ecarts_inventaire.html', {'inv': inv, 'e': s.ecarts_inventaire(inv),
+                                                                      'peut_agir': a_role(request.user, EQUIPE)})

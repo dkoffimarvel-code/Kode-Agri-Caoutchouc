@@ -2,6 +2,7 @@
 from datetime import date as date_type, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import DecimalField, OuterRef, Q, Subquery, Sum, Value
@@ -601,3 +602,63 @@ class ReevaluationImmobilisation(Document):
     def clean(self):
         if self.immobilisation_id and self.date and self.valeur_reevaluee is not None and self.statut == 'BROUILLON':
             self.controler()
+
+
+class InventaireImmobilisations(Document):
+    """§ 5.3.6 — inventaire physique du parc : chaque bien en service du site est compté, puis la clôture reporte les
+    localisations constatées sur les fiches et produit l'état des écarts. Aucune sortie n'en découle d'office."""
+    SOUCHE = 'INI'
+    STATUTS = [('BROUILLON', 'À préparer'), ('EN_COURS', 'Comptage en cours'), ('CLOTURE', 'Clôturé')]
+    date = models.DateField('Date d\'inventaire')
+    usine = models.ForeignKey(Usine, null=True, blank=True, on_delete=models.PROTECT, related_name='+', verbose_name='Site',
+                              help_text='Vide : tous les sites.')
+    responsable = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+',
+                                    verbose_name='Responsable du comptage')
+    observation = models.TextField('Observation', blank=True)
+    statut = models.CharField('Statut', max_length=9, choices=STATUTS, default='BROUILLON', editable=False)
+
+    class Meta:
+        verbose_name = 'Inventaire physique des immobilisations'
+        verbose_name_plural = 'Inventaires physiques des immobilisations'
+        ordering = ['-date', '-id']
+
+
+class LigneInventaireImmobilisation(models.Model):
+    """Un bien attendu (chargé par « Préparer ») ou un bien trouvé sans fiche (non répertorié, ajouté au comptage)."""
+    TROUVE = [('A_VERIFIER', 'À vérifier'), ('OUI', 'Oui'), ('NON', 'Non')]
+    ETATS = [('BON', 'Bon'), ('USAGE', 'Usagé'), ('HORS_SERVICE', 'Hors service')]
+    inventaire = models.ForeignKey(InventaireImmobilisations, on_delete=models.CASCADE, related_name='lignes')
+    immobilisation = models.ForeignKey(Immobilisation, null=True, blank=True, on_delete=models.PROTECT,
+                                       related_name='lignes_inventaire', editable=False, verbose_name='Immobilisation')
+    designation = models.CharField('Désignation', max_length=200, blank=True)
+    localisation_attendue = models.CharField('Localisation attendue', max_length=100, blank=True, editable=False)
+    trouve = models.CharField('Trouvé', max_length=10, choices=TROUVE, default='A_VERIFIER')
+    localisation = models.CharField('Localisation constatée', max_length=100, blank=True,
+                                    help_text='Vide : à la localisation attendue.')
+    etat = models.CharField('État', max_length=12, choices=ETATS, blank=True)
+    observation = models.CharField('Observation', max_length=200, blank=True)
+
+    class Meta:
+        verbose_name = 'Ligne d\'inventaire physique'
+        verbose_name_plural = 'Lignes d\'inventaire physique'
+        ordering = ['id']
+        constraints = [models.UniqueConstraint(fields=['inventaire', 'immobilisation'], name='un_bien_par_inventaire',
+                                               condition=Q(immobilisation__isnull=False))]
+
+    def __str__(self):
+        return f'{self.immobilisation.numero} {self.designation}' if self.immobilisation_id else self.designation
+
+    def clean(self):
+        if not self.immobilisation_id and not (self.designation or '').strip():
+            raise ValidationError({'designation': 'Indiquez la désignation du bien non répertorié.'})
+
+    def save(self, *args, **kwargs):
+        if not self.immobilisation_id:            # un bien non répertorié est, par définition, trouvé
+            self.trouve = 'OUI'
+        self.designation, self.localisation = (self.designation or '').strip(), (self.localisation or '').strip()
+        super().save(*args, **kwargs)
+
+    def deplace(self):
+        """Bien attendu trouvé ailleurs qu'à sa localisation attendue."""
+        return bool(self.immobilisation_id and self.trouve == 'OUI' and self.localisation
+                    and self.localisation != self.localisation_attendue)
