@@ -12,7 +12,7 @@
 {% if r.gabarit %}{% include r.gabarit %}{% endif %}
 {% for t in tableaux %}{% if t.objets or t.form %}
 <h2>{{ t.l.titre }}</h2><div class="tableau"><table><thead><tr>{% for e in t.entetes %}<th>{{ e }}</th>{% endfor %}{% if t.editable or t.l.actions %}<th></th>{% endif %}</tr></thead><tbody>
-{% for o, actions_ligne in t.objets %}<tr>{% for c in t.l.colonnes %}<td class="{% classe_cellule o c %}">{% if forloop.first %}{% valeur o c True %}{% else %}{% valeur o c %}{% endif %}</td>{% endfor %}
+{% for o, actions_ligne in t.objets %}<tr>{% for c in t.l.colonnes %}{% cellule o c forloop.first %}{% endfor %}
 {% if t.editable or t.l.actions %}<td><div class="actions" style="justify-content:flex-end">
 {% for a in actions_ligne %}{% url 'ligne_action' r.slug objet.pk t.l.attr o.pk a.code as url_action %}{% include '_action.html' with taille='petit' %}{% endfor %}
 {% if t.editable %}<a class="btn petit" href="{% url 'ligne_modifier' r.slug objet.pk t.l.attr o.pk %}">Modifier</a>

@@ -5,7 +5,7 @@ from django.shortcuts import render
 from django.utils import timezone
 
 from planteurs.models import Avance, LotFDT
-from production.models import Colis, ControlePanier, OFProduction
+from production.models import EUDR_COLIS, EUDR_LOT, Colis, ControlePanier, OFProduction
 from production.services import notifications_production
 from ventes.models import ContratVente
 from ventes.services import alertes_detention
@@ -46,12 +46,12 @@ def tracabilite(request):
     q = request.GET.get('q', '').strip()
     ctx = {'q': q}
     if q:
-        colis = Colis.objects.filter(numero_serie__iexact=q).select_related('of', 'article').first()
-        lot = LotFDT.objects.filter(numero__iexact=q).first()
+        colis = Colis.objects.filter(numero_serie__iexact=q).select_related('of', 'article').prefetch_related(*EUDR_COLIS).first()
+        lot = LotFDT.objects.filter(numero__iexact=q).prefetch_related(*EUDR_LOT).first()
         if colis:
-            lots = colis.lots_origine()
+            lots = colis.lots_origine().prefetch_related(*EUDR_LOT)
             ctx.update(colis=colis, paniers=colis.paniers.select_related('panier__sechoir'),
-                       melanges=[a.melange for a in colis.of.affectations.select_related('melange')])
+                       melanges=[a.melange for a in colis.of.affectations.all()])       # chaîne déjà préchargée
         elif lot:
             lots = [lot]
             ctx.update(lot=lot, colis_issus=Colis.objects.filter(of__affectations__melange__lignes__lot=lot)
@@ -59,8 +59,7 @@ def tracabilite(request):
         else:
             lots = []
             ctx['introuvable'] = True
-        ctx['origines'] = [{'lot': l, 'tickets': l.tickets.select_related('tiers', 'parcelle')
-                            .prefetch_related('repartitions__planteur__parcelles', 'tiers__parcelles')} for l in lots]
+        ctx['origines'] = [{'lot': l, 'tickets': l.tickets.all()} for l in lots]     # tickets, apporteurs et parcelles préchargés
     return render(request, 'tracabilite.html', ctx)
 
 
