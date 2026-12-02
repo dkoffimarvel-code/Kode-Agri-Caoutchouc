@@ -359,6 +359,27 @@ class Ecrans(Base):
         self.client.force_login(utilisateur('labo2', 'Laboratoire'))
         self.assertEqual(self.client.get(f'/achats/commande/{cmd.pk}/imprimer/').status_code, 403)
 
+    def test_le_bon_de_commande_imprimable_omet_une_ligne_ramenee_a_zero(self):
+        cmd = self.commande()
+        a = self.avenant(cmd)
+        self.regler(a, self.b, quantite=0)
+        ap.soumettre(a, self.acheteur)
+        ap.approuver(a, self.direction)
+        self.client.force_login(self.acheteur)
+        page = self.client.get(f'/achats/commande/{cmd.pk}/imprimer/')
+        self.assertEqual([l.article for l in page.context['lignes']], [self.a])
+
+    def test_le_bon_de_commande_imprimable_ne_cite_que_les_avenants_approuves(self):
+        cmd = self.commande()
+        approuve = self.avenant(cmd)
+        self.regler(approuve, self.a, quantite=12)
+        ap.soumettre(approuve, self.acheteur)
+        ap.approuver(approuve, self.direction)
+        self.avenant(cmd, motif='En préparation')                     # brouillon : pas encore au bon de commande
+        self.client.force_login(self.acheteur)
+        page = self.client.get(f'/achats/commande/{cmd.pk}/imprimer/')
+        self.assertEqual(list(page.context['avenants']), [approuve])
+
     def test_la_direction_approuve_depuis_l_ecran(self):
         cmd = self.commande()
         av.demander_annulation(cmd, self.acheteur, {'motif': 'Plus besoin'})

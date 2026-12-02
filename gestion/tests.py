@@ -800,6 +800,13 @@ class Pilotage(Scenario):
         k = {i['code']: i for i in gs.indicateurs(MARS, FIN_MARS)}
         self.assertEqual((k['TRESORERIE']['valeur'], k['COUVERTURE']['valeur']), (7200000, 240))
 
+    def test_le_solde_initial_d_un_compte_en_devises_n_entre_pas_dans_la_position_en_francs(self):
+        """Exprimé en dollars, il ne s'additionne pas aux francs : seuls les mouvements du compte y entrent, par leur
+        contre-valeur."""
+        CompteTresorerie.objects.filter(code='BQ-XOF').update(solde_initial=9000000)
+        CompteTresorerie.objects.filter(code='BQ-USD').update(solde_initial=15000)
+        self.assertEqual(gs.tresorerie_nette(FIN_MARS), 9000000)
+
     def test_tresorerie_glissante_sur_treize_semaines(self):
         banque = CompteTresorerie.objects.get(code='BQ-XOF')
         CompteTresorerie.objects.filter(code='BQ-XOF').update(solde_initial=10000000)
