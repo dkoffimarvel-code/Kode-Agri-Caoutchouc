@@ -568,7 +568,7 @@ def flux_prevus(aujourdhui):
     """Échéances engagées : (date, rubrique, nature, montant positif dans la devise de la société, devise, montant en
     devise)."""
     from achats.models import LigneReception
-    from frais.models import NoteFrais
+    from frais.services import dues
     from planteurs.models import FactureAchatFDT
     from ventes.models import ChargeLogistique, FactureVente, SousContrat
     delai = timedelta(days=int(param('DELAI_PAIEMENT')))
@@ -584,10 +584,10 @@ def flux_prevus(aujourdhui):
         flux.append((f.echeance, rubrique, nature, f.reste() * f.taux_change, f.devise, f.reste()))
     for c in ChargeLogistique.objects.filter(statut='A_FACTURER', factures__isnull=True):
         flux.append((c.date + delai, 'CHARGES', 'Transport et services extérieurs', c.montant, locale, c.montant))
-    # Dues au personnel : notes de frais à rembourser (celles d'une mission se règlent à son décompte), salaires nets
-    # des paies validées, avances des missions approuvées.
-    for n in NoteFrais.objects.filter(statut='COMPTABILISEE', mission__isnull=True).prefetch_related('depenses'):
-        flux.append((n.date_comptable, 'CHARGES', FLUX_PERSONNEL, n.total(), locale, n.total()))
+    # Dues au personnel : le reste des notes de frais à rembourser (celles d'une mission se règlent à son décompte),
+    # salaires nets des paies validées, avances des missions approuvées.
+    for n in dues():
+        flux.append((n.date_comptable, 'CHARGES', FLUX_PERSONNEL, n.reste(), locale, n.reste()))
     from rh.models import OrdreMission, PeriodePaie
     for p in PeriodePaie.objects.filter(statut__in=('VALIDEE', 'COMPTABILISEE')):
         flux.append((p.fin(), 'CHARGES', FLUX_PERSONNEL, p.net_a_payer(), locale, p.net_a_payer()))

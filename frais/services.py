@@ -12,7 +12,7 @@ from core.models import (ZERO, Campagne, CentreCout, EcritureAnalytique, ErreurM
                          code_devise_societe, compte_regle, corriger_imputation, date_saisie, ecrire, journal_regle,
                          journaliser, lettrer, montant_affiche, mouvement_tresorerie, param, param_texte)
 from core.models import comptabiliser as ecrire_selon_regle
-from .models import CategorieFrais, DepenseFrais, NoteFrais, position_locale
+from .models import CategorieFrais, DepenseFrais, LigneRemboursement, NoteFrais, position_locale
 
 SUIVIES = ('APPROUVEE', 'COMPTABILISEE', 'REMBOURSEE')       # ce que la comptabilité traite
 
@@ -55,7 +55,7 @@ def taches(user):
     if a_role(user, [COMPTA]):
         liste += [('Notes de frais à comptabiliser', NoteFrais.objects.filter(statut='APPROUVEE').count(),
                    reverse('liste', args=['notes-frais']) + '?statut=APPROUVEE'),
-                  ('Notes de frais à rembourser', NoteFrais.objects.filter(statut='COMPTABILISEE').count(),
+                  ('Notes de frais à rembourser', dues().count(),
                    reverse('frais-a-rembourser'))]
     if moi is not None:
         liste.append(('Notes de frais refusées à corriger', notes.filter(statut='REFUSEE', collaborateur=moi).count(),
@@ -256,76 +256,88 @@ def requalifier_depense(depense, user=None, data=None):
 
 # ---------------------------------------------------------------- Remboursement (écran 6.4, § 8.5.2)
 
+def dues(**filtres):
+    """Notes comptabilisées qui restent à rembourser, en tout ou en partie. Les frais d'une mission se règlent à son
+    décompte : ses notes n'en sont pas."""
+    return NoteFrais.objects.filter(statut='COMPTABILISEE', mission__isnull=True, **filtres) \
+        .prefetch_related('depenses', 'lignes_remboursement__remboursement')
+
+
 def compte_collaborateur(collaborateur):
     """Grand livre auxiliaire du collaborateur (§ 8.5) : ce qui lui reste dû et ses écritures, lettrées une fois soldées."""
     from core.models import LigneEcriture
-    du = sum((n.total() for n in collaborateur.notes_frais.filter(statut='COMPTABILISEE', mission__isnull=True)
-              .prefetch_related('depenses')), ZERO)   # les frais d'une mission se règlent à son décompte
+    du = sum((n.reste() for n in dues(collaborateur=collaborateur)), ZERO)
     ecritures = LigneEcriture.objects.filter(tiers=collaborateur).select_related('ecriture', 'compte') \
         .order_by('ecriture__date', 'id')
     return {'du': du, 'ecritures': list(ecritures)}
 
 
 def a_rembourser():
-    """Notes comptabilisées restant dues, regroupées par collaborateur."""
+    """Notes comptabilisées restant dues, regroupées par collaborateur, pour ce qu'il reste à lui payer."""
     attente = {}
-    for note in NoteFrais.objects.filter(statut='COMPTABILISEE', mission__isnull=True).select_related('collaborateur', 'remboursement') \
-            .prefetch_related('depenses').order_by('collaborateur__nom', 'date', 'id'):
+    for note in dues().select_related('collaborateur').order_by('collaborateur__nom', 'date', 'id'):
         a = attente.setdefault(note.collaborateur_id, {'collaborateur': note.collaborateur, 'notes': [], 'total': ZERO})
         a['notes'].append(note)
-        a['total'] += note.total()
+        a['total'] += note.reste()
     return list(attente.values())
 
 
 def liberer_notes_etrangeres(remboursement):
     """Le collaborateur d'un remboursement en préparation a changé : les notes de l'ancien redeviennent à rembourser."""
-    remboursement.notes.exclude(collaborateur=remboursement.collaborateur).update(remboursement=None)
+    remboursement.lignes.exclude(note__collaborateur=remboursement.collaborateur).delete()
 
 
 def rattacher_notes(remboursement, user=None, data=None):
-    """Reprend sur le remboursement en préparation les notes dues au collaborateur qu'aucun autre paiement ne porte."""
+    """Reprend sur le remboursement en préparation, pour leur reste, les notes dues au collaborateur qu'aucun paiement en
+    préparation ne porte encore, celui-ci compris."""
     _exiger(remboursement.statut == 'BROUILLON', 'Ce remboursement est déjà validé.')
     liberer_notes_etrangeres(remboursement)
-    n = NoteFrais.objects.filter(statut='COMPTABILISEE', collaborateur=remboursement.collaborateur, mission__isnull=True,
-                                 remboursement__isnull=True).update(remboursement=remboursement)
-    return f'{n} note(s) reprise(s) sur le remboursement.'
-
-
-def retirer_note(note, user=None, data=None):
-    remboursement = note.remboursement
-    _exiger(remboursement is not None and remboursement.statut == 'BROUILLON',
-            'Cette note n\'est pas sur un remboursement en préparation.')
-    note.remboursement = None
-    note.save()
-    return f'Note {note.numero} retirée : elle reste à rembourser.'
+    notes = [n for n in dues(collaborateur=remboursement.collaborateur)
+             .exclude(lignes_remboursement__remboursement__statut='BROUILLON').order_by('date', 'id') if n.reste() > 0]
+    LigneRemboursement.objects.bulk_create(LigneRemboursement(remboursement=remboursement, note=n, montant=n.reste())
+                                           for n in notes)
+    return f'{len(notes)} note(s) reprise(s) sur le remboursement.'
 
 
 @transaction.atomic
 def valider_remboursement(remboursement, user=None, data=None):
-    """Solde la dette de chaque note et la lettre ; un seul mouvement de trésorerie, comme sur le relevé bancaire."""
+    """Paie chaque note pour le montant de sa ligne ; la note soldée est lettrée, les autres gardent leur reste (§ 5.6.3).
+    Un seul mouvement de trésorerie, comme sur le relevé bancaire."""
     from compta.services import compte_porteur
     _exiger(remboursement.statut == 'BROUILLON', 'Ce remboursement est déjà validé.')
-    notes = list(remboursement.notes.prefetch_related('depenses').order_by('id'))
-    _exiger(notes, 'Ce remboursement ne porte aucune note : reprenez les notes dues au collaborateur.')
+    lignes = list(remboursement.lignes.select_related('note').order_by('id'))
+    _exiger(lignes, 'Ce remboursement ne porte aucune note : reprenez les notes dues au collaborateur.')
     tresorerie, collaborateur = remboursement.compte_tresorerie, remboursement.collaborateur
-    _exiger(all(n.collaborateur_id == collaborateur.pk for n in notes),
+    _exiger(all(l.note.collaborateur_id == collaborateur.pk for l in lignes),
             'Ce remboursement porte les notes d\'un autre collaborateur : reprenez les notes dues.')
     code = code_devise_societe()
     _exiger(tresorerie.devise == code, f'Les notes de frais se remboursent en {code} : choisissez une caisse ou un compte '
                                        f'en {code}.')
-    libelle, total = f'Remboursement de frais {remboursement.numero} — {collaborateur.nom}', ZERO
-    for note in notes:
+    # Le reste de chaque note est relu sous verrou : un autre paiement a pu la solder depuis la préparation.
+    notes = {n.pk: n for n in NoteFrais.objects.select_for_update().filter(pk__in=[l.note_id for l in lignes])
+             .prefetch_related('depenses', 'lignes_remboursement__remboursement')}
+    libelle, total, restants = f'Remboursement de frais {remboursement.numero} — {collaborateur.nom}', ZERO, []
+    for ligne in lignes:
+        note = notes[ligne.note_id]
+        reste = note.reste()
+        _exiger(reste > 0, f'La note {note.numero} est déjà entièrement remboursée : retirez-la de ce remboursement.')
+        _exiger(ligne.montant <= reste, f'La note {note.numero} ne doit plus que {montant_affiche(reste)} au collaborateur : '
+                                        'ramenez sa ligne à ce montant.')
         # La dette se solde sur le compte qui la porte réellement, même si la règle a changé depuis.
         dette = compte_porteur(note.numero, collaborateur, 'credit')
-        ecrire_selon_regle('REMBOURSEMENT_FRAIS', remboursement.date, libelle, note.total(), collaborateur, note.numero,
+        ecrire_selon_regle('REMBOURSEMENT_FRAIS', remboursement.date, libelle, ligne.montant, collaborateur, note.numero,
                            compte_debit=dette, compte_credit=tresorerie.compte)
-        total += note.total()
-        note.statut = 'REMBOURSEE'
-        note.save()
-        lettrer(collaborateur, note.numero)
+        total += ligne.montant
+        if ligne.montant == reste:
+            note.statut = 'REMBOURSEE'
+            note.save()
+            lettrer(collaborateur, note.numero)
+        else:
+            restants.append(f'{note.numero} ({montant_affiche(reste - ligne.montant)})')
     mouvement_tresorerie(tresorerie, remboursement.date, libelle, remboursement.reference or remboursement.numero, -total,
                          nature='FOURNISSEURS')
     remboursement.statut = 'VALIDE'
     remboursement.save()
-    journaliser(user, remboursement, 'Validation', f'{len(notes)} note(s), {montant_affiche(total)}')
-    return f'{montant_affiche(total)} remboursés à {collaborateur.nom} pour {len(notes)} note(s).'
+    journaliser(user, remboursement, 'Validation', f'{len(lignes)} note(s), {montant_affiche(total)}')
+    message = f'{montant_affiche(total)} remboursés à {collaborateur.nom} pour {len(lignes)} note(s).'
+    return message + (f' Restent dus : {", ".join(restants)}.' if restants else '')
