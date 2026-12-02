@@ -1,0 +1,264 @@
+# Une ergonomie à la manière d'Axelor — conception
+
+Date : 2 décembre 2026. Branche : `ergonomie-axelor`.
+
+## 1. Intention
+
+La demande : « présenter l'ergonomie de cet ERP comme celle de l'ERP Axelor ». L'utilisateur a ensuite répondu
+« OK, vas-y avec tes choix » : **toutes les décisions de ce document sont donc les miennes**, à corriger s'il le souhaite.
+
+Ce qu'on reprend d'Axelor, c'est son **organisation de l'écran et ses comportements** (page « Ergonomie » de sa
+documentation), pas son code ni sa marque :
+
+- un menu des modules à gauche, avec icônes, repliable, et une recherche dans le menu ;
+- une barre en haut (bascule du menu, favoris, compte de l'utilisateur) ;
+- les écrans ouverts sous forme d'**onglets** ; clic droit sur un onglet : actualiser, fermer, fermer les autres ;
+- en haut de chaque écran, une **barre d'outils** : nouveau, modifier, supprimer, actualiser, recherche, pagination ;
+- la **vue liste** (grille) : tri par l'en-tête de colonne, une recherche par colonne, filtres enregistrés et
+  partagés, export, bascule grille / cartes ;
+- la **vue fiche** (formulaire) : barre d'état du document, panneaux principaux sur 8 colonnes et panneau latéral
+  sur 4, onglets internes pour les tableaux liés, fil d'historique.
+
+Pourquoi : l'ERP compte 88 écrans de gestion et une cinquantaine de pages d'états ; l'écran actuel n'offre ni tri, ni
+recherche par colonne, ni retour à « où j'en étais ». Un utilisateur formé sur Axelor doit s'y retrouver sans
+apprentissage.
+
+## 2. Objectifs, hors périmètre, écueils
+
+**Objectifs**
+
+1. Le cadre (barre du haut, menu, onglets) sur toutes les pages qui utilisent `base.html` (64 gabarits).
+2. La vue liste et la vue fiche à la manière d'Axelor sur **tous** les écrans du cadre générique (`core/crud.py`),
+   sans rien déclarer écran par écran.
+3. Favoris et filtres enregistrés par utilisateur ; filtres partageables.
+4. Export CSV de la sélection d'une liste.
+5. Un thème clair, neutre, à une couleur d'accent ; documentation et captures refaites.
+
+**Hors périmètre** (présents dans Axelor, écartés ici, à proposer plus tard)
+
+- modification en masse et archivage : chaque document a ses règles de statut, une action de masse les contournerait ;
+- vues kanban, calendrier, regroupement par colonne : elles demandent une déclaration par écran ;
+- enregistrement précédent / suivant depuis la fiche ; thème sombre ; personnalisation des colonnes par utilisateur ;
+- onglets « vivants » qui gardent une saisie en cours (voir § 4, approche B).
+
+**Écueils — l'ouvrage serait un échec, même s'il fonctionne, si :**
+
+- une règle de gestion ou une règle de confidentialité devient contournable (filtre, tri, export ou favori qui
+  montre ce que l'écran ne montrait pas) ;
+- une page existante exécute des requêtes SQL en plus (les budgets de `core/tests_performance.py` tiennent) ;
+- l'ERP dépend d'un CDN, d'une chaîne de construction ou de Node pour fonctionner ;
+- une opération de gestion ne peut plus se faire sans JavaScript ;
+- les documents imprimés (factures, bulletins, bordereaux) ou la borne de pointage changent d'aspect ;
+- on copie du code, des images ou la marque d'Axelor.
+
+## 3. Contraintes
+
+- Django 5.2, gabarits rendus par le serveur, interface en français, SQLite ou PostgreSQL.
+- Les 1 236 essais existants passent. Ce que lisent les essais reste en place :
+  - contexte : `menu` = `[(groupe, [(titre, url)…])…]`, `entetes` (liste de libellés), `totaux`, `page_obj`
+    (50 par page), `liens`, `actions`, `tableaux`, `sections`, `form` ;
+  - balisage : `<li class="{{ m.tags }}">{{ m }}</li>` pour les messages (sans enfant ajouté), `<option value="…"
+    selected>`, `<td class="num">`, un `<tbody>` dans la liste ;
+  - libellés : « Nouveau », « Modifier », « Supprimer », « Ajouter une ligne », « Pièces jointes », « Joindre un
+    fichier », « Historique », « Aucun élément. », « Aucune ligne. », « Aucune pièce jointe. ».
+- Le cadre n'écrit jamais un mot dont un essai vérifie l'absence : notamment « Approuver », « Modifier »,
+  « Annuler », « Comptabiliser », « Recalculer », « Régulariser », « Soumettre », « FCFA », « œuvre », ni `<svg`.
+  Une commande que l'utilisateur ne peut pas employer n'est pas affichée (ni grisée).
+- Noms de variables CSS conservés (`--trait`, `--doux`, `--ok`, `--ko`…) : 70 styles en ligne et 48 gabarits
+  d'applications les emploient sans être retouchés.
+- Lignes de code de 120 caractères au plus ; identifiants en français, comme le reste du dépôt.
+
+## 4. Approches envisagées
+
+**A — Pages rendues par le serveur, feuille de style réécrite, un fichier JavaScript d'appoint (retenue).**
+On garde les vues et les gabarits ; le cadre générique donne d'un coup la nouvelle liste et la nouvelle fiche aux 88
+écrans. Les onglets sont tenus par le serveur : chacun retient la dernière adresse vue dans son écran. Limite : passer
+d'un onglet à l'autre recharge la page, donc une saisie non enregistrée n'est pas gardée (un avertissement la protège).
+
+**B — Application monopage (React ou Vue) sur une API, comme Axelor lui-même.** La plus fidèle (onglets vivants),
+mais elle réécrit 112 gabarits et toutes les vues, rend caducs les essais qui lisent les pages, et impose une chaîne
+de construction. Disproportionné, et risqué pour des règles de gestion qui viennent d'être vérifiées.
+
+**C — Navigation partielle (htmx, Turbo ou cadres `iframe` par onglet).** Onglets vivants à moindre coût apparent,
+mais une dépendance JavaScript ou un cadre par onglet (mémoire, bouton « précédent », impression, messages après
+redirection) ; état difficile à tenir juste.
+
+Choix : **A**. C'est la seule qui tient les contraintes du § 3 ; ce qu'elle ne donne pas est listé hors périmètre.
+
+## 5. Conception
+
+### 5.1 Le cadre
+
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ ☰  ERP KODE                                        ★ Favoris ▾    Awa K. ▾   │  barre du haut
+├───────────────┬──────────────────────────────────────────────────────────────┤
+│ 🔍 Rechercher │ Accueil │ Commandes fournisseurs × │ Tiers × │ Balance ×      │  onglets
+│ ▸ Planteurs…  ├──────────────────────────────────────────────────────────────┤
+│ ▾ Achats…     │ + Nouveau  ⟳   [rechercher…]  Filtres ▾  Exporter   1–50/213 ‹ › ▦ ▤ │ barre d'outils
+│     Demandes  │                                                              │
+│   ▌Commandes  │  contenu de l'écran                                          │
+│ ▸ Production  │                                                              │
+└───────────────┴──────────────────────────────────────────────────────────────┘
+```
+
+**Barre du haut** (fixe) : bouton de bascule du menu ; nom « ERP KODE » (lien vers l'accueil) ; menu « Favoris » ;
+menu de l'utilisateur (son nom) avec « Mes notifications », « Utilisateurs et profils » pour le personnel
+d'administration, « Déconnexion ». Les menus déroulants sont des `<details>` : ils s'ouvrent sans JavaScript.
+
+**Menu latéral** : fond clair, une icône par groupe, les seize groupes actuels dans le même ordre, mêmes droits
+(`contexte_menu` inchangé dans sa forme). Le groupe de l'écran courant est ouvert ; l'entrée courante est marquée,
+**y compris sur une fiche** (aujourd'hui elle ne l'est que sur la liste) : l'entrée active est celle dont l'adresse est
+le plus long préfixe du chemin courant. Champ « Rechercher un écran… » qui filtre les entrées à la frappe. Le bouton
+de bascule replie le menu en une colonne d'icônes ; replié, il se déploie au survol ou au clavier, par-dessus la page.
+L'état replié est gardé dans un témoin `kode_menu`, lu par le serveur : pas de saut à l'affichage. Sous 900 px de
+large, le menu est un tiroir fermé par défaut.
+
+**Onglets** : « Accueil », fixe, puis un onglet par écran ouvert, dans l'ordre d'ouverture. Un écran = une ressource
+du cadre (`/e/<slug>/…` : liste, fiche, saisie partagent l'onglet) ou une page nommée (balance, planning…). Le
+libellé est le nom de l'écran. Cliquer un onglet ramène à la **dernière adresse vue dans cet écran** (liste avec ses
+filtres, son tri et sa page, ou fiche ouverte). Chaque onglet se ferme par sa croix ; clic droit : « Actualiser »,
+« Fermer », « Fermer les autres », « Fermer tout ». Fermer l'onglet courant mène au dernier onglet utilisé, sinon à
+l'accueil. Dix onglets au plus : le onzième ferme le moins récemment utilisé.
+
+Tenue des onglets, côté serveur :
+
+- état dans un témoin signé `kode_onglets` (`django.core.signing`, sel propre), lié à l'identifiant de
+  l'utilisateur : un autre utilisateur sur le même poste repart de zéro ; un témoin altéré est ignoré ;
+- par onglet : clé (`e:<slug>` ou `p:<nom d'URL>`), titre, dernière adresse, dernière requête de liste, rang
+  d'utilisation ; adresses de plus de 200 caractères réduites à leur chemin ; si le témoin dépasse 3 500 octets,
+  les onglets les moins récents sont fermés jusqu'à ce qu'il tienne ;
+- l'état est mis à jour au rendu de `base.html` (balise `{% onglets %}`) et écrit par un intergiciel, seulement pour
+  une réponse 200 ; les pages sans cadre (impressions, borne, connexion) n'ouvrent donc pas d'onglet ;
+- **aucune requête SQL** : ni session, ni table ;
+- fermeture : `POST /interface/onglets/fermer/` (un onglet, les autres, tous), puis redirection.
+
+### 5.2 La vue liste
+
+Barre d'outils, de gauche à droite : « Nouveau » (si le profil crée) ; « Actualiser » ; champ de recherche globale
+(`q`, comme aujourd'hui) ; menu « Filtres » (filtres enregistrés, enregistrer la recherche courante, effacer les
+filtres) ; « Exporter » ; à droite, la position « 1 – 50 sur 213 » avec précédent / suivant, et la bascule grille /
+cartes. Sous elle, quand l'écran en déclare : la plage de dates (`du`, `au`) et les filtres déclarés qui ne sont pas
+des colonnes — mêmes paramètres qu'aujourd'hui.
+
+Grille :
+
+- **tri** : cliquer un en-tête trie par cette colonne, recliquer inverse, une troisième fois revient à l'ordre de
+  l'écran ; paramètre `tri=<colonne>` ou `tri=-<colonne>` ; seules les colonnes qui sont des champs de la base se
+  trient ;
+- **recherche par colonne**, une ligne de saisie sous les en-têtes, selon le type du champ :
+
+  | Champ | Saisie | Recherche |
+  |---|---|---|
+  | texte | texte | contient, sans tenir compte de la casse |
+  | liste de choix, booléen | liste déroulante | égal |
+  | date, horodatage | date | ce jour-là |
+  | nombre | `1500`, `>1000`, `>=`, `<`, `<=`, `1000..2000` (virgule décimale admise) | comparaison |
+  | lien vers un autre document | texte | « contient » sur les champs de recherche de l'écran de ce document |
+
+  Une colonne calculée (propriété, méthode) n'a ni tri ni recherche. Un filtre déclaré qui est aussi une colonne
+  s'affiche dans cette ligne, sous son nom de paramètre actuel ; les autres recherches de colonne passent par
+  `c_<colonne>`. Une valeur incomprise ne filtre pas et le champ est signalé ;
+- pied : nombre d'éléments et totaux de la sélection (`totaux` actuels) ;
+- **cartes** (`vue=cartes`) : une carte par élément — première colonne en titre et lien, statut en pastille, les
+  colonnes suivantes en « libellé : valeur » ;
+- **export** (`export=csv`) : toute la sélection filtrée et triée, colonnes de la liste, séparateur `;`, UTF-8 avec
+  marque d'ordre, dates `jj/mm/aaaa`, nombres sans séparateur de milliers avec virgule décimale ; un texte qui
+  commencerait par `=`, `+`, `-` ou `@` est précédé d'une apostrophe (injection de formule).
+
+Tri, recherches de colonne et export passent par `queryset_liste` de l'écran : ils ne montrent que ce que la liste
+montrait. Seules les colonnes déclarées par l'écran sont acceptées en paramètre.
+
+### 5.3 La vue fiche
+
+```
+← Commandes fournisseurs   + Nouveau   Modifier   Supprimer   ⟳   Imprimer          Brouillon ▸ Soumise ▸ [Validée] ▸ Soldée
+CF-2026-0012
+┌─ Informations ─────────────────────────────────────┐  ┌─ Actions ───────────┐
+│ Fournisseur   Date   Devise   …                    │  │ [ Réceptionner ]    │
+└────────────────────────────────────────────────────┘  │ [ Solder ]          │
+┌─ Conditions ───────────────────────────────────────┐  └─────────────────────┘
+└────────────────────────────────────────────────────┘
+(gabarit propre à l'écran, sur toute la largeur)
+[ Lignes (4) ] [ Réceptions (2) ] [ Pièces jointes (1) ] [ Historique ]
+```
+
+- barre d'outils : retour à la liste **telle qu'on l'a laissée** (filtres, tri, page retenus par l'onglet),
+  « Nouveau », « Modifier », « Supprimer », « Actualiser », puis les liens de l'écran (`liens`) ;
+- **barre d'état** quand le modèle a un champ `statut` à choix : les statuts dans l'ordre de leur déclaration, le
+  statut courant en évidence ; un statut d'échec (refusé, annulé, rejeté…) n'apparaît que s'il est le statut courant ;
+- sections de la fiche en panneaux sur 8 colonnes ; panneau latéral « Actions » sur 4 colonnes avec les actions du
+  circuit (mêmes formulaires, mêmes volets de saisie) ; sans action, les sections prennent toute la largeur ; sous
+  1 100 px, une seule colonne ;
+- le gabarit propre à l'écran (`gabarit`) reste sur toute la largeur, sans retouche ;
+- **onglets internes** : un par tableau de lignes, puis « Pièces jointes », puis « Historique » (en fil : date,
+  auteur, action, détail), avec le nombre d'éléments ; l'onglet choisi est retenu par écran. Sans JavaScript, les
+  volets s'affichent l'un sous l'autre.
+
+### 5.4 La saisie
+
+Barre d'outils collante : « Enregistrer », retour sans enregistrer. Champs regroupés par les sections déclarées de
+l'écran (`sections`), les autres dans un dernier panneau ; sans section, un seul panneau. Avec JavaScript :
+avertissement avant de quitter une saisie modifiée, Ctrl+S enregistre.
+
+### 5.5 Favoris et filtres enregistrés
+
+- **Favori** (utilisateur, titre, adresse, ordre) : « Ajouter cette page » enregistre l'adresse courante avec le
+  titre de la page ; page « Mes favoris » pour renommer, ordonner, retirer. Adresse locale uniquement.
+- **Filtre enregistré** (utilisateur, écran, nom, requête, partagé) : « Enregistrer la recherche » retient les
+  paramètres de la liste (hors page et export) ; un filtre partagé est proposé à tous ceux qui voient l'écran ; seul
+  son auteur le retire. Appliquer un filtre, c'est ouvrir la liste avec ces paramètres : chacun n'y voit que ses
+  droits.
+- Les deux menus chargent leur contenu **à l'ouverture** (fragment HTML demandé par le script) : aucune requête
+  ajoutée aux pages. Sans JavaScript, le menu mène à la page complète correspondante.
+
+### 5.6 Apparence
+
+- Thème clair : fond gris très clair, panneaux blancs, traits fins, texte anthracite ; **une** couleur d'accent, un
+  bleu indigo, tenue dans la variable `--accent` (la changer suffit à reteinter l'ERP). Statuts : vert, ambre, rouge
+  comme aujourd'hui. Densité d'un outil de gestion : 14 px, lignes de grille serrées.
+- Icônes : sous-ensemble de Bootstrap Icons (licence MIT, jointe), converti en masques CSS dans
+  `core/static/icones.css` — `<i class="ic ic-nom">`, aucune balise `<svg>` dans les pages, aucune requête réseau.
+- Documents imprimés (`.feuille`) et borne (`body.borne`) : ancienne palette redéclarée localement, aspect inchangé.
+  À l'impression d'une page de l'ERP, le cadre et les barres d'outils disparaissent.
+- Page de connexion : même thème.
+
+### 5.7 Accessibilité et petits écrans
+
+Repères `header`, `nav`, `main` ; `aria-current` sur l'entrée et l'onglet courants ; nom accessible sur chaque bouton
+à icône ; focus visible ; menus fermés par Échap ; contrastes AA ; animations coupées si le système le demande. Sous
+900 px : menu en tiroir, barres d'outils sur plusieurs lignes, tableaux défilant horizontalement.
+
+### 5.8 JavaScript
+
+Un fichier `core/static/kode.js`, sans dépendance, chargé en différé : bascule et recherche du menu, fermeture des
+menus au clic extérieur, chargement des menus distants, menu contextuel des onglets, onglets internes de la fiche,
+envoi de la ligne de recherche au changement d'une liste, garde de saisie, Ctrl+S. Tout le reste est du HTML : liens
+et formulaires.
+
+### 5.9 Données et sécurité
+
+- Migration `core` : modèles `Favori` et `FiltreEnregistre`. Aucune autre table ; aucune donnée existante touchée.
+- Témoins : `kode_onglets` (signé, `HttpOnly`, `SameSite=Lax`), `kode_menu` (préférence d'affichage, sans donnée).
+- Toute écriture (fermer un onglet, favori, filtre) est un `POST` avec jeton CSRF ; un utilisateur ne modifie que
+  ses favoris et ses filtres ; les redirections n'acceptent qu'une adresse locale.
+
+## 6. Essais et vérification
+
+- Essais Django pour tout le comportement serveur : onglets (ouverture, rappel, fermeture, éviction, liaison à
+  l'utilisateur, témoin altéré), menu actif, tri, recherche par type de champ, colonnes refusées, export (contenu,
+  droits, injection), favoris, filtres (propriété, partage), barre d'état, panneaux, absence de requête ajoutée.
+- Essais de navigateur (Playwright pour Python, ignorés s'il n'est pas installé) pour ce que fait le script.
+- Vérification finale : suite complète sous SQLite et PostgreSQL ; parcours des 16 profils sur tous les écrans ;
+  contrôle de débordement horizontal ; campagne de mutation sur le nouveau code Python ; migration de la base de
+  démonstration livrée ; revue de la branche par un relecteur neuf.
+
+## 7. Livraison
+
+Captures d'écran toutes refaites (94) et nouvelles captures de l'interface ; section « Interface » du README ;
+fusion après la livraison des corrections 2 à 6 ; poussée sur `erp-kode-django` ; archive ; compte rendu.
+
+## 8. Laissé au réalisateur
+
+Le détail des couleurs et des espacements, le choix de chaque icône, la mise en page des cartes, le découpage des
+gabarits en fragments, les noms internes des fonctions tant qu'ils restent en français.
