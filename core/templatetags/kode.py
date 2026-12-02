@@ -1,8 +1,10 @@
+from decimal import Decimal
+
 from django import template
 from django.db import models
 from django.utils.html import format_html
 
-from core.crud import brut, formater, nombre, resoudre, ressource_de
+from core.crud import formater, nombre, ressource_de, valeur_cellule
 
 register = template.Library()
 
@@ -22,14 +24,11 @@ def _ton(code):
     return next((t for t, codes in TONS.items() if code in codes), 'neutre')
 
 
-@register.simple_tag(takes_context=True)
-def valeur(context, obj, chemin, lien=False):
-    """Affiche une valeur : badge pour les statuts et l'EUDR, lien vers la fiche pour les objets liés."""
-    v = resoudre(obj, chemin)
+def _rendre(context, obj, chemin, v, brute, lien=False):
     nom = chemin.split('__')[-1]
     user = context['request'].user
     if nom in ('statut', 'liberation') and v:
-        return format_html('<span class="badge {}">{}</span>', _ton(brut(obj, chemin)), v)
+        return format_html('<span class="badge {}">{}</span>', _ton(brute), v)
     if nom.endswith('eudr') and isinstance(v, bool):
         return format_html('<span class="badge {}">{}</span>', 'ok' if v else 'ko', 'EUDR' if v else 'NON EUDR')
     if isinstance(v, bool) and nom in ('quarantaine',) and v:
@@ -43,6 +42,21 @@ def valeur(context, obj, chemin, lien=False):
         if r:
             return format_html('<a href="{}">{}</a>', r.url(obj), texte)
     return texte
+
+
+@register.simple_tag(takes_context=True)
+def valeur(context, obj, chemin, lien=False):
+    """Affiche une valeur : badge pour les statuts et l'EUDR, lien vers la fiche pour les objets liés."""
+    brute, v = valeur_cellule(obj, chemin)
+    return _rendre(context, obj, chemin, v, brute, lien)
+
+
+@register.simple_tag(takes_context=True)
+def cellule(context, obj, chemin, lien=False):
+    """La cellule d'un tableau, valeur calculée une seule fois : nombre aligné à droite, badge, lien vers la fiche."""
+    brute, v = valeur_cellule(obj, chemin)
+    classe = 'num' if isinstance(brute, (Decimal, int, float)) and not isinstance(brute, bool) else ''
+    return format_html('<td class="{}">{}</td>', classe, _rendre(context, obj, chemin, v, brute, lien))
 
 
 @register.filter
@@ -67,18 +81,6 @@ def jours(v):
 @register.filter
 def est_nombre(obj_chemin):
     return False
-
-
-@register.simple_tag
-def classe_cellule(obj, chemin):
-    from decimal import Decimal
-    v = brut(obj, chemin)
-    if callable(v):
-        try:
-            v = v()
-        except TypeError:
-            v = None
-    return 'num' if isinstance(v, (Decimal, int, float)) and not isinstance(v, bool) else ''
 
 
 @register.simple_tag(takes_context=True)

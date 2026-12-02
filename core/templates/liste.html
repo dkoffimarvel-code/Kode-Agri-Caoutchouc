@@ -9,7 +9,7 @@
 {% for v, l in f.options %}<option value="{{ v|id }}" {% if f.valeur == v|stringformat:'s' %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>{% endfor %}
 <button class="btn">Filtrer</button></form>{% endif %}
 <div class="tableau"><table><thead><tr>{% for e in entetes %}<th>{{ e }}</th>{% endfor %}</tr></thead><tbody>
-{% for o in page_obj %}<tr>{% for c in r.colonnes %}<td class="{% classe_cellule o c %}">{% if forloop.first %}{% valeur o c True %}{% else %}{% valeur o c %}{% endif %}</td>{% endfor %}</tr>
+{% for o in page_obj %}<tr>{% for c in r.colonnes %}{% cellule o c forloop.first %}{% endfor %}</tr>
 {% empty %}<tr><td colspan="{{ entetes|length }}" class="vide">Aucun élément.</td></tr>{% endfor %}
 </tbody></table></div>
 {% if page_obj.paginator.num_pages > 1 %}<div class="pagination">

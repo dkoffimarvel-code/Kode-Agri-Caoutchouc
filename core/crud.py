@@ -237,6 +237,34 @@ def champ_du_chemin(modele, chemin):
     return modele._meta.get_field(nom)
 
 
+def valeur_cellule(obj, chemin):
+    """(valeur brute, valeur affichée) d'une colonne, en n'appelant qu'une fois une méthode : la classe de la cellule suit
+    la première (un nombre s'aligne à droite), l'affichage la seconde (libellé d'un choix)."""
+    parties = chemin.split('__')
+    for nom in parties[:-1]:
+        if obj is None:
+            return None, None
+        try:
+            obj = getattr(obj, nom)
+        except ObjectDoesNotExist:
+            return None, None
+        if callable(obj) and not isinstance(obj, models.Model) and not hasattr(obj, 'all'):
+            obj = obj()
+    if obj is None:
+        return None, None
+    nom = parties[-1]
+    affichage = getattr(obj, f'get_{nom}_display', None)
+    try:
+        v = getattr(obj, nom)
+    except ObjectDoesNotExist:
+        return None, None
+    if affichage:
+        return v, affichage()
+    if callable(v) and not isinstance(v, models.Model) and not hasattr(v, 'all'):
+        v = v()
+    return v, v
+
+
 def brut(obj, chemin):
     nom = chemin.split('__')[-1]
     cible = obj
