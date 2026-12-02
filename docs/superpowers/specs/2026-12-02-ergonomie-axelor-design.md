@@ -297,3 +297,13 @@ gabarits en fragments, les noms internes des fonctions tant qu'ils restent en fr
   s'affiche pas : l'onglet courant le porte. Le compte et les totaux sont au pied.
 - **Liste, largeur de la grille** (§ 5.2) : les en-têtes passent à la ligne, ceux des nombres s'alignent à droite ;
   la grille dispose de 6,6 rem par colonne et, en deçà, défile dans son cadre plutôt que de replier ses colonnes.
+- **Liste en cartes** (§ 5.2) : une carte n'a pas de ligne de saisie. Tous les filtres déclarés par l'écran passent
+  donc dans le bandeau, et chaque recherche de colonne posée en grille reste active : elle s'affiche en puce
+  « Libellé : valeur » dans le bandeau, et la cliquer la retire. Le tri, la recherche et la page suivent d'une vue à
+  l'autre ; l'onglet retient la vue.
+- **Export** (§ 5.2) : le fichier part par lots de 500 lignes, au fil de la lecture ; chaque lot rouvre le cache des
+  paramètres, qui ne vit que le temps de la requête. Les en-têtes sont ceux de la liste, une colonne à choix donne
+  son libellé, un document lié son nom. Un texte qui commence par une tabulation ou un retour chariot est neutralisé
+  comme ceux qui commencent par `=`, `+`, `-` ou `@` ; un nombre négatif reste un nombre.
+- **Paramètres `vue` et `export`** (§ 5.2) : toute autre valeur que `cartes` et `csv` est ignorée et ne suit ni dans
+  les liens ni dans l'onglet.

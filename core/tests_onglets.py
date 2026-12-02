@@ -93,6 +93,23 @@ class Suivi(Onglets):
         self.client.get('/compta/balance/?du=&au=')
         self.assertEqual([o['url'] for o in self.onglets()], ['/compta/balance/?du=&au='])
 
+    def test_l_onglet_retient_la_vue_en_cartes(self):
+        self.client.get('/e/souches/?vue=cartes&q=fact')
+        self.assertEqual([(o['url'], o['liste']) for o in self.onglets()],
+                         [('/e/souches/?vue=cartes&q=fact', 'vue=cartes&q=fact')])
+
+    def test_l_export_ne_touche_pas_aux_onglets(self):
+        self.client.get('/e/souches/?q=fact&tri=-code')
+        avant = self.client.cookies[onglets.TEMOIN].value
+        reponse = self.client.get('/e/souches/?q=fact&tri=-code&export=csv')
+        self.assertEqual((reponse.status_code, reponse['Content-Type']), (200, 'text/csv; charset=utf-8'))
+        self.assertNotIn(onglets.TEMOIN, reponse.cookies)
+        self.assertEqual(self.client.cookies[onglets.TEMOIN].value, avant)
+        self.assertEqual([o['url'] for o in self.onglets()], ['/e/souches/?q=fact&tri=-code'])
+        # un export que la liste ne connaît pas affiche la liste : l'onglet n'en garde pas la trace
+        self.client.get('/e/souches/?q=fact&export=xls')
+        self.assertEqual([(o['url'], o['liste']) for o in self.onglets()], [('/e/souches/?q=fact', 'q=fact')])
+
     def test_la_saisie_et_la_modification_restent_dans_l_onglet(self):
         for adresse in ('/e/souches/nouveau/', f'/e/souches/{self.souche.pk}/modifier/'):
             self.assertEqual(self.client.get(adresse).status_code, 200, adresse)

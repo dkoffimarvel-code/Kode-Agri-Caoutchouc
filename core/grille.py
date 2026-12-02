@@ -8,15 +8,19 @@ document. Une colonne calculée (propriété, méthode) n'a ni tri ni recherche.
 Une valeur incomprise — date impossible, nombre démesuré, choix inconnu, caractère nul — ne filtre pas et se signale :
 jamais d'erreur.
 """
+import csv
 import re
-from datetime import date
+from datetime import date, datetime, time
 from decimal import ROUND_CEILING, ROUND_FLOOR, Context, Decimal
+from itertools import islice
 
 from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 from django.db.models import F, Q
 from django.db.models.lookups import IsNull
+from django.http import StreamingHttpResponse
+from django.utils import timezone
 
 from . import onglets
 
@@ -36,6 +40,8 @@ _SIGNES = {None: 'exact', '=': 'exact', '>': 'gt', '>=': 'gte', '<': 'lt', '<=':
 _JOUR = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}')
 _LARGE = Context(prec=60)    # arrondir une borne à la précision de sa colonne ne doit jamais déborder
 _RIEN = Q(pk__in=[])         # une valeur que la colonne ne peut pas prendre : aucune ligne
+_FORMULE = ('=', '+', '-', '@', '\t', '\r')    # ce par quoi un tableur reconnaît une formule
+LOT_D_EXPORT = 500           # les lignes d'un export sont lues par paquets, jamais toutes en mémoire
 
 
 def champ_de_colonne(modele, chemin):
@@ -222,12 +228,70 @@ def trier(r, request, qs):
     return qs.order_by(*termes, *_ordre_de_l_ecran(qs), 'pk'), demande
 
 
+def vue(request):
+    """La présentation demandée : « cartes », sinon la grille."""
+    return 'cartes' if request.GET.get('vue') == 'cartes' else 'grille'
+
+
 def requete(request):
-    """Les paramètres de la liste qui portent une valeur, sans la page ni l'export : ce que gardent ses liens."""
+    """Les paramètres de la liste qui portent une valeur, sans la page ni l'export : ce que gardent ses liens. La vue
+    n'y reste que si c'est celle des cartes : la grille est la présentation par défaut."""
     parametres = onglets.remplis(request.GET)
     for nom in ('page', 'export'):
         parametres.pop(nom, None)
+    if 'vue' in parametres:
+        if vue(request) == 'cartes':
+            parametres['vue'] = 'cartes'
+        else:
+            del parametres['vue']
     return parametres
+
+
+def bascule(request):
+    """Les adresses de la même liste en grille et en cartes."""
+    parametres = requete(request)
+    parametres.pop('vue', None)
+    en_grille = '?' + parametres.urlencode()
+    parametres['vue'] = 'cartes'
+    return {'grille': en_grille, 'cartes': '?' + parametres.urlencode()}
+
+
+def caches(tri, presentation, saisies):
+    """Ce que la recherche suivante doit garder sans le montrer : le tri, la vue en cartes et, en cartes, les recherches
+    de colonne posées en grille (une carte n'a pas de ligne de saisie)."""
+    champs = [('tri', tri)] if tri else []
+    if presentation == 'cartes':
+        champs.append(('vue', 'cartes'))
+        champs += [(PREFIXE + chemin, saisie['valeur']) for chemin, saisie in saisies.items()]
+    return champs
+
+
+def recherches(lignes, saisies, request):
+    """Les recherches de colonne en cours, que la vue en cartes montre en puces faute de ligne de saisie : `libelle`,
+    `valeur` telle qu'elle se lit (le libellé d'un choix, une date jj/mm/aaaa ; telle que saisie si elle n'est pas
+    comprise), `invalide`, et `url` — la même liste sans cette recherche."""
+    actives = []
+    for c in lignes:
+        saisie = saisies.get(c['chemin'])
+        if saisie is None:
+            continue
+        valeur = saisie['valeur']
+        if not saisie['invalide'] and c['saisie']['type'] == 'choix':
+            valeur = dict(c['saisie']['options'])[valeur]
+        elif not saisie['invalide'] and c['saisie']['type'] == 'date':
+            valeur = _jour(valeur).strftime('%d/%m/%Y')
+        autres = requete(request)
+        autres.pop(PREFIXE + c['chemin'], None)
+        actives.append({'libelle': c['libelle'], 'valeur': valeur, 'invalide': saisie['invalide'],
+                        'url': '?' + autres.urlencode()})
+    return actives
+
+
+def carte(lignes):
+    """Le plan d'une carte : la première colonne en titre, le statut en pastille, les autres colonnes en détails."""
+    statut = next((c['chemin'] for c in lignes[1:] if c['chemin'].split('__')[-1] == 'statut'), None)
+    return {'titre': lignes[0]['chemin'], 'statut': statut,
+            'details': [c for c in lignes[1:] if c['chemin'] != statut]}
 
 
 def _avec_tri(parametres, tri):
@@ -266,3 +330,60 @@ def colonnes(r, request, filtres, tri, saisies):
                        'nombre': genre == 'nombre',
                        'url_tri': _avec_tri(parametres, suivant) if champ is not None else None, 'saisie': saisie})
     return lignes
+
+
+def valeur_d_export(valeur):
+    """Une valeur de la liste telle qu'un tableur la lit : « Oui » ou « Non », nombre sans séparateur de milliers et à
+    virgule, date jj/mm/aaaa. Un texte qui commencerait comme une formule est précédé d'une apostrophe : le tableur
+    l'affiche au lieu de le calculer. Un nombre négatif reste un nombre."""
+    if valeur is None or valeur == '':
+        return ''
+    if isinstance(valeur, bool):
+        return 'Oui' if valeur else 'Non'
+    if isinstance(valeur, int):
+        return str(valeur)
+    if isinstance(valeur, float):
+        valeur = Decimal(str(valeur))
+    if isinstance(valeur, Decimal):
+        return format(valeur, 'f').replace('.', ',')
+    if isinstance(valeur, datetime):
+        return (timezone.localtime(valeur) if timezone.is_aware(valeur) else valeur).strftime('%d/%m/%Y %H:%M')
+    if isinstance(valeur, date):
+        return valeur.strftime('%d/%m/%Y')
+    if isinstance(valeur, time):
+        return valeur.strftime('%H:%M')
+    texte = str(valeur)
+    return "'" + texte if texte.startswith(_FORMULE) else texte
+
+
+class _Ligne:
+    """Le « fichier » que csv.writer remplit : il rend chaque ligne écrite au lieu de la garder."""
+
+    def write(self, ligne):
+        return ligne
+
+
+def exporter(r, qs):
+    """Toute la sélection, filtrée et triée, en CSV pour un tableur : séparateur « ; », UTF-8 avec marque d'ordre, les
+    colonnes de la liste. Le fichier part par lots, au fil de la lecture.
+
+    Il s'écrit après le retour de la vue, donc hors du cache des paramètres de la requête : chaque lot rouvre le sien,
+    sans quoi la devise de tenue serait relue à chaque ligne. Le cache ne reste jamais ouvert d'un envoi à l'autre."""
+    from .crud import joindre, libelle_colonne, valeur_cellule
+    from .models import parametres_en_cache
+    ecrire = csv.writer(_Ligne(), delimiter=';').writerow
+
+    def lots():
+        yield '\ufeff' + ecrire([libelle_colonne(r.modele, c) for c in r.colonnes])
+        objets = joindre(qs, r.colonnes).iterator(chunk_size=LOT_D_EXPORT)
+        while True:
+            with parametres_en_cache():
+                lot = ''.join(ecrire([valeur_d_export(valeur_cellule(o, c)[1]) for c in r.colonnes])
+                              for o in islice(objets, LOT_D_EXPORT))
+            if not lot:
+                return
+            yield lot
+
+    reponse = StreamingHttpResponse(lots(), content_type='text/csv; charset=utf-8')
+    reponse['Content-Disposition'] = f'attachment; filename="{r.slug}-{timezone.localdate():%Y%m%d}.csv"'
+    return reponse

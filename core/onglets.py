@@ -127,7 +127,9 @@ def suivre(request, titre_page=''):
         return ouverts, None
     adresse = request.get_full_path()
     if request.resolver_match.url_name == 'liste':             # la grille envoie tous ses champs : seuls les remplis
-        recherche = remplis(request.GET).urlencode()
+        parametres = remplis(request.GET)
+        parametres.pop('export', None)                         # un export n'est pas une page où revenir
+        recherche = parametres.urlencode()
         adresse = adresse.partition('?')[0] + (f'?{recherche}' if recherche else '')
     chemin, _, recherche = adresse.partition('?')
     if len(adresse) > MAX_ADRESSE:

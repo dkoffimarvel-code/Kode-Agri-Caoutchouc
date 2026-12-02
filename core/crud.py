@@ -13,6 +13,7 @@ from django.db.models import ProtectedError, Q, prefetch_related_objects
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
+from django.utils.http import urlencode
 
 from . import grille
 from .models import Devise, Historique, PieceJointe, journaliser, param_texte
@@ -526,22 +527,32 @@ def liste(request, slug):
             except ValueError:
                 plage[borne] = ''
     qs, saisies = grille.rechercher(r, request, qs)
-    # Ramené au centime : SQLite additionne en flottants.
-    totaux = [(libelle_colonne(r.modele, c), Decimal(qs.aggregate(t=models.Sum(c))['t'] or 0).quantize(Decimal('0.01')))
-              for c in r.totaux]
+    selection = qs
     qs, tri = grille.trier(r, request, qs)
     if not qs.ordered:
         qs = qs.order_by('pk')
+    if request.GET.get('export') == 'csv':
+        return grille.exporter(r, qs)
+    # Ramené au centime : SQLite additionne en flottants.
+    totaux = [(libelle_colonne(r.modele, c),
+               Decimal(selection.aggregate(t=models.Sum(c))['t'] or 0).quantize(Decimal('0.01'))) for c in r.totaux]
     pagination = Paginator(joindre(qs, r.colonnes), 50).get_page(request.GET.get('page'))
     colonnes = grille.colonnes(r, request, filtres, tri, saisies)
+    vue = grille.vue(request)
     filtre_actif = bool((q and r.recherche) or saisies or (plage and (plage['du'] or plage['au']))
                         or any(f['valeur'] or f['invalide'] for f in filtres))
+    requete = grille.requete(request).urlencode()
+    gardes = urlencode([(nom, valeur) for nom, valeur in (('tri', tri), ('vue', vue)) if valeur not in ('', 'grille')])
     return render(request, 'liste.html', {
         'r': r, 'page_obj': pagination, 'q': q, 'filtres': filtres, 'plage': plage, 'totaux': totaux,
-        'hors_colonnes': [f for f in filtres if not f['colonne']],
+        # Sans colonnes, tous les filtres déclarés se rangent dans la bande au-dessus des cartes.
+        'hors_colonnes': filtres if vue == 'cartes' else [f for f in filtres if not f['colonne']],
         'colonnes': colonnes, 'entetes': [c['libelle'] for c in colonnes],
-        'tri': tri, 'vue': 'grille', 'requete': grille.requete(request).urlencode(), 'filtre_actif': filtre_actif,
-        'url_sans_filtre': r.url() + (f'?tri={tri}' if tri else ''),
+        'tri': tri, 'vue': vue, 'carte': grille.carte(colonnes) if vue == 'cartes' else None,
+        'caches': grille.caches(tri, vue, saisies), 'bascule': grille.bascule(request),
+        'recherches': grille.recherches(colonnes, saisies, request) if vue == 'cartes' else [],
+        'requete': requete, 'url_export': f'?{requete}&export=csv' if requete else '?export=csv',
+        'filtre_actif': filtre_actif, 'url_sans_filtre': r.url() + (f'?{gardes}' if gardes else ''),
         'peut_creer': r.creation and r.champs and r.peut_agir(request.user)})
 
 

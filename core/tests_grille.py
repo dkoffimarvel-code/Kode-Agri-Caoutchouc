@@ -3,9 +3,12 @@
 Le tri et les recherches passent par le jeu d'objets de l'écran : ils ne montrent que ce que la liste montrait. Seules
 les colonnes que l'écran déclare sont acceptées ; une valeur incomprise ne filtre pas, se signale, et ne casse rien.
 """
+import csv
+import io
 import re
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal as D
+from unittest import mock
 
 from django.contrib.auth.models import User
 from django.core.management import call_command
@@ -14,10 +17,11 @@ from django.db.models import Q
 from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from django.utils.html import escape
 
 from achats.models import CommandeAchat, DemandeAchat
 from core import grille
-from core.crud import REGISTRE, libelle_colonne
+from core.crud import REGISTRE, libelle_colonne, valeur_cellule
 from core.models import Historique, Souche, Tiers
 from parc.models import Plein
 
@@ -34,6 +38,12 @@ def cles(page):
 
 def compte(page):
     return page.context['page_obj'].paginator.count
+
+
+def tableur(reponse):
+    """(les octets, les lignes) d'un export, relues comme le ferait un tableur."""
+    contenu = b''.join(reponse.streaming_content)
+    return contenu, list(csv.reader(io.StringIO(contenu.decode('utf-8-sig'), newline=''), delimiter=';'))
 
 
 class Demo(TestCase):
@@ -581,6 +591,332 @@ class Barre(Demo):
         self.assertLessEqual(len(cherchee), len(nue))
 
 
+class Cartes(Demo):
+    GRILLE = '<a class="btn icone{}" href="{}" aria-label="Vue en grille" title="Vue en grille"{}>'
+    CARTES = '<a class="btn icone{}" href="{}" aria-label="Vue en cartes" title="Vue en cartes"{}>'
+    COURANTE = (' actif', ' aria-current="true"')
+
+    def test_la_vue_en_cartes(self):
+        r = REGISTRE['commandes-achat']
+        page = self.client.get('/e/commandes-achat/?vue=cartes')
+        self.assertEqual((page.status_code, page.context['vue']), (200, 'cartes'))
+        contenu = page.content.decode()
+        self.assertEqual(contenu.count('<div class="cartes">'), 1)
+        for absent in ('<table class="grille"', '<tr class="recherche">', '<tbody>'):
+            self.assertNotIn(absent, contenu)
+        self.assertEqual(contenu.count('<article class="vignette">'), compte(page))
+        self.assertGreater(compte(page), 3)
+        for cmd in page.context['page_obj']:
+            # la première colonne en titre et en lien vers la fiche, puis le statut en pastille
+            self.assertIn(f'<article class="vignette"><header><h2><a href="{r.url(cmd)}">{cmd.numero}</a></h2>'
+                          f'<span class="badge ', contenu)
+        # les autres colonnes en « libellé : valeur » ; ni le titre ni le statut ne sont répétés
+        libelles = [c['libelle'] for c in page.context['colonnes']]
+        self.assertEqual((libelles[0], libelles[-1]), ('Numéro', 'Statut'))
+        for libelle in libelles[1:-1]:
+            self.assertEqual(contenu.count(f'<dt>{escape(libelle)}</dt>'), compte(page), libelle)
+        for libelle in ('Numéro', 'Statut'):
+            self.assertNotIn(f'<dt>{libelle}</dt>', contenu)
+        cmd = page.context['page_obj'][0]
+        self.assertIn(f'<div><dt>Date</dt><dd>{cmd.date:%d/%m/%Y}</dd></div>', contenu)
+        # le compte, les totaux et la barre restent ceux de la grille
+        self.assertContains(page, f'<span>{compte(page)} éléments</span>')
+        self.assertEqual(cles(page), cles(self.client.get('/e/commandes-achat/')))
+
+    def test_un_ecran_sans_statut_et_une_liste_vide(self):
+        page = self.client.get('/e/souches/?vue=cartes&q=ZZT-A')
+        self.assertContains(page, f'<article class="vignette"><header><h2><a href="/e/souches/{self.a.pk}/">ZZT-A</a>'
+                                  '</h2></header>')
+        self.assertContains(page, '<div><dt>Libellé</dt><dd>Essai Zebre</dd></div>')
+        self.assertContains(page, '<div><dt>Préfixe</dt><dd>—</dd></div>')
+        vide = self.client.get('/e/souches/?vue=cartes&q=introuvable')
+        self.assertContains(vide, '<div class="cartes"><p class="vide">Aucun élément.</p></div>')
+        self.assertNotContains(vide, '<article')
+
+    def test_la_bascule_et_les_pages_gardent_la_vue(self):
+        Souche.objects.bulk_create(Souche(code=f'PAG-{i:02d}', libelle='Pagination') for i in range(1, 61))
+        en_grille = self.client.get('/e/souches/?q=PAG-&tri=code&page=2')
+        self.assertContains(en_grille, self.GRILLE.format(self.COURANTE[0], '?q=PAG-&amp;tri=code', self.COURANTE[1]))
+        self.assertContains(en_grille, self.CARTES.format('', '?q=PAG-&amp;tri=code&amp;vue=cartes', ''))
+        self.assertNotContains(en_grille, 'name="vue"')
+        en_cartes = self.client.get('/e/souches/?vue=cartes&q=PAG-&tri=code')
+        self.assertContains(en_cartes, self.GRILLE.format('', '?q=PAG-&amp;tri=code', ''))
+        self.assertContains(en_cartes, self.CARTES.format(self.COURANTE[0], '?q=PAG-&amp;tri=code&amp;vue=cartes',
+                                                          self.COURANTE[1]))
+        self.assertEqual(en_cartes.context['requete'], 'vue=cartes&q=PAG-&tri=code')
+        self.assertContains(en_cartes,
+                            'href="?vue=cartes&amp;q=PAG-&amp;tri=code&amp;page=2" aria-label="Page suivante"')
+        self.assertEqual(len(en_cartes.context['page_obj']), 50)
+        suite = self.client.get('/e/souches/?vue=cartes&q=PAG-&tri=code&page=2')
+        self.assertEqual((suite.context['vue'], [o.code for o in suite.context['page_obj']]),
+                         ('cartes', [f'PAG-{i:02d}' for i in range(51, 61)]))
+        # la recherche globale garde la vue et le tri : ce sont des champs cachés du formulaire
+        self.assertContains(en_cartes, '<input type="hidden" form="grille" name="tri" value="code">')
+        self.assertContains(en_cartes, '<input type="hidden" form="grille" name="vue" value="cartes">')
+        # sans autre paramètre
+        self.assertContains(self.client.get('/e/souches/'), self.CARTES.format('', '?vue=cartes', ''))
+        self.assertContains(self.client.get('/e/souches/?vue=cartes'), self.GRILLE.format('', '?', ''))
+
+    def test_une_vue_inconnue_revient_a_la_grille(self):
+        for vue in ('kanban', 'CARTES', '', 'grille', 'cartes ', 'cartes\x00'):
+            page = self.client.get('/e/souches/', {'vue': vue, 'q': 'ZZT-'})
+            self.assertEqual((page.status_code, page.context['vue']), (200, 'grille'), repr(vue))
+            self.assertContains(page, '<table class="grille"')
+            self.assertEqual(page.context['requete'], 'q=ZZT-', repr(vue))     # elle ne suit pas dans les liens
+            self.assertNotContains(page, 'name="vue"')
+        deux = self.client.get('/e/souches/?vue=cartes&vue=grille')            # la dernière valeur compte
+        self.assertEqual((deux.context['vue'], deux.context['requete']), ('grille', ''))
+
+    def test_en_cartes_les_filtres_declares_passent_tous_dans_la_bande(self):
+        en_grille = self.client.get('/e/fournisseurs/?type=FRAIS_GENERAUX&c_nom=a')
+        page = self.client.get('/e/fournisseurs/?vue=cartes&type=FRAIS_GENERAUX&c_nom=a')
+        self.assertEqual(cles(page), cles(en_grille))
+        self.assertTrue(cles(page))
+        bande = page.content.decode().split('<div class="filtres">')[1].split('<div class="cartes">')[0]
+        # « type » est une colonne : en grille il se range sous son en-tête ; sans colonnes, il rejoint la bande
+        for nom in ('type', 'etranger'):
+            self.assertIn(f'<select form="grille" name="{nom}"', bande)
+        self.assertIn('<option value="FRAIS_GENERAUX" selected>', bande)
+        # la recherche de colonne posée en grille reste appliquée et suit la recherche suivante
+        self.assertContains(page, '<input type="hidden" form="grille" name="c_nom" value="a">')
+        self.assertNotContains(page, 'name="c_code"')
+        self.assertNotContains(en_grille, '<input type="hidden" form="grille" name="c_nom"')
+        # « Effacer les filtres » garde la vue
+        self.assertTrue(page.context['filtre_actif'])
+        self.assertContains(page, '<a class="btn" href="/e/fournisseurs/?vue=cartes">Effacer les filtres</a>')
+        triee = self.client.get('/e/fournisseurs/?vue=cartes&tri=-code&c_nom=a')
+        self.assertEqual(triee.context['url_sans_filtre'], '/e/fournisseurs/?tri=-code&vue=cartes')
+
+    def test_une_recherche_de_colonne_incomprise_suit_sans_filtrer(self):
+        page = self.client.get('/e/souches/?vue=cartes&q=ZZT-&c_longueur=abc')
+        self.assertEqual((page.status_code, compte(page), page.context['filtre_actif']), (200, 3, True))
+        self.assertContains(page, '<input type="hidden" form="grille" name="c_longueur" value="abc">')
+
+    def test_les_cartes_ne_coutent_pas_une_requete_de_plus(self):
+        self.client.get('/e/commandes-achat/')
+        with CaptureQueriesContext(connection) as en_grille:
+            self.client.get('/e/commandes-achat/')
+        with CaptureQueriesContext(connection) as en_cartes:
+            self.client.get('/e/commandes-achat/?vue=cartes')
+        self.assertEqual(len(en_cartes), len(en_grille))
+
+    PUCE = '<a class="puce{}" href="{}" title="{}">{} : {}<i class="ic ic-croix" aria-hidden="true"></i></a>'
+
+    def test_une_recherche_de_colonne_se_voit_en_cartes(self):
+        # une carte n'a pas de ligne de saisie : chaque recherche posée en grille s'affiche en puce, qui la retire
+        requete = 'vue=cartes&c_libelle=essai&c_raz=ANNUELLE&c_active=1&c_longueur=abc&tri=code'
+
+        def sans(nom):
+            return '?' + '&'.join(p for p in requete.split('&') if not p.startswith(nom + '='))
+
+        page = self.client.get('/e/souches/?' + requete)
+        self.assertEqual(page.context['recherches'], [
+            {'libelle': 'Libellé', 'valeur': 'essai', 'invalide': False, 'url': sans('c_libelle')},
+            {'libelle': 'Longueur du compteur', 'valeur': 'abc', 'invalide': True, 'url': sans('c_longueur')},
+            {'libelle': 'Remise à zéro', 'valeur': 'Chaque année', 'invalide': False, 'url': sans('c_raz')},
+            {'libelle': 'Active', 'valeur': 'Oui', 'invalide': False, 'url': sans('c_active')}])
+        contenu = page.content.decode()
+        bandeau = contenu[contenu.index('<div class="filtres">'):contenu.index('<div class="cartes">')]
+        self.assertEqual(bandeau.count('class="puce'), 4)
+        self.assertIn(self.PUCE.format('', sans('c_libelle').replace('&', '&amp;'), 'Retirer ce filtre',
+                                       'Libellé', 'essai'), bandeau)
+        self.assertIn(self.PUCE.format('', sans('c_raz').replace('&', '&amp;'), 'Retirer ce filtre',
+                                       'Remise à zéro', 'Chaque année'), bandeau)
+        self.assertIn(self.PUCE.format(' invalide', sans('c_longueur').replace('&', '&amp;'),
+                                       'Valeur incomprise : retirer ce filtre', 'Longueur du compteur', 'abc'), bandeau)
+        # ni plage ni filtre déclaré sur cet écran : rien à valider, pas de bouton
+        self.assertNotIn('Filtrer</button>', bandeau)
+        # retirer une puce garde les autres, le tri et la vue
+        suite = self.client.get('/e/souches/' + sans('c_libelle'))
+        self.assertEqual((suite.context['vue'], suite.context['tri']), ('cartes', 'code'))
+        self.assertEqual([x['libelle'] for x in suite.context['recherches']],
+                         ['Longueur du compteur', 'Remise à zéro', 'Active'])
+
+    def test_une_puce_montre_la_valeur_comme_elle_se_lit(self):
+        page = self.client.get('/e/commandes-achat/?vue=cartes&c_date=2026-03-02&c_fournisseur=%3Cb%3Ex')
+        self.assertEqual([(x['libelle'], x['valeur'], x['invalide']) for x in page.context['recherches']],
+                         [('Date', '02/03/2026', False), ('Fournisseur', '<b>x', False)])
+        contenu = page.content.decode()
+        self.assertIn('Fournisseur : &lt;b&gt;x<i class="ic ic-croix"', contenu)
+        self.assertNotIn('<b>x', contenu)
+        # avec un filtre déclaré, le bouton « Filtrer » reste, avant les puces
+        bandeau = contenu[contenu.index('<div class="filtres">'):contenu.index('<div class="cartes">')]
+        self.assertLess(bandeau.index('Filtrer</button>'), bandeau.index('class="puce'))
+        for saisie, lue in (('2026-02-30', '2026-02-30'), ('hier', 'hier')):          # incomprise : telle que saisie
+            page = self.client.get('/e/commandes-achat/', {'vue': 'cartes', 'c_date': saisie})
+            self.assertEqual([(x['valeur'], x['invalide']) for x in page.context['recherches']], [(lue, True)])
+        page = self.client.get('/e/souches/?vue=cartes&c_raz=PARFOIS&c_active=0')
+        self.assertEqual([(x['valeur'], x['invalide']) for x in page.context['recherches']],
+                         [('PARFOIS', True), ('Non', False)])
+        page = self.client.get('/e/souches/?vue=cartes&c_raz=JAMAIS')
+        self.assertEqual([(x['valeur'], x['invalide']) for x in page.context['recherches']], [('Jamais', False)])
+
+    def test_en_grille_la_saisie_est_sous_la_colonne_sans_puce(self):
+        page = self.client.get('/e/souches/?c_libelle=essai&c_raz=ANNUELLE')
+        self.assertEqual(page.context['recherches'], [])
+        self.assertNotIn('class="puce', page.content.decode())
+        # en cartes, un filtre déclaré reste une liste déroulante du bandeau : pas de puce en double
+        page = self.client.get('/e/fournisseurs/?vue=cartes&type=FRAIS_GENERAUX')
+        self.assertEqual(page.context['recherches'], [])
+        self.assertNotIn('class="puce', page.content.decode())
+        # sans recherche ni filtre : pas de bandeau du tout
+        self.assertNotIn('<div class="filtres">', self.client.get('/e/souches/?vue=cartes').content.decode())
+
+
+class Export(Demo):
+    def lignes(self, adresse):
+        reponse = self.client.get(adresse)
+        self.assertEqual(reponse.status_code, 200, adresse)
+        return (reponse, *tableur(reponse))
+
+    def test_l_export_reprend_la_selection_filtree_et_triee(self):
+        reponse, contenu, lignes = self.lignes('/e/souches/?q=ZZT-&c_libelle=essai&tri=-code&export=csv')
+        self.assertEqual(reponse['Content-Type'], 'text/csv; charset=utf-8')
+        self.assertEqual(reponse['Content-Disposition'],
+                         f'attachment; filename="souches-{date.today():%Y%m%d}.csv"')
+        self.assertTrue(contenu.startswith(b'\xef\xbb\xbf'))
+        self.assertEqual(contenu.count(b'\xef\xbb\xbf'), 1)
+        self.assertEqual(lignes[0], ['Code souche', 'Libellé', 'Préfixe', 'Année dans le numéro',
+                                     'Longueur du compteur', 'Prochain numéro', 'Remise à zéro',
+                                     'Prochain numéro attribué', 'Active'])
+        self.assertEqual(lignes[0], self.client.get('/e/souches/').context['entetes'])
+        self.assertEqual([l[0] for l in lignes[1:]], ['ZZT-C', 'ZZT-B', 'ZZT-A'])
+        # une ligne entière : libellé des choix, « Oui » / « Non », nombres nus, colonne calculée
+        calculee = str(valeur_cellule(self.c, REGISTRE['souches'].colonnes[7])[1])
+        self.assertEqual(lignes[1], ['ZZT-C', 'Essai Milieu', '', 'Non', '7', '20', 'Jamais', calculee, 'Non'])
+        self.assertEqual(lignes[3][3:7], ['Année (AAAA)', '3', '30', 'Chaque année'])
+        self.assertTrue(calculee)
+        # une recherche qui ne trouve rien : l'en-tête seul
+        self.assertEqual(len(self.lignes('/e/souches/?q=introuvable&export=csv')[2]), 1)
+
+    def test_l_export_ne_pagine_pas(self):
+        Souche.objects.bulk_create(Souche(code=f'PAG-{i:02d}', libelle='Pagination') for i in range(1, 61))
+        _reponse, _contenu, lignes = self.lignes('/e/souches/?q=PAG-&tri=code&page=2&export=csv')
+        self.assertEqual(len(lignes), 61)
+        self.assertEqual([l[0] for l in lignes[1:]], [f'PAG-{i:02d}' for i in range(1, 61)])
+
+    def test_l_export_s_ecrit_par_lots(self):
+        # un envoi pour l'en-tête, puis un par lot de lignes : ni un par ligne, ni tout le fichier en mémoire
+        Souche.objects.bulk_create(Souche(code=f'ZZL-{i:02d}', libelle='Lots') for i in range(1, 61))
+        for nombre, envois in ((60, 10), (14, 3), (8, 3), (7, 2), (1, 2), (0, 1)):
+            Souche.objects.filter(code__startswith='ZZL-', code__gt=f'ZZL-{nombre:02d}').delete()
+            with mock.patch.object(grille, 'LOT_D_EXPORT', 7):
+                reponse = self.client.get('/e/souches/?q=ZZL-&tri=code&export=csv')
+                ecrits = [envoi.decode() for envoi in reponse.streaming_content]
+            self.assertEqual(len(ecrits), envois, nombre)
+            self.assertTrue(all(ecrits), nombre)
+            lignes = list(csv.reader(io.StringIO(''.join(ecrits).lstrip('\ufeff'), newline=''), delimiter=';'))
+            self.assertEqual([l[0] for l in lignes[1:]], [f'ZZL-{i:02d}' for i in range(1, nombre + 1)])
+
+    def test_l_export_ne_fait_pas_une_requete_par_ligne(self):
+        self.lignes('/e/commandes-achat/?export=csv')
+        with CaptureQueriesContext(connection) as avant:
+            self.lignes('/e/commandes-achat/?export=csv')
+        modele = CommandeAchat
+        for cmd in list(modele.objects.all()):
+            cmd.pk, cmd.numero = None, f'{cmd.numero}-B'
+            cmd.save()
+        with CaptureQueriesContext(connection) as apres:
+            _reponse, _contenu, lignes = self.lignes('/e/commandes-achat/?export=csv')
+        self.assertEqual(len(lignes) - 1, modele.objects.count())
+        self.assertEqual(len(apres), len(avant))
+
+    def test_les_valeurs_s_ecrivent_pour_un_tableur(self):
+        for valeur, attendu in (
+                (None, ''), ('', ''), (True, 'Oui'), (False, 'Non'),
+                (D('1200.50'), '1200,50'), (1200000, '1200000'), (D('-5'), '-5'), (-5, '-5'), (D('1E+3'), '1000'),
+                (D('0.0335'), '0,0335'), (0, '0'), (0.1, '0,1'), (-2.5, '-2,5'), (1e16, '10000000000000000'),
+                (date(2026, 3, 2), '02/03/2026'), (datetime(2026, 3, 2, 14, 5), '02/03/2026 14:05'),
+                (time(7, 30), '07:30'), ('Chaque année', 'Chaque année'), (self.a, str(self.a)),
+                ('Texte simple', 'Texte simple'), ("'déjà", "'déjà")):
+            self.assertEqual(grille.valeur_d_export(valeur), attendu, repr(valeur))
+        instant = timezone.make_aware(datetime(2026, 3, 2, 23, 59))
+        self.assertEqual(grille.valeur_d_export(instant), '02/03/2026 23:59')
+
+    def test_un_texte_qui_commence_comme_une_formule_est_neutralise(self):
+        for texte in ('=1+1', '+33 1', '-5', '@a', '\t=1', '\r=1', '=', '-'):
+            self.assertEqual(grille.valeur_d_export(texte), "'" + texte, repr(texte))
+        for texte in ('a=1', ' =1', '1-2', 'x@y'):                     # un signe ailleurs qu'en tête ne compte pas
+            self.assertEqual(grille.valeur_d_export(texte), texte)
+        # dans le fichier : le libellé d'une souche, et le document lié d'un plein
+        Souche.objects.filter(pk=self.a.pk).update(libelle='=SOMME(A1:A9)')
+        self.assertEqual(self.lignes('/e/souches/?q=ZZT-A&export=csv')[2][1][1], "'=SOMME(A1:A9)")
+        plein = Plein.objects.select_related('vehicule').first()
+        type(plein.vehicule).objects.filter(pk=plein.vehicule_id).update(immatriculation='@4521')
+        colonne_vehicule = list(REGISTRE['pleins'].colonnes).index('vehicule')
+        lignes = self.lignes(f'/e/pleins/?c_numero={plein.numero}&export=csv')[2]
+        self.assertEqual(len(lignes), 2)
+        self.assertTrue(lignes[1][colonne_vehicule].startswith("'@4521"), lignes[1])
+
+    def test_un_point_virgule_un_guillemet_un_retour_a_la_ligne(self):
+        libelle = 'Un ; point-virgule, un "guillemet"\net une autre ligne\r\nencore'
+        Souche.objects.filter(pk=self.a.pk).update(libelle=libelle)
+        _reponse, contenu, lignes = self.lignes('/e/souches/?q=ZZT-&tri=code&export=csv')
+        self.assertEqual([l[1] for l in lignes[1:]], [libelle, 'Essai Alpha', 'Essai Milieu'])
+        self.assertEqual({len(l) for l in lignes}, {9})
+        self.assertTrue(contenu.endswith(b'\r\n'))
+
+    def test_un_nombre_une_date_un_horodatage_un_document_lie(self):
+        plein = Plein.objects.select_related('vehicule').order_by('pk').first()
+        Plein.objects.filter(pk=plein.pk).update(montant=D('1234567.50'))
+        colonnes = list(REGISTRE['pleins'].colonnes)
+        ligne = self.lignes(f'/e/pleins/?c_numero={plein.numero}&export=csv')[2][1]
+        valeurs = dict(zip(colonnes, ligne))
+        self.assertEqual(valeurs['montant'], '1234567,50')
+        self.assertEqual(valeurs['date'], f'{plein.date:%d/%m/%Y}')
+        self.assertEqual(valeurs['vehicule'], str(plein.vehicule))
+        self.assertEqual(valeurs['statut'], plein.get_statut_display())
+        trace = Historique.objects.order_by('-pk').first()
+        colonnes = list(REGISTRE['historique'].colonnes)
+        lignes = self.lignes('/e/historique/?export=csv')[2]
+        self.assertEqual(len(lignes) - 1, Historique.objects.count())
+        horodatages = {l[colonnes.index('date')] for l in lignes[1:]}
+        self.assertIn(f'{timezone.localtime(trace.date):%d/%m/%Y %H:%M}', horodatages)
+
+    def test_exporter_est_propose_avec_la_selection(self):
+        bouton = '<a class="btn" href="{}"><i class="ic ic-exporter" aria-hidden="true"></i>Exporter</a>'
+        page = self.client.get('/e/souches/?c_libelle=essai&tri=-code&page=1&q=')
+        self.assertContains(page, bouton.format('?c_libelle=essai&amp;tri=-code&amp;export=csv'))
+        self.assertContains(self.client.get('/e/souches/'), bouton.format('?export=csv'))
+        self.assertContains(self.client.get('/e/souches/?vue=cartes'), bouton.format('?vue=cartes&amp;export=csv'))
+
+    def test_un_export_inconnu_affiche_la_liste(self):
+        for valeur in ('xls', 'CSV', '', 'csv ', 'csv\x00'):
+            page = self.client.get('/e/souches/', {'export': valeur, 'q': 'ZZT-'})
+            self.assertEqual(page.status_code, 200, repr(valeur))
+            self.assertContains(page, '<table class="grille"')
+            self.assertEqual(page.context['requete'], 'q=ZZT-', repr(valeur))
+
+    def test_l_export_exige_le_droit_de_voir_l_ecran(self):
+        sans_profil = User.objects.create_user('sans-profil', password='x')
+        fermes = [slug for slug, r in REGISTRE.items() if not r.peut_voir(sans_profil)]
+        self.assertGreater(len(fermes), 50)
+        self.client.force_login(sans_profil)
+        for slug in fermes[:5]:
+            for adresse in (f'/e/{slug}/', f'/e/{slug}/?export=csv', f'/e/{slug}/?vue=cartes'):
+                self.assertEqual(self.client.get(adresse).status_code, 403, adresse)
+        self.client.logout()
+        anonyme = self.client.get('/e/souches/?export=csv')
+        self.assertEqual(anonyme.status_code, 302)
+        self.assertIn('/connexion/', anonyme['Location'])
+
+    def test_l_export_reste_dans_le_perimetre_de_l_ecran(self):
+        r, toutes = REGISTRE['notes-frais'], REGISTRE['notes-frais'].modele.objects.count()
+        for utilisateur in User.objects.filter(is_superuser=False):
+            requete = RequestFactory().get('/e/notes-frais/')
+            requete.user = utilisateur
+            if r.peut_voir(utilisateur) and 0 < r.queryset_liste(requete).count() < toutes:
+                break
+        else:
+            self.fail('la démonstration n\'a pas d\'utilisateur au périmètre restreint sur les notes de frais')
+        visibles = sorted(r.queryset_liste(requete).values_list('numero', flat=True))
+        self.client.force_login(utilisateur)
+        for recherche in ('export=csv', 'export=csv&tri=-numero', 'export=csv&c_numero=N', 'export=csv&vue=cartes'):
+            lignes = self.lignes('/e/notes-frais/?' + recherche)[2]
+            self.assertEqual(sorted(l[0] for l in lignes[1:]), visibles, recherche)
+        self.assertLess(len(visibles), toutes)
+
+
 class TousLesEcrans(Demo):
     VALEURS = {'texte': 'a', 'lien': 'a', 'nombre': '1', 'date': '2026-01-01'}
 
@@ -635,3 +971,17 @@ class TousLesEcrans(Demo):
                                  [False] * len(saisies))
                 self.assertEqual(page.context['tri'], tri)
                 self.assertTrue(page.context['filtre_actif'] or not parametres)
+
+    def test_chaque_ecran_s_affiche_en_cartes_et_s_exporte(self):
+        for slug, r in REGISTRE.items():
+            with self.subTest(ecran=slug):
+                page = self.client.get(f'/e/{slug}/?vue=cartes')
+                self.assertEqual((page.status_code, page.context['vue']), (200, 'cartes'))
+                self.assertEqual(page.content.decode().count('<article class="vignette">'),
+                                 len(page.context['page_obj']))
+                reponse = self.client.get(f'/e/{slug}/?export=csv')
+                self.assertEqual(reponse.status_code, 200)
+                _contenu, lignes = tableur(reponse)
+                self.assertEqual(lignes[0], page.context['entetes'])
+                self.assertEqual(len(lignes) - 1, compte(page))
+                self.assertEqual({len(l) for l in lignes}, {len(r.colonnes)})
