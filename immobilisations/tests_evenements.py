@@ -1688,6 +1688,17 @@ class Annulations(Base):
         d.refresh_from_db()
         self.assertEqual(d.statut, 'APPROUVEE')
 
+    def test_l_approbateur_d_un_autre_type_de_demande_ne_voit_pas_les_annulations(self):
+        """Le rôle que désigne le seul circuit des avenants de commande (Achats, étranger au module) ne voit pas les
+        demandes d'annulation d'immobilisations : chaque écran s'ouvre aux approbateurs de ses propres circuits."""
+        EtapeCircuit.objects.filter(circuit__code='AVENANT_COMMANDE').update(role=Group.objects.get(name=ACHATS))
+        self.assertFalse(EtapeCircuit.objects.filter(circuit__code__in=DemandeAnnulationImmobilisation.CIRCUITS,
+                                                     role__name=ACHATS).exists())
+        self.assertNotIn(ACHATS, ap.roles_approbateurs(DemandeAnnulationImmobilisation))
+        self.assertIn(ACHATS, ap.roles_approbateurs())
+        self.client.force_login(utilisateur('acheteur', ACHATS))
+        self.assertEqual(self.client.get(reverse('liste', args=['annulations-immobilisations'])).status_code, 403)
+
     def test_depuis_la_fiche(self):
         """La fiche en service propose l'annulation de la mise en service et, si des dotations sont comptabilisées,
         celle de dotations, une fiche à mettre en service aucune ; la demande préremplie, sans mois, est refusée ; créée
