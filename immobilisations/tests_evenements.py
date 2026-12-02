@@ -1529,6 +1529,19 @@ class Annulations(Base):
         self.assertEqual([(e.date, total(e)) for e in d.ecritures()],
                          [(date(2026, 6, 1), 625000), (date(2026, 6, 1), 30000000), (date(2026, 6, 30), 125000)])
 
+    def test_une_dotation_passee_apres_le_verrou_s_annule_a_la_date_de_son_ecriture(self):
+        """Avril, verrouillé avant d'être doté, est passé le 31/05/2026 avec mai : son annulation est datée du 31/05,
+        date de l'écriture annulée, et non du 01/05 (lendemain du verrou), qui la placerait avant cette écriture."""
+        i = self.doter(3)
+        Parametre.objects.update_or_create(cle='DATE_VERROU', defaults={'valeur': '2026-04-30'})
+        s.comptabiliser_dotations(date(2026, 5, 1))
+        self.assertEqual(list(i.echeances.filter(date__gte=date(2026, 4, 1), statut='COMPTABILISEE').order_by('date')
+                              .values_list('date', 'ecriture__date')),
+                         [(date(2026, 4, 30), date(2026, 5, 31)), (date(2026, 5, 31), date(2026, 5, 31))])
+        d, _ = self.annuler(i)
+        self.assertEqual([(e.date, sum(l.debit for l in e.lignes.all())) for e in d.ecritures()],
+                         [(date(2026, 5, 31), 200000)])
+
     def test_refusee_apres_une_sortie_ou_une_depreciation(self):
         """Une dépréciation validée au 31/05 bloque une annulation à partir d'avril et celle de la mise en service, pas
         une annulation à partir de juin, que ni une dépréciation ni une sortie encore à valider ne bloquent ; sans
