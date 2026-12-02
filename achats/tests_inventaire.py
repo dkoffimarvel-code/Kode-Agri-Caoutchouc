@@ -11,15 +11,18 @@ from django.core.management import call_command
 from django.db.models import Sum
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from compta import services as cs
 from compta.models import FactureClient
 from core.models import (FAMILLES_STOCK, Article, CategorieArticle, CentreCout, Compte, ConfigurationFNE, Ecriture,
                          EcritureAnalytique, Entrepot, ErreurMetier, LigneEcriture, MouvementStock, Parametre, RegleComptable,
-                         Tiers, Usine, ZoneCollecte, comptabiliser_stock, entrepot, famille_stock, mode_inventaire, mouvement)
+                         Tiers, Usine, ZoneCollecte, comptabiliser_stock, entrepot, famille_stock, mode_inventaire, mouvement,
+                         stock)
 from core.fabrique import colis_en_stock, fdt_en_stock
 from planteurs.models import TypePrime
-from production.models import CentreCharge
+from production import services as prs
+from production.models import CentreCharge, OFProduction
 from . import services as acs
 from .models import CommandeAchat, LigneCommande, LigneSortie, SortieStock
 
@@ -220,3 +223,56 @@ class FondDeTasse(Base):
                      .annotate(q=Sum('quantite'))}
         self.assertEqual(quantites, {'STK-FDT': -2100, None: 2100})          # −2 100 kg en stock, +2 100 kg consommés
         self.assertEqual({(e.compte.numero, e.deversement_direct) for e in conso}, {('6032', True)})
+
+
+class ProduitsFinis(Base):
+    def test_colis_vendu_avant_la_cloture_est_complete_a_la_cloture(self):
+        a, b = colis_en_stock({}, {})
+        self.vendre(a, jour(10))
+        self.assertEqual(self.solde('361'), -735000)              # sorti à sa valeur de matière, OF ouvert
+        prs.cloturer_of(a.of, data={'date': '2026-03-20'})
+        a.of.refresh_from_db()
+        a.refresh_from_db()
+        self.assertEqual((a.of.date_cloture, a.cout_revient), (jour(20), 798000))
+        # Entrée 1 596 000, sortie de a 735 000 puis complément 63 000 : reste b, au coût complet.
+        self.assertEqual((self.solde('361'), self.solde('736')), (798000, -798000))
+        complement = EcritureAnalytique.objects.get(origine='SORTIE_PF', piece=a.of.numero, activite='STOCK_PF')
+        self.assertEqual((complement.montant, complement.quantite, complement.grade.code), (63000, 0, 'TSR10'))
+
+    def test_retour_apres_la_cloture_au_cout_complet(self):
+        a, b = colis_en_stock({}, {})
+        f = self.vendre(a, jour(10))
+        prs.cloturer_of(a.of, data={'date': '2026-03-20'})
+        self.retourner(f, jour(25))
+        self.assertEqual(stock(colis=a), (1260, 798000))           # revenu à son coût complet, opératoire compris
+        self.assertEqual(self.solde('361'), 1596000)
+
+    def test_date_de_cloture_controlee(self):
+        (c,) = colis_en_stock({})
+        with self.assertRaises(ErreurMetier):
+            prs.cloturer_of(c.of, data={'date': '2026-02-27'})       # avant la déclaration du 1er mars
+        Parametre.objects.filter(cle='DATE_VERROU').update(valeur='2026-03-31')
+        with self.assertRaises(ErreurMetier):
+            prs.cloturer_of(c.of, data={'date': '2026-03-20'})       # période verrouillée
+        c.of.refresh_from_db()
+        self.assertEqual((c.of.statut, c.of.date_cloture), ('LANCE', None))
+
+    def test_un_colis_d_essai_ne_touche_jamais_le_stock_comptable(self):
+        (c,) = colis_en_stock({}, essai=True)
+        prs.cloturer_of(c.of, data={'date': '2026-03-20'})
+        f = self.vendre(c, jour(25))
+        self.retourner(f, jour(26))
+        self.assertFalse(EcritureAnalytique.objects.filter(origine__in=('ENTREE_PF', 'SORTIE_PF')).exists())
+        self.assertEqual(self.solde('361'), 0)
+        self.assertEqual(stock(colis=c), (1260, 735000))           # revenu au stock physique
+
+    def test_migration_de_la_date_de_cloture(self):
+        (a,), (e,) = colis_en_stock({}), colis_en_stock({}, essai=True)
+        for of in (a.of, e.of):
+            prs.cloturer_of(of, data={'date': '2026-03-20'})
+        OFProduction.objects.update(date_cloture=None)
+        importlib.import_module('production.migrations.0002_date_cloture').remplir_dates(apps, None)
+        a.of.refresh_from_db()
+        e.of.refresh_from_db()
+        # Un OF d'essai n'a pas d'entrée en stock : sa date vient de l'historique « Clôture », daté du jour du test.
+        self.assertEqual((a.of.date_cloture, e.of.date_cloture), (jour(20), timezone.localdate()))

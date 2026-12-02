@@ -2,10 +2,11 @@
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Sum
 from django.utils import timezone
 
-from core.models import (ZERO, Article, ErreurMetier, comptabiliser, comptabiliser_stock, date_saisie, entrepot, journaliser,
-                         mode_inventaire, mouvement, param, prochain_numero, stock)
+from core.models import (ZERO, Article, ErreurMetier, MouvementStock, comptabiliser, comptabiliser_stock, date_saisie, entrepot,
+                         journaliser, mode_inventaire, mouvement, param, prochain_numero, stock, verifier_periode)
 from .models import (MOTIFS, TESTS, Colis, ColisPanier, ControlePanier, HistoriqueSpec, OFMelange, OFProduction,
                      SeuilGrade, statut_defaut)
 
@@ -234,6 +235,24 @@ def ventilation_par_grade(colis_valeurs, sens=1):
     return list(parts.values())
 
 
+def sortir_colis(colis_libelles, d, piece, libelle):
+    """Sortie de stock de colis vendus ou embarqués ([(colis, libellé du mouvement)], pièce `piece`) : chacun à sa valeur
+    de stock, puis la sortie de stock comptable (SORTIE_PF, libellé `libelle`) des colis d'OF de production — un colis
+    d'essai n'est jamais entré au stock comptable. Retourne le coût sorti du stock comptable."""
+    sortis = []
+    for colis, libelle_mouvement in colis_libelles:
+        valeur = stock(colis=colis)[1]
+        mouvement(d, colis.article, colis.entrepot, -colis.poids, -valeur, piece, libelle_mouvement, colis=colis)
+        colis.expedie = True
+        colis.save()
+        if colis.of.type == 'PRODUCTION':
+            sortis.append((colis, valeur))
+    cout = sum((v for _, v in sortis), ZERO)
+    comptabiliser('SORTIE_PF', d, libelle, cout, piece=piece, analytique_debit=ventilation_par_grade(sortis),
+                  analytique_credit=ventilation_par_grade(sortis, -1))
+    return cout
+
+
 def _deplacer(colis, destination, d, reference, libelle):
     if colis.entrepot_id == destination.id:
         return
@@ -370,8 +389,12 @@ def cloturer_of(of, user=None, data=None):
     if OrdreReconditionnement.objects.filter(colis__of=of, statut='BROUILLON').exists():
         raise ErreurMetier('Des ordres de reconditionnement (contrôles à impact stock) restent à valider.')
     d = date_saisie(data)
+    verifier_periode(d)                 # même sans écriture (OF d'essai, inventaire intermittent)
     melanges = [a.melange for a in of.affectations.select_related('melange')]
     colis = list(of.colis.select_related('article', 'of__usine'))
+    dernier = max(c.date for c in colis)
+    if d < dernier:
+        raise ErreurMetier(f'La date de clôture ne peut précéder la déclaration du dernier colis ({dernier:%d/%m/%Y}).')
     tonnes = of.tsr_produit() / 1000
 
     if of.type == 'PRODUCTION':
@@ -393,24 +416,46 @@ def cloturer_of(of, user=None, data=None):
                     matiere += _consommer(m, reliquat, d, of.numero)[1]
         operatoire = sum((c.cout_par_tonne() for c in of.usine.centres_charge.all()), ZERO) * tonnes
         of.cout_matiere, of.cout_operatoire = matiere, operatoire.quantize(CENT)
+        # Valeur de production de chaque colis (sa déclaration), avant la valorisation : un colis déjà sorti l'a quittée.
+        production = dict(MouvementStock.objects.filter(colis__of=of, reference=of.numero).values_list('colis')
+                          .annotate(v=Sum('valeur')).order_by())
         # Le coût de revient est figé sur chaque colis, au prorata du poids.
         total, poids_total, reste = of.cout_revient(), of.tsr_produit(), of.cout_revient()
+        complements = []
         for i, c in enumerate(colis):
             part = reste if i == len(colis) - 1 else (total * c.poids / poids_total).quantize(CENT)
             reste -= part
-            ecart = part - stock(colis=c)[1] if not c.expedie else ZERO
-            if ecart:
-                mouvement(d, c.article, c.entrepot, 0, ecart, of.numero, 'Valorisation à la clôture de l\'OF', colis=c)
+            if c.expedie:
+                # Colis déjà sorti : son complément de coût sort aussitôt du stock. Il est rattaché à la sortie, pour
+                # qu'un retour rende le colis à son coût complet.
+                ecart = part - production.get(c.pk, ZERO)
+                if ecart:
+                    sortie = c.mouvements.filter(quantite__lt=0).latest('id').reference
+                    mouvement(d, c.article, c.entrepot, 0, ecart, of.numero, 'Valorisation à la clôture de l\'OF', colis=c)
+                    mouvement(d, c.article, c.entrepot, 0, -ecart, sortie,
+                              f'Coût complet de la sortie {sortie} (clôture de l\'OF)', colis=c)
+                    complements.append((c, ecart))
+            else:
+                ecart = part - stock(colis=c)[1]
+                if ecart:
+                    mouvement(d, c.article, c.entrepot, 0, ecart, of.numero, 'Valorisation à la clôture de l\'OF', colis=c)
             c.cout_revient = part
             c.save()
         # Analytique : la production valorisée entre au centre de stock et en variation de stock, par grade.
         valeurs = [(c, c.cout_revient) for c in colis]
         comptabiliser('ENTREE_PF', d, f'Production valorisée — {of.numero}', total, piece=of.numero,
                       analytique_debit=ventilation_par_grade(valeurs), analytique_credit=ventilation_par_grade(valeurs))
+        # Colis sortis avant la clôture : ils ont quitté le stock à leur valeur de matière ; le complément de leur coût
+        # complet en sort maintenant (0 kg : les kilos sont sortis à la vente).
+        if complements:
+            comptabiliser('SORTIE_PF', d, f'Coût complet des colis déjà sortis — {of.numero}',
+                          sum((e for _, e in complements), ZERO), piece=of.numero,
+                          analytique_debit=ventilation_par_grade(complements, 0),
+                          analytique_credit=ventilation_par_grade(complements, 0))
     else:
         of.cout_matiere = sum((c.cout_revient for c in colis), ZERO)
 
-    of.statut = 'CLOTURE'
+    of.statut, of.date_cloture = 'CLOTURE', d
     of.save()
     # La clôture des OF de production et d'essai solde les OF de mélange qui n'alimentent plus aucun OF ouvert.
     for m in melanges:

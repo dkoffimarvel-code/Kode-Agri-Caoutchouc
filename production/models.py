@@ -189,6 +189,7 @@ class OFProduction(Document):
                                     limit_choices_to={'type': 'PRODUCTION'}, verbose_name='OF de production de rattachement',
                                     help_text='OF d\'essai uniquement.')
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
+    date_cloture = models.DateField('Date de clôture', null=True, blank=True, editable=False)
     cout_matiere = models.DecimalField('Coût matière', max_digits=16, decimal_places=2, default=ZERO, editable=False)
     cout_operatoire = models.DecimalField('Coût opératoire', max_digits=16, decimal_places=2, default=ZERO, editable=False)
 

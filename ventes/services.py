@@ -5,10 +5,10 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 
-from core.models import (ZERO, Article, ErreurMetier, comptabiliser, date_saisie, entrepot, journaliser, mouvement, param,
+from core.models import (Article, ErreurMetier, comptabiliser, date_saisie, entrepot, journaliser, mouvement, param,
                          stock)
 from production.models import EUDR_COLIS, Colis
-from production.services import _deplacer, ventilation_par_grade
+from production.services import _deplacer, sortir_colis
 from .frais import Frais, commander_frais, resume
 from .models import (ChargeLogistique, Conteneur, DocumentLiasse, EquivalentConteneur, FactureVente, LigneSousContrat,
                      PrixReferenceCAF, SousContrat, capacite_conteneur)
@@ -383,20 +383,13 @@ def expedier_sous_contrat(sc, user=None, data=None):
         raise ErreurMetier(f'{len(a_quai)} conteneur(s) ne sont pas entrés au port. S\'ils sont laissés à quai, '
                            'scindez le sous-contrat avant de l\'expédier.')
     d = _date(data)
-    cout, sortis = ZERO, []
+    a_sortir = []
     for c in conteneurs:
-        for colis in c.equivalent.colis.select_related('article', 'of__usine'):
-            valeur = stock(colis=colis)[1]
-            sortis.append((colis, valeur))
-            mouvement(d, colis.article, colis.entrepot, -colis.poids, -valeur, sc.numero,
-                      f'Embarquement {sc.navire or ""} — conteneur {c.numero_serie}', colis=colis)
-            colis.expedie = True
-            colis.save()
-            cout += valeur
+        a_sortir += [(colis, f'Embarquement {sc.navire or ""} — conteneur {c.numero_serie}')
+                     for colis in c.equivalent.colis.select_related('article', 'of__usine')]
         c.statut = 'EMBARQUE'
         c.save()
-    comptabiliser('SORTIE_PF', d, f'Sortie de stock — {sc.numero}', cout, piece=sc.numero,
-                  analytique_debit=ventilation_par_grade(sortis), analytique_credit=ventilation_par_grade(sortis, -1))
+    sortir_colis(a_sortir, d, sc.numero, f'Sortie de stock — {sc.numero}')
     frais = [Frais('TRANSIT', len(conteneurs), f'{len(conteneurs)} conteneur(s)')]
     frais += [Frais('SUPPLEMENT', 1, f.libelle, f.montant) for f in sc.frais.all() if f.montant > 0]
     commandes = commander_frais(sc.transitaire, d, frais, sous_contrat=sc, user=user)
