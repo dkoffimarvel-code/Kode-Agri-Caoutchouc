@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from core.models import ZERO, Article, CentreCout, DemandeApprouvable, Document, Entrepot, Tiers, param_texte, stock
@@ -187,6 +187,8 @@ class CommandeAchat(Document):
     def logistique(self):
         """Commande née d'un événement logistique : elle se gère depuis le module 5."""
         return bool(self.voyage_id or self.sous_contrat_id)
+
+    LOGISTIQUES = Q(voyage__isnull=False) | Q(sous_contrat__isnull=False)      # filtre des commandes d'appel logistiques
 
     def axes_logistiques(self):
         """La charge suit le grade et l'usine du sous-contrat, ou l'usine du voyage."""

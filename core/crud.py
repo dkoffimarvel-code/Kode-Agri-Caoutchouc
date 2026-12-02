@@ -56,8 +56,11 @@ class Lignes:
                  prefetch=()):
         self.titre, self.attr, self.colonnes, self.champs = titre, attr, colonnes, champs
         self.editable = editable or (lambda obj: True)
-        self.supprimable, self.actions, self.ajout = supprimable, actions, ajout
+        self.supprimable, self.actions, self.ajout = supprimable, actions, ajout     # ajout : booléen ou fonction(objet)
         self.prefetch = prefetch     # relations multiples à précharger pour les colonnes calculées (prefetch_related)
+
+    def peut_ajouter(self, obj):
+        return self.ajout(obj) if callable(self.ajout) else self.ajout
 
 
 class Ressource:
@@ -492,7 +495,7 @@ def detail(request, slug, pk):
     for l in r.lignes:
         editable = peut and l.editable(obj) and l.champs and r.lignes_modifiables(l, obj, request.user)
         formulaire = None
-        if editable and l.ajout:
+        if editable and l.peut_ajouter(obj):
             formulaire = cloisonner(fabrique(getattr(obj, l.attr).model, l.champs)(prefix=l.attr), request.user)
             r.formulaire_ligne(l, formulaire, request, obj)
         tableaux.append({
@@ -578,6 +581,8 @@ def _ligne(request, slug, pk, attr):
 @login_required
 def ligne_ajouter(request, slug, pk, attr):
     r, obj, l, gestionnaire = _ligne(request, slug, pk, attr)
+    if not l.peut_ajouter(obj):
+        raise PermissionDenied('On n\'ajoute pas de ligne ici.')
     if request.method == 'POST':
         instance = gestionnaire.model(**{gestionnaire.field.name: obj})
         form = fabrique(gestionnaire.model, l.champs)(request.POST, instance=instance, prefix=attr)

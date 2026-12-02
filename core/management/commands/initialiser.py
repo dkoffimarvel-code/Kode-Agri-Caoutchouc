@@ -250,6 +250,12 @@ class Command(BaseCommand):
             Parametre.objects.get_or_create(cle=cle, defaults=dict(libelle=lib, valeur=valeur))
         # M5-3 : le DUS se calcule sur le prix de référence CAF du mois (le taux en vigueur est conservé).
         Parametre.objects.filter(cle='TAUX_DUS').update(libelle=PARAMS_DEFAUT['TAUX_DUS'][0])
+        # M5-1 : les anciens tarifs logistiques des paramètres deviennent des contrats à signer par la direction.
+        from ventes.contrats import reprendre_anciens_tarifs
+        repris = reprendre_anciens_tarifs()
+        if repris:
+            self.stdout.write(f'{len(repris)} contrat(s) logistique(s) repris des anciens tarifs, à signer par la '
+                              f'direction : {", ".join(c.numero for c in repris)}.')
         # Fournisseur générique des demandes d'achat (M2-3) : support du besoin en amont de l'appel d'offres.
         from achats.models import DemandeAchat
         generique = Tiers.objects.get_or_create(type='FRAIS_GENERAUX', nom='Fournisseur à désigner (demande d\'achat)',

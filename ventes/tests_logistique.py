@@ -12,14 +12,15 @@ from django.utils import timezone
 from achats.avenants import preparer_avenant
 from achats.models import CommandeAchat, DossierImport, LigneCommande
 from achats.services import soumettre_commande, valider_commande
+from achats.taches import taches as achats_taches
 from compta.services import a_facturer
 from core.crud import REGISTRE
 from core.ecrans import DG, LOG
-from core.models import (EcritureAnalytique, ErreurMetier, LigneEcriture, Parametre, Tiers, param,
+from core.models import (PARAMS_DEFAUT, EcritureAnalytique, ErreurMetier, LigneEcriture, Parametre, Tiers, param,
                          vider_cache_parametres)
 from production.models import Colis
 from ventes import services as vs
-from ventes.contrats import clore_contrat, signer_contrat, tarif
+from ventes.contrats import ANCIENS_TARIFS, clore_contrat, reprendre_anciens_tarifs, signer_contrat, tarif
 from ventes.frais import Frais, commander_frais
 from ventes.models import (ChargeLogistique, ContratLogistique, Conteneur, EquivalentConteneur, FraisSupplementaire,
                            LigneSousContrat, OrdreVoyage, PrixReferenceCAF, SousContrat, TarifLogistique)
@@ -376,3 +377,64 @@ class DusParafiscalite(Demo):
     def test_ecran_des_prix_caf(self):
         self.client.force_login(self.logistique)
         self.assertEqual(self.client.get('/e/prix-reference-caf/').status_code, 200)
+
+
+class MiseAJour(Demo):
+    """Une base existante : ses anciens tarifs deviennent des contrats à signer ; les achats complètent les prix manquants."""
+
+    def test_anciens_tarifs_repris_en_contrats_brouillon(self):
+        ContratLogistique.objects.all().delete()
+        for cle, valeur in (('TARIF_VOYAGE_SIMPLE', '160000'), ('FRAIS_TRANSIT_CONTENEUR', '130000')):
+            Parametre.objects.create(cle=cle, libelle=cle, valeur=valeur)
+        contrats = reprendre_anciens_tarifs()
+        self.assertEqual({c.prestataire for c in contrats}, {self.transporteur, self.transitaire})
+        self.assertTrue(all(c.statut == 'BROUILLON' for c in contrats))
+        transport = ContratLogistique.objects.get(prestataire=self.transporteur)
+        self.assertEqual(dict(transport.tarifs.values_list('prestation', 'prix_unitaire')),
+                         {'VOYAGE_SIMPLE': 160000, 'VOYAGE_BITRAIN': 250000, 'TRANSFERT_PORT': 75000, 'FRANCHISE': 25000,
+                          'HORS_FRANCHISE': 5000})
+        self.assertEqual(dict(ContratLogistique.objects.get(prestataire=self.transitaire).tarifs
+                              .values_list('prestation', 'prix_unitaire')), {'TRANSIT': 130000})
+        self.assertFalse(Parametre.objects.filter(cle__in=ANCIENS_TARIFS).exists())
+        self.assertEqual(reprendre_anciens_tarifs(), [])                    # rejouable
+        self.assertFalse(set(ANCIENS_TARIFS) & set(PARAMS_DEFAUT))
+
+    def test_tache_des_achats(self):
+        ContratLogistique.objects.update(statut='CLOS')
+        commander_frais(self.transporteur, self.j, [Frais('VOYAGE_SIMPLE', 1, '')], voyage=self.voyage)
+        [tache] = [t for t in achats_taches(self.achats) if t[0] == 'Commandes de frais logistiques à compléter']
+        self.assertEqual(tache[1], 1)
+        self.client.force_login(self.achats)
+        page = self.client.get(tache[2])
+        self.assertEqual(len(page.context['page_obj']), 1)
+
+    def test_seul_le_prix_se_complete(self):
+        ContratLogistique.objects.update(statut='CLOS')
+        [cmd] = commander_frais(self.transporteur, self.j, [Frais('VOYAGE_SIMPLE', 1, '')], voyage=self.voyage)
+        ecran, ligne = REGISTRE['commandes-achat'], cmd.lignes.get()
+        self.assertFalse(ecran.modifiable(cmd))
+        self.client.force_login(self.achats)
+        form = self.client.get(reverse('ligne_modifier', args=['commandes-achat', cmd.pk, 'lignes', ligne.pk])).context['form']
+        self.assertEqual({n for n, f in form.fields.items() if not f.disabled}, {'prix_unitaire'})
+
+    def test_pas_de_ligne_ajoutee_a_une_commande_d_appel(self):
+        ContratLogistique.objects.update(statut='CLOS')
+        [cmd] = commander_frais(self.transporteur, self.j, [Frais('VOYAGE_SIMPLE', 1, '')], voyage=self.voyage)
+        libre = CommandeAchat.objects.create(fournisseur=self.transporteur, date=self.j, entrepot=cmd.entrepot)
+        self.client.force_login(self.achats)
+        ajout = reverse('ligne_ajouter', args=['commandes-achat', cmd.pk, 'lignes'])
+        self.assertNotContains(self.client.get(f'/e/commandes-achat/{cmd.pk}/'), ajout)
+        self.assertContains(self.client.get(f'/e/commandes-achat/{libre.pk}/'),
+                            reverse('ligne_ajouter', args=['commandes-achat', libre.pk, 'lignes']))
+        article = cmd.lignes.get().article
+        reponse = self.client.post(ajout, {'lignes-article': article.pk, 'lignes-quantite': '1',
+                                           'lignes-prix_unitaire': '1000'})
+        self.assertEqual(reponse.status_code, 403)
+        self.assertEqual(cmd.lignes.count(), 1)
+
+    def test_les_fiches_montrent_les_commandes_de_frais(self):
+        [cmd] = commander_frais(self.transporteur, self.j, [Frais('VOYAGE_SIMPLE', 1, '')], voyage=self.voyage)
+        self.client.force_login(self.logistique)
+        self.assertContains(self.client.get(f'/e/voyages/{self.voyage.pk}/'), cmd.numero)
+        self.client.force_login(self.achats)
+        self.assertContains(self.client.get(f'/e/contrats-logistiques/{cmd.contrat_logistique.pk}/'), cmd.numero)

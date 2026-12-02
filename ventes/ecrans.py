@@ -132,7 +132,9 @@ class SousContrats(Ressource):
                editable=lambda o: o.statut != 'CLOTURE'),
         Lignes('Frais supplémentaires', 'frais', ('libelle', 'montant'), champs=['libelle', 'montant'],
                editable=lambda o: o.statut in ('BROUILLON', 'SOUMIS', 'VALIDE')),
-        Lignes('Réceptions de frais générées', 'charges', ('numero', 'type', 'tiers', 'libelle', 'montant', 'statut')),
+        Lignes('Commandes de frais', 'commandes_frais', ('numero', 'date', 'fournisseur', 'total', 'statut')),
+        Lignes('Réceptions de frais générées', 'charges', ('numero', 'type', 'tiers', 'declaration', 'libelle', 'montant',
+                                                             'statut')),
     ]
     actions = [
         Action('soumettre', 'Envoyer en validation', s.soumettre_sous_contrat, lambda o: o.statut == 'BROUILLON', style='primaire'),
@@ -201,6 +203,7 @@ class Voyages(Ressource):
                champs=['sous_contrat', 'numero_serie', 'plomb', 'tare'], editable=lambda v: v.statut == 'PLANIFIE',
                actions=[Action('terre-plein', 'Réceptionner au terre-plein', s.receptionner_terre_plein,
                                lambda c: c.statut == 'EMPOTE', champs=DATE)]),
+        Lignes('Commandes de frais', 'commandes_frais', ('numero', 'date', 'fournisseur', 'total', 'statut')),
         Lignes('Réceptions de frais générées', 'charges', ('numero', 'type', 'libelle', 'montant', 'statut')),
     ]
     actions = [
@@ -306,6 +309,7 @@ class ContratsLogistiques(Ressource):
     lignes = [
         Lignes('Tarifs', 'tarifs', ('prestation', 'prix_unitaire'), champs=['prestation', 'prix_unitaire'],
                editable=lambda c: c.statut == 'BROUILLON'),
+        Lignes('Commandes d\'appel', 'commandes', ('numero', 'date', 'voyage', 'sous_contrat', 'total', 'statut')),
     ]
     actions = [
         Action('signer', 'Signer', contrats.signer_contrat, lambda c: c.statut == 'BROUILLON', style='primaire',

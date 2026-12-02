@@ -128,12 +128,13 @@ class Commandes(Ressource):
     filtres = ('statut',)
     champs = ['fournisseur', 'date', 'entrepot', 'devise', 'taux_change', 'conditions', 'bon_capex']
     sections = [('', ['numero', 'date', 'fournisseur', 'demande', 'entrepot', 'devise', 'taux_change', 'conditions',
-                      'bon_capex', 'total', 'total_fcfa', 'statut', 'dossier_import'])]
+                      'bon_capex', 'total', 'total_fcfa', 'statut', 'dossier_import']),
+                ('Frais logistiques (module 5)', ['voyage', 'sous_contrat', 'contrat_logistique'])]
     lignes = [
-        Lignes('Lignes de commande', 'lignes', ('article', 'quantite', 'prix_unitaire', 'montant', 'centre_cout',
+        Lignes('Lignes de commande', 'lignes', ('article', 'precision', 'quantite', 'prix_unitaire', 'montant', 'centre_cout',
                                                  'cout_complet', 'quantite_recue', 'reste'),
-               champs=['article', 'quantite', 'prix_unitaire', 'centre_cout'],
-               editable=lambda c: c.statut in ('BROUILLON', 'REFUSEE')),
+               champs=['article', 'quantite', 'prix_unitaire', 'precision', 'centre_cout'],
+               editable=lambda c: c.statut in ('BROUILLON', 'REFUSEE'), ajout=lambda c: not c.logistique()),
         Lignes('Réceptions', 'receptions', ('numero', 'type', 'date', 'partielle', 'valeur', 'statut')),
         Lignes('Avenants et demandes d\'annulation', 'avenants', ('numero', 'date', 'nature', 'motif', 'statut', 'role_attendu')),
     ]
@@ -151,12 +152,22 @@ class Commandes(Ressource):
     roles = ACHETEURS
     lecteurs = [COMPTA, MAGASIN]
 
+    def queryset_liste(self, request):
+        qs = super().queryset_liste(request)
+        return qs.filter(CommandeAchat.LOGISTIQUES) if request.GET.get('logistique') == '1' else qs
+
     def modifiable(self, obj):
-        return obj.statut in ('BROUILLON', 'REFUSEE')
+        # Une commande d'appel logistique naît d'un événement du module 5 : son en-tête ne se modifie pas.
+        return obj.statut in ('BROUILLON', 'REFUSEE') and not obj.logistique()
 
     def formulaire(self, form, request, obj):
         form.fields['entrepot'].queryset = Entrepot.objects.filter(type='MAGASIN')
         _sans_generique(form)
+
+    def formulaire_ligne(self, lignes, form, request, obj):
+        if lignes.attr == 'lignes' and obj.logistique():     # commande d'appel : seul le prix se complète (M5-1)
+            for champ in ('article', 'quantite', 'precision', 'centre_cout'):
+                form.fields[champ].disabled = True
 
     def liens(self, obj):
         if obj.statut in ('VALIDEE', 'SOLDEE', 'ANNULEE'):
