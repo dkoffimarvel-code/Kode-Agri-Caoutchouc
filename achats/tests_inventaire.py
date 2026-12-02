@@ -372,7 +372,9 @@ class Regularisation(Base):
         ecrire('OD', J, 'Saisie erronée', [('361', None, 1000, 0), ('4081', None, 0, 1000)])
         l = self.ligne('PF', FIN)
         self.assertEqual((l['mode'], l['ecart'], l['regularisable'], l['etat']), ('PERMANENT', -1000, False, 'écart à analyser'))
-        inv.regulariser_stocks(FIN)
+        message = inv.regulariser_stocks(FIN)       # seule la famille en écart est citée, pas les familles alignées
+        self.assertEqual(message, 'Les stocks en inventaire intermittent sont alignés au 31/03/2026 : aucune écriture. '
+                                  f'Écart à analyser en inventaire permanent : {l["libelle"]} (361) -1 000 FCFA.')
         self.assertFalse(Ecriture.objects.filter(piece__startswith='REG-STK').exists())
 
     def test_compte_partage_par_des_categories_aux_variations_differentes(self):
