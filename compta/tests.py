@@ -651,9 +651,12 @@ class Ecrans(TestCase):
         self.assertRedirects(reponse, f'/e/releves/{ReleveBancaire.objects.get().pk}/')
 
     def test_seuls_les_fournisseurs_actifs_ont_des_receptions_a_facturer(self):
-        fournisseurs = self.client.get('/compta/a-facturer/').context['fournisseurs']
+        inactifs = [Tiers.objects.create(type=t, nom=f'{t} inactif', actif=False) for t in ('FRAIS_GENERAUX', 'TRANSITAIRE')]
+        fournisseurs = list(self.client.get('/compta/a-facturer/').context['fournisseurs'])
         self.assertEqual({t.type for t in fournisseurs}, {'FRAIS_GENERAUX', 'TRANSITAIRE'})
-        self.assertFalse([t for t in fournisseurs if not t.actif])
+        self.assertIn(Tiers.objects.get(nom='CFAO Équipement'), fournisseurs)
+        for tiers in inactifs:
+            self.assertNotIn(tiers, fournisseurs)
 
     def test_pages_du_module(self):
         fournisseur = Tiers.objects.get(nom='CFAO Équipement')
