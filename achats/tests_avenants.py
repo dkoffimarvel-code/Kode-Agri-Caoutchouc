@@ -89,6 +89,18 @@ class Avenant(Base):
         self.assertEqual(attendus, {self.a: (15, 10), self.b: (3, 3), self.c: (2, 2)})
         self.assertEqual(a.statut, 'APPROUVEE')
 
+    def test_un_avenant_repris_revient_en_brouillon_et_se_resoumet_corrige(self):
+        a = self.avenant(self.commande())
+        self.regler(a, self.a, quantite=12)
+        ap.soumettre(a, self.acheteur)
+        ap.reprendre(AvenantCommande.objects.get(pk=a.pk), self.acheteur)
+        a = AvenantCommande.objects.get(pk=a.pk)
+        self.assertEqual((a.statut, a.etape), ('BROUILLON', 0))
+        self.regler(a, self.a, quantite=14)
+        ap.soumettre(a, self.acheteur)
+        ap.approuver(AvenantCommande.objects.get(pk=a.pk), self.direction)
+        self.assertEqual(a.commande.lignes.get(article=self.a).quantite, 14)
+
     def test_une_ligne_attendue_en_double_ne_l_est_plus_qu_une_fois(self):
         """Une ligne attendue deux fois en réception (données reprises) : l'avenant n'en garde qu'une attente, pour ce qui
         reste à recevoir — ni plus ni moins."""
