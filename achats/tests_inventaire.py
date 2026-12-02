@@ -346,7 +346,9 @@ class Regularisation(Base):
         fdt_en_stock(3000)                                     # 1 050 000 F au 6021, rien au 321
         l = self.ligne('FDT', FIN)
         self.assertEqual((l['reference'], l['solde'], l['ecart'], l['etat']), (1050000, 0, 1050000, 'à régulariser'))
-        self.assertIn('Fond de tasse', inv.regulariser_stocks(FIN))
+        message = inv.regulariser_stocks(FIN)
+        self.assertIn('Fond de tasse', message)
+        self.assertNotIn('à la main', message)
         e = Ecriture.objects.get(piece='REG-STK-2026-03')
         self.assertEqual(sorted(LigneEcriture.objects.filter(ecriture=e).values_list('compte__numero', 'debit', 'credit')),
                          [('321', 1050000, 0), ('6032', 0, 1050000)])
@@ -371,7 +373,8 @@ class Regularisation(Base):
         self.assertEqual((l['ecart'], l['regularisable'], l['etat']), (10000, False, 'à régulariser à la main'))
         self.assertIn('INTRANTS', l['motif'])
         self.assertIn('partagent ce compte de stock avec des comptes de variation différents', l['motif'])
-        inv.regulariser_stocks(FIN)
+        message = inv.regulariser_stocks(FIN)
+        self.assertTrue(message.endswith(' À régulariser à la main : Achats stockés (331) 10\u202f000 FCFA.'), message)
         self.assertFalse(Ecriture.objects.filter(piece__startswith='REG-STK').exists())
 
     def test_une_date_future_est_refusee(self):
