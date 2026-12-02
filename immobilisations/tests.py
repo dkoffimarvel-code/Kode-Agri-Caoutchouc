@@ -831,6 +831,15 @@ class Ecrans(TestCase):
         self.assertEqual([('amortissements_anterieurs' in champs, 'date_reprise' in champs) for champs in formulaires],
                          [(False, False), (True, True)])
 
+    def test_le_compteur_se_choisit_une_fois_la_fiche_creee(self):
+        """Le compteur se choisit une fois la fiche reliée à sa fiche machine ou à son véhicule ; la création propose
+        tout le reste."""
+        creation = self.client.get('/e/immobilisations/nouveau/').context['form'].fields
+        achat = Immobilisation.objects.get(statut='BROUILLON')
+        modification = self.client.get(f'/e/immobilisations/{achat.pk}/modifier/').context['form'].fields
+        self.assertEqual(('compteur' in creation, 'compteur' in modification), (False, True))
+        self.assertLessEqual({'designation', 'categorie', 'valeur', 'date_acquisition', 'usine'}, set(creation))
+
     def test_les_echeances_mensuelles_d_une_fiche(self):
         sechoir = Immobilisation.objects.get(designation='Séchoir 2')                # 120 échéances de 1 000 000 F
         page = self.client.get(f'/e/echeances-amortissement/?immobilisation={sechoir.pk}')
