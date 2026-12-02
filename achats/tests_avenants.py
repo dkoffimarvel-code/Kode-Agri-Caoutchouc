@@ -519,6 +519,21 @@ class Relecture(Base):
             self.assertEqual((reponse.status_code, l.quantite), (attendu, 3 if attendu == 302 else avant),
                              f'{demande.nature} {demande.statut}')
 
+    def test_la_fiche_suit_l_etat_de_chaque_etape_du_circuit(self):
+        """En brouillon, les étapes du circuit en vigueur, toutes à venir ; soumise, l'étape en cours attend sa décision
+        et les décisions du tour s'affichent."""
+        self.deux_etapes()
+        a = self.avenant(self.commande())
+        self.regler(a, self.a, quantite=12)
+
+        def etats():
+            return [(e['rang'], e['role'], e['etat']) for e in ap.etat_circuit(a)]
+        self.assertEqual(etats(), [(1, CDG, 'A_VENIR'), (2, DG, 'A_VENIR')])
+        ap.soumettre(a, self.acheteur)
+        self.assertEqual(etats(), [(1, CDG, 'EN_ATTENTE'), (2, DG, 'A_VENIR')])
+        ap.approuver(a, utilisateur('cdg3', CDG))
+        self.assertEqual(etats(), [(1, CDG, 'APPROUVEE'), (2, DG, 'EN_ATTENTE')])
+
     def test_une_demande_abandonnee_libere_la_commande(self):
         cmd = self.commande()
         a = self.avenant(cmd)                                # préparé puis oublié
