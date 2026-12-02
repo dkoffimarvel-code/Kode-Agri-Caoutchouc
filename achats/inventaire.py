@@ -7,6 +7,7 @@ régularisation, qui passe l'écart contre le compte de variation de la famille.
 """
 from django.db import transaction
 from django.db.models import F, Max, Q, Sum
+from django.utils import timezone
 
 from core.crud import nombre
 
@@ -100,7 +101,7 @@ def _ligne(famille, libelle, mode, compte_stock, compte_variation, centre, refer
     return {'famille': famille, 'libelle': libelle, 'mode': mode, 'compte_stock': compte_stock,
             'compte_variation': compte_variation, 'centre': centre, 'categories': list(categories),
             'reference': reference, 'solde': solde, 'ecart': ecart, 'motif': motif, 'etat': etat,
-            'alignable': bool(ecart) and not motif, 'regularisable': mode == 'INTERMITTENT' and bool(ecart) and not motif}
+            'regularisable': mode == 'INTERMITTENT' and bool(ecart) and not motif}
 
 
 def etat_regularisation(d):
@@ -134,7 +135,7 @@ def etat_regularisation(d):
 def _aligner(ligne, d, libelle):
     """Écriture d'alignement du compte de stock sur la valeur de référence, contre le compte de variation de la famille ;
     les deux lignes au centre de stock, sans activité (la variation solde la valeur restée en attente)."""
-    comptabiliser('REGULARISATION_STOCK', d, libelle, ligne['ecart'], piece=piece_regularisation(d),
+    return comptabiliser('REGULARISATION_STOCK', d, libelle, ligne['ecart'], piece=piece_regularisation(d),
                   compte_debit=ligne['compte_stock'], compte_credit=ligne['compte_variation'],
                   analytique_debit={'centre_cout': ligne['centre']}, analytique_credit={'centre_cout': ligne['centre']})
 
@@ -147,10 +148,19 @@ def _montant(v):
     return f'{nombre(v)} FCFA'
 
 
+def _pas_apres_aujourdhui(d, quoi):
+    """Une régularisation ou un changement de mode daté dans le futur bornerait la famille jusqu'à ce jour-là."""
+    aujourdhui = timezone.localdate()
+    if d > aujourdhui:
+        raise ErreurMetier(f'{quoi} après aujourd\'hui ({aujourdhui:%d/%m/%Y}).')
+
+
 @transaction.atomic
 def regulariser_stocks(d, user=None):
     """Régularisation des familles en inventaire intermittent au jour d : chaque écart est passé au journal OD, pièce
-    REG-STK-AAAA-MM. Une ligne à régulariser ne peut être datée avant la précédente régularisation de son compte."""
+    REG-STK-AAAA-MM, inscrite à l'historique avec son auteur. Le jour d ne dépasse pas aujourd'hui, et une ligne à
+    régulariser ne peut être datée avant la précédente régularisation de son compte."""
+    _pas_apres_aujourdhui(d, 'La régularisation ne peut pas être datée')
     verifier_periode(d)
     lignes = etat_regularisation(d)
     a_passer = [l for l in lignes if l['regularisable']]
@@ -161,7 +171,8 @@ def regulariser_stocks(d, user=None):
             raise ErreurMetier(f'{_designation(l)} : une régularisation est déjà passée le {derniere:%d/%m/%Y} ; la nouvelle '
                                'ne peut pas être antérieure.')
     for l in a_passer:
-        _aligner(l, d, f'Régularisation du stock — {l["libelle"]} au {d:%d/%m/%Y}')
+        ecriture = _aligner(l, d, f'Régularisation du stock — {l["libelle"]} au {d:%d/%m/%Y}')
+        journaliser(user, ecriture, 'Régularisation des stocks', f'{_designation(l)} : {_montant(l["ecart"])} au {d:%d/%m/%Y}')
     if a_passer:
         message = f'Stocks régularisés au {d:%d/%m/%Y} (pièce {piece_regularisation(d)}) : ' + '; '.join(
             f'{_designation(l)} {_montant(l["ecart"])}' for l in a_passer) + '.'
@@ -181,9 +192,10 @@ def regulariser_stocks(d, user=None):
 @transaction.atomic
 def changer_mode(famille, mode, d, user=None):
     """Passe la famille dans l'autre mode d'inventaire à compter du jour d, après avoir aligné ses comptes de stock sur la
-    valeur de référence. Le jour d suit le verrou et n'est antérieur ni à la dernière opération qui change la valeur de
-    la famille ni à la dernière écriture de ses comptes de stock : les opérations saisies ensuite suivent le nouveau
-    mode."""
+    valeur de référence. Le jour d suit le verrou, ne dépasse pas aujourd'hui et n'est antérieur ni à la dernière
+    opération qui change la valeur de la famille ni à la dernière écriture de ses comptes de stock : les opérations
+    saisies ensuite suivent le nouveau mode. Seul l'écart d'une famille en intermittent s'aligne : en permanent, un écart
+    est une anomalie, qui s'analyse et se corrige par une écriture d'OD avant le changement."""
     if famille not in FAMILLES_STOCK:
         raise ErreurMetier('Famille de stock inconnue.')
     mode = (mode or '').strip().upper()
@@ -193,6 +205,7 @@ def changer_mode(famille, mode, d, user=None):
     actuel = mode_inventaire(famille)
     if mode == actuel:
         raise ErreurMetier(f'{libelle} : déjà en inventaire {mode.lower()}.')
+    _pas_apres_aujourdhui(d, 'Le changement de mode ne peut pas être daté')
     verifier_periode(d)
     lignes = [l for l in etat_regularisation(d) if l['famille'] == famille]
     bornes = [_dernier_mouvement_valorise(famille, d),
@@ -202,10 +215,12 @@ def changer_mode(famille, mode, d, user=None):
     if borne:
         raise ErreurMetier(f'{libelle} : le changement de mode ne peut précéder le dernier mouvement de stock ou la dernière '
                            f'écriture de ses comptes de stock ({borne:%d/%m/%Y}).')
-    bloquants = [l for l in lignes if l['ecart'] and not l['alignable']]
+    bloquants = [l for l in lignes if l['ecart'] and not l['regularisable']]
     if bloquants:
         raise ErreurMetier('Alignez d\'abord à la main : ' + '; '.join(
-            f'{_designation(l)} {_montant(l["ecart"])} — {l["motif"]}' for l in bloquants))
+            f'{_designation(l)} {_montant(l["ecart"])} — '
+            + (l['motif'] or 'écart d\'inventaire permanent : analysez-le et corrigez-le par une écriture d\'OD.')
+            for l in bloquants))
     alignes = [l for l in lignes if l['ecart']]
     for l in alignes:
         _aligner(l, d, f'Alignement avant inventaire {mode.lower()} — {l["libelle"]}')

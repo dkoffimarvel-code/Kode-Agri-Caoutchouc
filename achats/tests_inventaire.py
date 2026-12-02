@@ -1,7 +1,7 @@
 """Tests du lot 5 (M2-2) : inventaire permanent ou intermittent par famille de stock — achats stockés, fond de tasse,
 produits finis ; valeur de référence, régularisation et changement de mode."""
 import importlib
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal as D
 
 from django.apps import apps
@@ -373,6 +373,34 @@ class Regularisation(Base):
         inv.regulariser_stocks(FIN)
         self.assertFalse(Ecriture.objects.filter(piece__startswith='REG-STK').exists())
 
+    def test_une_date_future_est_refusee(self):
+        self.regler('FDT', 'INTERMITTENT')
+        fdt_en_stock(3000)
+        aujourdhui = timezone.localdate()
+        demain = aujourdhui + timedelta(days=1)
+        with self.assertRaises(ErreurMetier) as e:
+            inv.regulariser_stocks(demain)
+        self.assertEqual(e.exception.messages,
+                         [f'La régularisation ne peut pas être datée après aujourd\'hui ({aujourdhui:%d/%m/%Y}).'])
+        with self.assertRaises(ErreurMetier) as e:
+            inv.changer_mode('FDT', 'PERMANENT', demain)
+        self.assertEqual(e.exception.messages,
+                         [f'Le changement de mode ne peut pas être daté après aujourd\'hui ({aujourdhui:%d/%m/%Y}).'])
+        self.assertFalse(Ecriture.objects.filter(piece__startswith='REG-STK').exists())
+        self.assertEqual(mode_inventaire('FDT'), 'INTERMITTENT')
+        inv.regulariser_stocks(FIN)                                        # la famille reste libre
+        inv.changer_mode('FDT', 'PERMANENT', FIN)
+
+    def test_la_regularisation_est_historisee(self):
+        self.regler('FDT', 'INTERMITTENT')
+        fdt_en_stock(3000)
+        comptable = User.objects.create_user('comptable', password='x')
+        inv.regulariser_stocks(FIN, comptable)
+        h = Historique.objects.get(action='Régularisation des stocks')
+        e = Ecriture.objects.get(piece='REG-STK-2026-03')
+        self.assertEqual((h.utilisateur, h.objet_id, h.detail),
+                         (comptable, str(e.pk), 'Fond de tasse (321) : 1\u202f050\u202f000 FCFA au 31/03/2026'))
+
     def test_dates_de_regularisation_refusees(self):
         self.regler('FDT', 'INTERMITTENT')
         fdt_en_stock(3000)
@@ -387,15 +415,16 @@ class Regularisation(Base):
 
 class ChangementDeMode(Base):
     def test_aligne_le_compte_puis_change_le_parametre(self):
-        ecrire('OD', J, 'Saisie erronée', [('321', None, 1000, 0), ('4081', None, 0, 1000)])
-        message = inv.changer_mode('FDT', 'INTERMITTENT', FIN)
-        self.assertEqual(mode_inventaire('FDT'), 'INTERMITTENT')
+        self.regler('FDT', 'INTERMITTENT')
+        fdt_en_stock(3000)                                     # 1 050 000 F au 6021, rien au 321
+        message = inv.changer_mode('FDT', 'PERMANENT', FIN)
+        self.assertEqual(mode_inventaire('FDT'), 'PERMANENT')
         e = Ecriture.objects.get(piece='REG-STK-2026-03')
         self.assertEqual(sorted(LigneEcriture.objects.filter(ecriture=e).values_list('compte__numero', 'debit', 'credit')),
-                         [('321', 0, 1000), ('6032', 1000, 0)])
+                         [('321', 1050000, 0), ('6032', 0, 1050000)])
         self.assertEqual(self.ligne('FDT', FIN)['ecart'], 0)
         self.assertTrue(Historique.objects.filter(action='Changement de mode d\'inventaire').exists())
-        self.assertIn('intermittent', message)
+        self.assertIn('permanent', message)
 
     def test_controles_du_changement_de_mode(self):
         fdt_en_stock(3000)                                     # dernier mouvement : 5 mars
@@ -407,6 +436,18 @@ class ChangementDeMode(Base):
         with self.assertRaises(ErreurMetier):
             inv.changer_mode('FDT', 'INTERMITTENT', FIN)                    # période verrouillée
         self.assertEqual(mode_inventaire('FDT'), 'PERMANENT')
+
+    def test_un_ecart_en_permanent_bloque_le_changement(self):
+        ecrire('OD', J, 'Sortie d\'un colis d\'essai (avant la mise à jour)', [('361', None, 0, 735000), ('4081', None, 735000, 0)])
+        with self.assertRaises(ErreurMetier) as e:
+            inv.changer_mode('PF', 'INTERMITTENT', FIN)
+        self.assertEqual(e.exception.messages, [
+            'Alignez d\'abord à la main : Produits finis (361) 735\u202f000 FCFA — écart d\'inventaire permanent : '
+            'analysez-le et corrigez-le par une écriture d\'OD.'])
+        self.assertEqual(mode_inventaire('PF'), 'PERMANENT')
+        self.assertFalse(Ecriture.objects.filter(piece__startswith='REG-STK').exists())
+        ecrire('OD', FIN, 'Correction après analyse', [('361', None, 735000, 0), ('4081', None, 0, 735000)])
+        self.assertIn('aucune écriture', inv.changer_mode('PF', 'INTERMITTENT', FIN))
 
     def test_compte_a_regulariser_a_la_main_bloque_le_changement(self):
         CategorieArticle.objects.filter(code='INTRANTS').update(compte_variation=Compte.objects.get(numero='6032'))
@@ -477,6 +518,16 @@ class Page(Base):
         r = self.client.post(reverse('regularisation_stocks'), {'action': 'regulariser', 'date': '2026-03-31'}, follow=True)
         self.assertContains(r, 'Fond de tasse (321) 1\u202f050\u202f000 FCFA')     # espace fine insécable, comme à l'écran
         self.assertTrue(Ecriture.objects.filter(piece='REG-STK-2026-03').exists())
+
+    def test_pas_de_regularisation_proposee_dans_le_futur(self):
+        self.entrer(COMPTA)
+        self.regler('FDT', 'INTERMITTENT')
+        fdt_en_stock(3000)
+        bouton = 'name="action" value="regulariser"'
+        aujourdhui = timezone.localdate()
+        self.assertContains(self.client.get(reverse('regularisation_stocks') + f'?date={aujourdhui:%Y-%m-%d}'), bouton)
+        demain = aujourdhui + timedelta(days=1)
+        self.assertNotContains(self.client.get(reverse('regularisation_stocks') + f'?date={demain:%Y-%m-%d}'), bouton)
 
     def test_changer_de_mode_depuis_la_page(self):
         self.entrer(ADMIN)

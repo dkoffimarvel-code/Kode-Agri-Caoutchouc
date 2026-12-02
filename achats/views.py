@@ -64,7 +64,8 @@ def regularisation_stocks(request):
         familles.append({'code': code, 'libelle': libelle, 'mode': mode,
                          'autre': 'INTERMITTENT' if mode == 'PERMANENT' else 'PERMANENT'})
     return render(request, 'achats/regularisation_stocks.html', {
-        'd': d, 'lignes': lignes, 'familles': familles, 'a_regulariser': any(l['regularisable'] for l in lignes)})
+        'd': d, 'lignes': lignes, 'familles': familles,
+        'a_regulariser': d <= timezone.localdate() and any(l['regularisable'] for l in lignes)})
 
 
 @login_required

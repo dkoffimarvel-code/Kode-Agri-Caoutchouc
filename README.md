@@ -246,8 +246,19 @@ compteur sur la fiche avant sa mise en service.
 de tasse en inventaire intermittent et de la régularisation des stocks. Les mouvements des achats stockés déjà saisis prennent le mode de
 `MODE_INVENTAIRE`, et les OF déjà clôturés reçoivent leur date de clôture. Ouvrez ensuite Achats et stock →
 Régularisation des stocks : en inventaire permanent, chaque compte de stock doit égaler sa valeur de référence. Un écart
-vient de l'historique saisi avant la mise à jour (un stock initial repris sans écriture, par exemple) ; il s'analyse et
-se corrige par une écriture d'OD avant tout changement de mode.
+vient de l'historique saisi avant la mise à jour, et la famille ne change pas de mode tant qu'il demeure. Sur les
+produits finis (361), deux causes sont attendues :
+
+- **la vente de colis d'OF d'essai** : l'ancienne version créditait le 361 de leur valeur à la sortie, alors qu'ils n'y
+  étaient jamais entrés. L'écart compte la somme de ces sorties (écritures de vente ou d'expédition de ces colis) ;
+- **les colis vendus avant la clôture de leur OF** : l'ancienne version ne leur passait pas, à la clôture, le complément
+  entre leur valeur de sortie et leur coût complet. Ce complément est resté au 361 ; pour chaque OF concerné, c'est la
+  différence entre le coût complet de ces colis et leur valeur de sortie, et il vient en déduction de l'écart.
+
+Sans autre cause, l'écart affiché est la première somme moins la seconde. Un stock initial repris sans écriture est une
+autre cause possible, sur toute famille. L'écart s'analyse, puis se corrige par une écriture d'OD (Stock et
+comptabilité → Écritures comptables) au compte que retient la politique comptable : variation de stock de l'exercice,
+ou correction des exercices antérieurs.
 
 ```bash
 python manage.py test
@@ -397,12 +408,15 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   - *Achats et stock → Régularisation des stocks* (Comptabilité, Administration) : par compte de stock, la valeur de
     référence, le solde comptable, l'écart et l'état à la date choisie ; les catégories des achats stockés en
     sous-lignes. « Régulariser » passe l'écart des familles en intermittent contre leur compte de variation (journal OD,
-    pièce REG-STK-AAAA-MM, au centre de stock) ; une régularisation ne peut précéder la précédente sur le même compte.
-    En permanent, un écart s'analyse et se corrige par une écriture : il ne se régularise pas.
+    pièce REG-STK-AAAA-MM, au centre de stock) ; une régularisation ne dépasse pas aujourd'hui, ne peut précéder la
+    précédente sur le même compte et s'inscrit à l'historique avec son auteur. En permanent, un écart s'analyse et se
+    corrige par une écriture : il ne se régularise pas.
   - *Changement de mode* : sur la même page, famille par famille ; la fiche du paramètre y mène et le paramètre ne se
-    modifie plus à la main. Le jour choisi suit la période verrouillée et n'est antérieur ni à la dernière opération
-    qui change la valeur de la famille, ni à la dernière écriture de ses comptes de stock. Ce jour-là, les comptes de
-    stock sont alignés sur leur valeur de référence, puis le changement est historisé.
+    modifie plus à la main. Le jour choisi suit la période verrouillée, ne dépasse pas aujourd'hui et n'est antérieur
+    ni à la dernière opération qui change la valeur de la famille, ni à la dernière écriture de ses comptes de stock. Ce
+    jour-là, les comptes de stock d'une famille en intermittent sont alignés sur leur valeur de référence ; une famille
+    en permanent doit déjà l'être (son écart s'analyse et se corrige par une écriture d'OD), sinon le changement est
+    refusé. Le changement est historisé.
   - *Produits finis, corrections préalables* : l'OF garde sa date de clôture, qui ne peut précéder la déclaration de
     son dernier colis. Un colis vendu avant la clôture est complété à son coût complet à la clôture ; un colis retourné
     après la clôture revient au coût complet. Un retour suit le mode de la sortie qu'il annule.
