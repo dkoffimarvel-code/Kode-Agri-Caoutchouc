@@ -589,6 +589,13 @@ class Budgets(TestCase):
                          (False, 450000, 'USINAGE', 250000))
         self.assertEqual(gs.details_de(consolide[3]).count(), 2)
 
+    def test_la_ligne_mensualisee_se_repartit_par_douziemes_le_reste_en_decembre(self):
+        b = self.budget()
+        gs.ajouter_ligne_mensualisee(b, None, {'compte': str(Compte.objects.get(numero='605').pk), 'centre': str(self.prod.pk),
+                                               'libelle': 'Énergie', 'quantite': '10', 'prix': '100000'})
+        self.assertEqual(list(b.details.order_by('mois').values_list('mois', 'quantite', 'montant')),
+                         [(m, D('0.833'), 83333) for m in range(1, 12)] + [(12, D('0.837'), 83337)])
+
     def test_une_ligne_de_budget_se_construit_sur_un_centre_principal(self):
         b = self.budget()
         with self.assertRaises(ValidationError):
