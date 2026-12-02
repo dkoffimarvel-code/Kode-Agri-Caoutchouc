@@ -64,6 +64,14 @@ class Tableau(TestCase):
         infime = echeancier(100, 10, 'LINEAIRE', date(2026, 1, 1))
         self.assertEqual((len(infime), {m for _, m in infime}), (100, {1}))
 
+    def test_prorata_de_la_dotation_du_mois_de_sortie(self):
+        """En mois de 30 jours : sortie le 10 mai, 10 jours sur 30 ; le 31 vaut le mois entier ; un début dans le mois de
+        la sortie (le 11) ne compte que ses jours, un début d'un autre mois est sans effet."""
+        from immobilisations.plan import prorata
+        self.assertEqual(prorata(30000, date(2026, 5, 20), date(2026, 5, 11)), 15000)        # 10 jours sur 20
+        self.assertEqual(prorata(30000, date(2026, 5, 10), date(2026, 3, 16)), 10000)
+        self.assertEqual((prorata(30000, date(2026, 5, 10)), prorata(30000, date(2026, 5, 31))), (10000, 30000))
+
     def test_la_devise_passee_par_l_appelant_donne_l_arrondi(self):
         """L'appelant peut passer la devise de l'arrondi : au centime en euros, quand la tenue est au franc."""
         from core.models import Devise

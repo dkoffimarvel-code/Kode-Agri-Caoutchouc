@@ -1604,6 +1604,13 @@ class Annulations(Base):
         self.assertEqual(d.statut, 'SOUMISE')
         self.assertTrue(ap.peut_decider(d, self.dg))
 
+    def test_la_demande_ne_porte_que_sur_un_bien_en_service(self):
+        en_service, a_mettre_en_service = self.en_service(), self.immobilisation(designation='Presse à mettre en service')
+        self.client.force_login(self.compta)
+        formulaire = self.client.get(reverse('creer', args=['annulations-immobilisations'])).context['form']
+        self.assertIn(en_service, formulaire.fields['immobilisation'].queryset)
+        self.assertNotIn(a_mettre_en_service, formulaire.fields['immobilisation'].queryset)
+
     def test_l_approbateur_du_circuit_voit_la_demande(self):
         """Un rôle étranger au module, que le circuit désigne (Achats), voit la demande qui l'attend et la décide."""
         EtapeCircuit.objects.filter(circuit__code='ANNULATION_MISE_EN_SERVICE').update(role=Group.objects.get(name=ACHATS))
