@@ -703,6 +703,17 @@ class FacturesMultiples(AidesFacture):
         self.assertEqual((f.statut, Ecriture.objects.filter(piece=f.numero).exists(), i.complements.count()),
                          ('BROUILLON', False, 0))
 
+    def test_pas_de_complement_sur_un_bien_dont_les_dernieres_dotations_sont_comptabilisees(self):
+        """Séchoir amorti sur un an jusqu'au 31/03/2026, dotations comptabilisées jusqu'en mars : une facture de mars ne
+        trouve plus de dotation à courir, même si des échéances de mars existent ; le rattachement est refusé."""
+        i = self.en_service('2025-04-01', date_acquisition=date(2025, 4, 1), duree=1)
+        s.comptabiliser_dotations(date(2026, 3, 1), immobilisation=i)
+        self.assertEqual((i.echeances.filter(date__gte=date(2026, 3, 1)).count(), i.echeances.filter(statut='PREVUE').count()),
+                         (1, 0))
+        f = self.facture(self.presse(libelle='Brûleur neuf', prix_unitaire=3000000, immobilisation=i))
+        with self.assertRaisesMessage(ValidationError, 'plus de dotation à courir à partir du 01/03/2026'):
+            f.lignes.get().full_clean()
+
     def test_la_validation_d_une_facture_est_d_un_seul_tenant(self):
         """Un échec après l'écriture de la facture — simulé ici à l'immobilisation de sa ligne — n'en laisse rien :
         ni écriture, ni fiche, et la facture reste à valider."""
