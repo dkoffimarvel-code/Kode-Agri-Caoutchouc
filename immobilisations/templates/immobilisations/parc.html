@@ -27,7 +27,7 @@
 <h2>Immobilisations</h2>
 <div class="tableau"><table><thead><tr><th>N°</th><th>Désignation</th><th>Catégorie</th><th>Site</th><th>Mise en service</th><th class="num">Valeur brute</th><th class="num">Amortissements</th><th class="num">Valeur nette</th><th>Statut</th></tr></thead>
 {% for l in p.lignes %}<tr><td style="white-space:nowrap"><a href="{% url 'detail' 'immobilisations' l.immobilisation.pk %}">{{ l.immobilisation.numero }}</a></td><td>{{ l.immobilisation.designation }}</td><td>{{ l.immobilisation.categorie.libelle }}</td><td>{{ l.immobilisation.usine|default:'—' }}</td>
-<td>{{ l.immobilisation.date_mise_en_service|date:'d/m/Y'|default:'—' }}</td><td class="num">{{ l.immobilisation.valeur|fcfa }}</td><td class="num">{{ l.amortissements|fcfa }}</td><td class="num">{{ l.vnc|fcfa }}</td>
+<td>{{ l.immobilisation.date_mise_en_service|date:'d/m/Y'|default:'—' }}</td><td class="num">{{ l.valeur_brute|fcfa }}</td><td class="num">{{ l.amortissements|fcfa }}</td><td class="num">{{ l.vnc|fcfa }}</td>
 <td><span class="badge {% if l.immobilisation.statut == 'EN_SERVICE' %}ok{% elif l.immobilisation.statut == 'BROUILLON' %}attente{% else %}neutre{% endif %}">{{ l.immobilisation.get_statut_display }}</span></td></tr>
 {% empty %}<tr><td colspan="9" class="vide">Aucune immobilisation ne correspond à ces filtres.</td></tr>{% endfor %}</table></div>
 {% endblock %}

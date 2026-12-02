@@ -30,6 +30,13 @@ def _quantieme(d):
     return 30 if d == fin_de_mois(d.year, d.month) else min(d.day, 30)
 
 
+def prorata(montant, sortie, debut=None):
+    """Part d'une dotation mensuelle courue jusqu'à la date de sortie, en mois de 30 jours. `debut`, s'il tombe dans le
+    mois de la sortie, est le premier jour que la dotation couvre (mise en service ou reprise en linéaire)."""
+    premier = min(debut.day, 30) if debut and (debut.year, debut.month) == (sortie.year, sortie.month) else 1
+    return (Decimal(montant) * (_quantieme(sortie) - premier + 1) / (31 - premier)).quantize(UN, rounding=ROUND_HALF_UP)
+
+
 def _lineaire(reste, jours, debut, arret=None):
     """Cumuls de fin de mois d'un reste à amortir étalé sur `jours` jours à compter de `debut`."""
     if jours <= 0:                                   # durée d'utilité déjà écoulée : le solde part d'un coup

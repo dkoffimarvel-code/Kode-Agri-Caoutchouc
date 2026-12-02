@@ -48,7 +48,8 @@ class Parc(Ressource):
     champs = ['designation', 'categorie', 'valeur', 'date_acquisition', 'date_mise_en_service', 'usine', 'localisation',
               'numero_serie', 'fournisseur', 'amortissements_anterieurs', 'date_reprise']
     sections = [('Immobilisation', ['numero', 'designation', 'categorie', 'statut', 'usine', 'localisation', 'numero_serie']),
-                ('Acquisition', ['date_acquisition', 'valeur', 'fournisseur', 'facture', 'bon_capex', 'compte_acquisition']),
+                ('Acquisition', ['date_acquisition', 'valeur', 'valeur_brute', 'fournisseur', 'facture', 'bon_capex',
+                                 'compte_acquisition']),
                 ('Amortissement', ['date_mise_en_service', 'methode', 'duree', 'coefficient', 'taux', 'amortissements_anterieurs',
                                    'date_reprise', 'amortissements_cumules', 'vnc', 'fin_amortissement']),
                 ('Comptes et rattachement analytique', ['compte_immobilisation', 'compte_en_cours', 'compte_amortissement',
@@ -67,6 +68,9 @@ class Parc(Ressource):
     gabarit = 'immobilisations/_tableau.html'
     roles = EQUIPE
     lecteurs = [CDG]
+
+    def queryset_liste(self, request):
+        return super().queryset_liste(request).avec_valeurs()       # valeurs de chaque fiche lues dans la même requête
 
     def champs_pour(self, obj):
         if obj is None:

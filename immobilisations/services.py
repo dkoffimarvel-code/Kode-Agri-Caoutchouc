@@ -2,7 +2,7 @@
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
-from datetime import date
+from datetime import date, timedelta
 
 from django.db.models import Q, Sum
 
@@ -43,11 +43,36 @@ def creer_depuis_facture(ligne, compte_acquisition, valeur):
 def generer_tableau(immo):
     """Écrit le tableau d'amortissement de la fiche : une échéance par mois, avec son cumul et sa valeur nette."""
     immo.echeances.all().delete()
-    cumul, echeances = immo.amortissements_anterieurs, []
+    cumul, echeances, brute = immo.amortissements_anterieurs, [], immo.valeur_brute()
     for jour, montant in immo.plan():
         cumul += montant
         echeances.append(EcheanceAmortissement(immobilisation=immo, date=jour, montant=montant, cumul=cumul,
-                                               vnc=immo.valeur - cumul))
+                                               vnc=brute - cumul))
+    EcheanceAmortissement.objects.bulk_create(echeances)
+    return len(echeances)
+
+
+def replanifier(immo, date_effet):
+    """§ 5.3.1 — recalcule le reste du plan après un événement qui change la valeur nette comptable.
+
+    Les échéances comptabilisées restent ; les prévues à partir de la date d'effet (ramenée au 1er de son mois, et
+    jamais avant le début de l'amortissement ni sur un mois déjà comptabilisé) sont recalculées sur la valeur nette qui
+    reste à amortir, jusqu'à la date de fin initiale. Le cumul et la valeur nette des échéances, pour l'affichage, sont
+    recalculés avec elles. Renvoie le nombre d'échéances du nouveau plan.
+    """
+    debut = max(date_effet.replace(day=1), immo.date_reprise or immo.date_mise_en_service)
+    derniere = immo.echeances.filter(statut='COMPTABILISEE').order_by('-date').first()
+    if derniere and derniere.date >= debut:
+        debut = derniere.date + timedelta(days=1)
+    immo.echeances.filter(statut='PREVUE', date__gte=debut).delete()
+    avant = immo.echeances.filter(statut='PREVUE').aggregate(t=Sum('montant'))['t'] or ZERO
+    sommes = immo.sommes()
+    immo.base_plan, immo.date_effet_plan = immo.vnc(sommes) - avant, debut
+    Immobilisation.objects.filter(pk=immo.pk).update(base_plan=immo.base_plan, date_effet_plan=debut)
+    cumul, nette, echeances = immo.amortissements_cumules(sommes) + avant, immo.valeur_brute(sommes) - immo.depreciation(sommes), []
+    for jour, montant in immo.plan():
+        cumul += montant
+        echeances.append(EcheanceAmortissement(immobilisation=immo, date=jour, montant=montant, cumul=cumul, vnc=nette - cumul))
     EcheanceAmortissement.objects.bulk_create(echeances)
     return len(echeances)
 
@@ -156,14 +181,16 @@ def valider_sortie(sortie, user=None, data=None):
         echeance.save()
     immo.echeances.filter(statut='PREVUE', date__gt=jour).delete()
     comptabiliser_dotations(jour, user, immo, report=jour)
-    sortie.amortissements = immo.amortissements_cumules()
-    sortie.vnc = immo.valeur - sortie.amortissements
+    sommes = immo.sommes()
+    brute = immo.valeur_brute(sommes)
+    sortie.amortissements = immo.amortissements_cumules(sommes)
+    sortie.vnc = brute - immo.depreciation(sommes) - sortie.amortissements
     sortie.resultat = sortie.prix_cession - sortie.vnc
     libelle = f'{sortie.get_type_display()} — {immo.numero} {immo.designation}'
     ecrire(journal_regle('SORTIE_IMMOBILISATION'), jour, libelle, [
         (immo.compte_amortissement, None, sortie.amortissements, 0),
         (compte_regle('SORTIE_IMMOBILISATION', 'debit'), None, sortie.vnc, 0, {'usine': immo.usine}),
-        (immo.compte_immobilisation, None, 0, immo.valeur)], sortie.numero, 'SORTIE_IMMOBILISATION')
+        (immo.compte_immobilisation, None, 0, brute)], sortie.numero, 'SORTIE_IMMOBILISATION')
     if sortie.prix_cession:
         facture = FactureClient.objects.create(client=sortie.acquereur, date=jour, objet=libelle[:150], sortie_immobilisation=sortie)
         LigneFactureClient.objects.create(facture=facture, libelle=libelle[:200], quantite=1, prix_unitaire=sortie.prix_cession,
@@ -209,42 +236,45 @@ def parc(statut=None, categorie=None, usine=None, recherche=''):
     """Vue d'ensemble du parc : indicateurs de pilotage et regroupements par catégorie et par site.
 
     `recherche` porte sur le numéro, la désignation ou le numéro de série."""
-    immobilisations = Immobilisation.objects.select_related('categorie', 'usine')
+    immobilisations = Immobilisation.objects.select_related('categorie', 'usine').avec_valeurs()
     for champ, valeur in (('statut', statut), ('categorie', categorie), ('usine', usine)):
         if valeur:
             immobilisations = immobilisations.filter(**{champ: valeur})
     if recherche:
         immobilisations = immobilisations.filter(Q(numero__icontains=recherche) | Q(designation__icontains=recherche)
                                                  | Q(numero_serie__icontains=recherche))
-    dotes = dict(EcheanceAmortissement.objects.filter(statut='COMPTABILISEE', immobilisation__in=immobilisations)
-                 .values_list('immobilisation').annotate(t=Sum('montant')).order_by())
-    p = {'valeur_brute': ZERO, 'amortissements': ZERO, 'vnc': ZERO, 'en_service': 0, 'a_mettre_en_service': 0, 'sorties': 0,
-         'valeur_sortie': ZERO, 'valeur_en_attente': ZERO, 'lignes': []}
+    p = {'valeur_brute': ZERO, 'amortissements': ZERO, 'depreciations': ZERO, 'vnc': ZERO, 'en_service': 0,
+         'a_mettre_en_service': 0, 'sorties': 0, 'valeur_sortie': ZERO, 'valeur_en_attente': ZERO, 'lignes': []}
     groupes = {'par_categorie': {}, 'par_site': {}}
     for i in immobilisations:
-        cumul = i.valeur if i.statut in ('CEDEE', 'REBUT') else i.amortissements_anterieurs + (dotes.get(i.pk) or ZERO)
-        p['lignes'].append({'immobilisation': i, 'amortissements': cumul, 'vnc': i.valeur - cumul})
+        sommes = i.sommes()
+        brute, cumul, depreciation = i.valeur_brute(sommes), i.amortissements_cumules(sommes), i.depreciation(sommes)
+        p['lignes'].append({'immobilisation': i, 'valeur_brute': brute, 'amortissements': cumul, 'depreciation': depreciation,
+                            'vnc': i.vnc(sommes)})
         if i.statut == 'BROUILLON':
             p['a_mettre_en_service'] += 1
-            p['valeur_en_attente'] += i.valeur
+            p['valeur_en_attente'] += brute
             continue
         if i.statut != 'EN_SERVICE':
             p['sorties'] += 1
-            p['valeur_sortie'] += i.valeur
+            p['valeur_sortie'] += brute
             continue
         p['en_service'] += 1
-        p['valeur_brute'] += i.valeur
-        p['amortissements'] += cumul
-        for regroupement, cle in (('par_categorie', str(i.categorie)), ('par_site', str(i.usine) if i.usine else 'Sans site')):
-            g = groupes[regroupement].setdefault(cle, {'libelle': cle, 'nombre': 0, 'valeur_brute': ZERO, 'amortissements': ZERO})
+        cibles = [p] + [groupes[regroupement].setdefault(cle, {'libelle': cle, 'nombre': 0, 'valeur_brute': ZERO,
+                                                              'amortissements': ZERO, 'depreciations': ZERO})
+                        for regroupement, cle in (('par_categorie', str(i.categorie)),
+                                                  ('par_site', str(i.usine) if i.usine else 'Sans site'))]
+        for cible in cibles:
+            cible['valeur_brute'] += brute
+            cible['amortissements'] += cumul
+            cible['depreciations'] += depreciation
+        for g in cibles[1:]:
             g['nombre'] += 1
-            g['valeur_brute'] += i.valeur
-            g['amortissements'] += cumul
-    p['vnc'] = p['valeur_brute'] - p['amortissements']
+    p['vnc'] = p['valeur_brute'] - p['amortissements'] - p['depreciations']
     for regroupement, contenu in groupes.items():
         p[regroupement] = sorted(contenu.values(), key=lambda g: g['libelle'])
         for g in p[regroupement]:
-            g['vnc'] = g['valeur_brute'] - g['amortissements']
+            g['vnc'] = g['valeur_brute'] - g['amortissements'] - g['depreciations']
     return p
 
 

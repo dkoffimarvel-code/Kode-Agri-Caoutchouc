@@ -92,7 +92,7 @@ def arbitrage(equipement):
     jour = s.aujourd_hui()
     cout = cout_equipement(equipement, ajouter_mois(jour, -12) + timedelta(days=1), jour)
     immo = equipement.immobilisation
-    valeur, vnc = (immo.valeur, immo.vnc()) if immo is not None else (None, None)
+    valeur, vnc = (immo.valeur_brute(), immo.vnc()) if immo is not None else (None, None)
     return {'cout_12_mois': cout, 'valeur': valeur, 'vnc': vnc, 'a_etudier': vnc is not None and cout > vnc}
 
 

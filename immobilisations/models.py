@@ -3,13 +3,33 @@ from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models import Sum
+from django.db.models import DecimalField, OuterRef, Subquery, Sum, Value
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from core.models import ZERO, CentreCout, Compte, CompteTresorerie, Document, Ecriture, ErreurMetier, Tiers, Usine
-from .plan import coefficient_degressif, echeancier, fin_de_mois
+from .plan import coefficient_degressif, echeancier, fin_de_mois, prorata
 
 METHODES = [('LINEAIRE', 'Linéaire'), ('DEGRESSIF', 'Dégressif')]
+MONTANT = DecimalField(max_digits=18, decimal_places=2)
+
+
+def somme_de(modele, champ='montant', **filtres):
+    """Sous-requête : somme d'un champ des lignes d'un modèle rattachées à la fiche ; zéro s'il n'y en a pas."""
+    lignes = modele.objects.filter(immobilisation=OuterRef('pk'), **filtres).order_by() \
+        .values('immobilisation').annotate(t=Sum(champ)).values('t')
+    return Coalesce(Subquery(lignes, output_field=MONTANT), Value(ZERO), output_field=MONTANT)
+
+
+def sommes_des_evenements():
+    """Les sommes dont découlent les valeurs d'une fiche (§ 5.3.1), par nom d'annotation."""
+    return {'somme_dotations': somme_de(EcheanceAmortissement, statut='COMPTABILISEE')}
+
+
+class ImmobilisationQuerySet(models.QuerySet):
+    def avec_valeurs(self):
+        """Annote les sommes des événements de chaque fiche : une liste lit leurs valeurs sans requête par fiche."""
+        return self.annotate(**sommes_des_evenements())
 
 
 class Regles(models.Model):
@@ -113,6 +133,11 @@ class Immobilisation(Regles, Document):
     compte_acquisition = models.ForeignKey(Compte, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
                                            editable=False, verbose_name='Compte débité à l\'acquisition')
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
+    base_plan = models.DecimalField('Base du plan en cours', max_digits=18, decimal_places=2, null=True, blank=True,
+                                    editable=False, help_text='Valeur nette à amortir depuis le dernier recalcul du plan.')
+    date_effet_plan = models.DateField('Plan recalculé à partir du', null=True, blank=True, editable=False)
+
+    objects = ImmobilisationQuerySet.as_manager()
 
     class Meta:
         verbose_name = 'Immobilisation'
@@ -161,32 +186,66 @@ class Immobilisation(Regles, Document):
         super().save(*args, **kwargs)
 
     def plan(self, arret=None):
-        """Échéancier calculé d'après la fiche (§ 3.2) ; `arret` l'interrompt à une date de sortie."""
-        return echeancier(self.valeur, self.duree, self.methode, self.date_mise_en_service, self.coefficient,
+        """Échéancier calculé d'après la fiche (§ 3.2) ; après un événement, le reste du plan recalculé depuis
+        `date_effet_plan` sur `base_plan` (§ 5.3.1). `arret` l'interrompt à une date de sortie."""
+        if self.date_effet_plan:
+            return echeancier(self.base_plan, self.duree, self.methode, self.date_mise_en_service, self.coefficient, 0,
+                              self.date_effet_plan, arret)
+        return echeancier(self.valeur_brute(), self.duree, self.methode, self.date_mise_en_service, self.coefficient,
                           self.amortissements_anterieurs, self.date_reprise, arret)
 
-    def amortissements_cumules(self):
-        """Cumul comptabilisé : amortissements antérieurs et dotations passées en comptabilité."""
+    # ---- Valeurs de la fiche (§ 5.3.1) : elles découlent de ses événements. Chaque méthode accepte les sommes déjà
+    # lues (`sommes()`), pour qu'un calcul qui en enchaîne plusieurs ne les relise pas.
+
+    def sommes(self):
+        """Sommes des événements de la fiche : celles annotées par `avec_valeurs()`, sinon lues en une requête."""
+        noms = list(sommes_des_evenements())
+        if all(hasattr(self, nom) for nom in noms):
+            return {nom: getattr(self, nom) for nom in noms}
+        if self.pk is None:
+            return dict.fromkeys(noms, ZERO)
+        return Immobilisation.objects.filter(pk=self.pk).annotate(**sommes_des_evenements()).values(*noms).get()
+
+    def valeur_brute(self, sommes=None):
+        """Valeur d'acquisition, compléments de valeur et réévaluations."""
+        return self.valeur
+    valeur_brute.short_description = 'Valeur brute'
+
+    def depreciation(self, sommes=None):
+        """Solde des dépréciations validées : dotations moins reprises."""
+        return ZERO
+    depreciation.short_description = 'Dépréciation'
+
+    def amortissements_cumules(self, sommes=None):
+        """Amortissements antérieurs et dotations passées en comptabilité ; un bien sorti du parc l'est en entier."""
+        sommes = sommes or self.sommes()
         if self.statut in ('CEDEE', 'REBUT'):
-            return self.valeur
-        passees = self.echeances.filter(statut='COMPTABILISEE').aggregate(t=Sum('montant'))['t'] or ZERO
-        return self.amortissements_anterieurs + passees
+            return self.valeur_brute(sommes) - self.depreciation(sommes)
+        return self.amortissements_anterieurs + sommes['somme_dotations']
     amortissements_cumules.short_description = 'Amortissements cumulés'
 
-    def vnc(self):
-        return self.valeur - self.amortissements_cumules()
+    def vnc(self, sommes=None):
+        sommes = sommes or self.sommes()
+        return self.valeur_brute(sommes) - self.amortissements_cumules(sommes) - self.depreciation(sommes)
     vnc.short_description = 'Valeur nette comptable'
 
     def dotations_jusqu_au(self, jour):
         """Dotations qui resteraient à passer si l'immobilisation sortait ce jour-là : [(échéance, montant)].
 
         Les mois en retard sont dus en entier ; celui de la sortie compte les jours courus jusqu'à sa date, d'après le
-        plan d'amortissement arrêté ce jour-là (le dernier jour du mois vaut le mois entier).
+        plan d'amortissement arrêté ce jour-là (le dernier jour du mois vaut le mois entier). Si ce mois précède le
+        dernier recalcul du plan, son échéance vient du plan d'avant : elle compte au prorata de ses jours.
         """
         fin, mois_de_sortie = fin_de_mois(jour.year, jour.month), (jour.year, jour.month)
-        arrete = {(d.year, d.month): montant for d, montant in self.plan(arret=jour)}
+        echeances = list(self.echeances.filter(statut='PREVUE', date__lte=fin))
+        if self.date_effet_plan and jour < self.date_effet_plan:
+            debut = (self.date_reprise or self.date_mise_en_service) if self.methode == 'LINEAIRE' else None
+            arrete = {mois_de_sortie: prorata(e.montant, jour, debut) for e in echeances
+                      if (e.date.year, e.date.month) == mois_de_sortie}
+        else:
+            arrete = {(d.year, d.month): montant for d, montant in self.plan(arret=jour)}
         return [(e, arrete.get(mois_de_sortie, ZERO) if (e.date.year, e.date.month) == mois_de_sortie else e.montant)
-                for e in self.echeances.filter(statut='PREVUE', date__lte=fin)]
+                for e in echeances]
 
     def fin_amortissement(self):
         derniere = self.echeances.order_by('-date').first()
@@ -283,6 +342,7 @@ class SortieImmobilisation(Document):
             return {'complement': None, 'amortissements': self.amortissements, 'vnc': self.vnc, 'resultat': self.resultat}
         immo = self.immobilisation
         complement = sum((montant for _, montant in immo.dotations_jusqu_au(self.date)), ZERO)
-        amortissements = immo.amortissements_cumules() + complement
-        vnc = immo.valeur - amortissements
+        sommes = immo.sommes()
+        amortissements = immo.amortissements_cumules(sommes) + complement
+        vnc = immo.valeur_brute(sommes) - immo.depreciation(sommes) - amortissements
         return {'complement': complement, 'amortissements': amortissements, 'vnc': vnc, 'resultat': self.prix_cession - vnc}
