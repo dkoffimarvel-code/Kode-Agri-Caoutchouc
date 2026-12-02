@@ -24,7 +24,7 @@
 <tr class="total"><td>Flux de trésorerie cumulé</td>{% for v in etats.flux_cumule %}<td class="num">{{ v|montant }}</td>{% endfor %}<td class="num"></td></tr></table></div>
 <p class="note">Flux de trésorerie simplifié : produits − charges − investissements, hors comptes sans décaissement (dotations, production stockée — voir le paramètre « Budget — comptes sans flux de trésorerie »). La consommation de fond de tasse y tient lieu d'achats.</p>
 <h2>Coûts opérationnels et indicateurs prévisionnels</h2>
-<div class="tableau"><table><thead><tr><th>Activité</th><th class="num">Budget de l'exercice</th><th class="num">F par kilo vendu</th></tr></thead>
+<div class="tableau"><table><thead><tr><th>Activité</th><th class="num">Budget de l'exercice</th><th class="num">{{ devise_societe.symbole }} par kilo vendu</th></tr></thead>
 {% for c in etats.couts %}<tr><td>{{ c.libelle }}</td><td class="num">{{ c.montant|montant }}</td><td class="num">{{ c.par_kg|num }}</td></tr>{% endfor %}
 <tfoot><tr><td>Coût complet par kilo vendu — prix de vente moyen {{ etats.prix_vente|num }} {{ devise_societe.symbole }}/kg sur {{ etats.kg_vendus|montant }} kg budgétés</td><td class="num"></td><td class="num">{{ etats.cout_complet|num }}</td></tr>
 <tr><td>Résultat prévisionnel / chiffre d'affaires</td><td class="num"></td><td class="num">{{ etats.taux_resultat|num }} %</td></tr></tfoot></table></div>

@@ -260,7 +260,7 @@ class Standards(Ressource):
     champs = ['campagne', 'prix_fdt', 'rendement', 'usinage', 'mise_a_fob', 'frais_vente', 'administratif']
     sections = [('Standards de la campagne', ['campagne', 'prix_fdt', 'rendement', 'usinage', 'mise_a_fob', 'frais_vente',
                                              'administratif']),
-                ('Cascade standard (F par kg)', ['matiere', 'cout_production', 'cout_fob', 'cout_complet'])]
+                ('Cascade standard (par kg)', ['matiere', 'cout_production', 'cout_fob', 'cout_complet'])]
     roles = CONTROLE
 
 

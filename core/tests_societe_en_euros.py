@@ -1,5 +1,6 @@
 """Lot 6a (M6-1) : une société dont la comptabilité est tenue en euros, domaine par domaine. Les montants se tiennent au
 centime, les messages et les pages portent le symbole €, jamais le franc CFA."""
+from collections import Counter
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal as D
 from unittest import mock
@@ -15,14 +16,15 @@ from achats import services as acs
 from achats.models import CommandeAchat, DemandeAchat, LigneCommande, LigneDemande, Offre
 from compta import services as s
 from compta.models import FactureClient, FactureFournisseur, LigneFactureClient, PlanPeriodique, Reglement
-from core.crud import nombre
+from core.crud import PAGES, REGISTRE, nombre
 from core.fabrique import fdt_en_stock
 from core.models import (FAMILLES_STOCK, Article, CategorieArticle, CentreCout, Compte, CompteTresorerie, ConfigurationFNE,
                          Entrepot, ErreurMetier, LigneEcriture, MouvementTresorerie, Parametre, Parcelle, Societe, Tiers, Usine,
-                         montant_affiche)
+                         code_devise_societe, montant_affiche)
 from core.tests_devises import passer_en
 from core.ecrans import PARC
-from frais.models import CategorieFrais, DepenseFrais, NoteFrais
+from frais import services as fs
+from frais.models import CategorieFrais, DepenseFrais, NoteFrais, RemboursementFrais
 from gestion import services as gs
 from immobilisations import services as ims
 from immobilisations.models import CategorieImmobilisation, Immobilisation
@@ -31,15 +33,15 @@ from maintenance.tests import utilisateur
 from parc import services as pcs
 from parc.models import Plein, Vehicule
 from planteurs import services as ps
-from planteurs.models import CommandeAchatFDT, LotFDT, PrixApromac, TicketPesee
+from planteurs.models import CommandeAchatFDT, FactureAchatFDT, LotFDT, PrixApromac, TicketPesee
 from rh import missions as rm
 from rh import paie
 from rh import services as rs
 from rh.formules import evaluer
-from rh.models import BaremeMission, Contrat, OrdreMission, PeriodePaie, RubriquePaie
+from rh.models import BaremeMission, Bulletin, Contrat, OrdreMission, PeriodePaie, Poste, RubriquePaie
 from rh.tests_paie import Base as BasePaie
 from ventes import services as vs
-from ventes.models import ChargeLogistique, ContratVente, FactureVente, PrixReferenceCAF, SousContrat
+from ventes.models import ChargeLogistique, ContratVente, EquivalentConteneur, FactureVente, PrixReferenceCAF, SousContrat
 
 J = date(2026, 3, 10)
 
@@ -68,6 +70,7 @@ class EnEuros(TestCase):
         self.assertEqual(reponse.status_code, 200, url)
         contenu = reponse.content.decode()
         self.assertNotIn('FCFA', contenu, url)
+        self.assertNotRegex(contenu, r'\bF(?:/kg| par k| le kilo)', url)              # « F/kg », « F par kilo »…
         return contenu
 
 
@@ -451,3 +454,202 @@ class GestionEtParcs(EnEuros):
         self.assertNotIn('F/kg', contenu)
         self.assertNotIn('F par kilo', contenu)
         self.assertIn('en € par kilo', self.page('/gestion/couts/'))
+
+
+class Recette(TestCase):
+    """§ 5.7 — critère d'acceptation : la démonstration installée dans une société tenue en euros, la devise choisie
+    avant l'installation. Les sept parcours s'y jouent au centime, et aucun écran ne parle de francs CFA."""
+    page = EnEuros.page
+
+    @classmethod
+    def setUpTestData(cls):
+        passer_en('EUR')
+        call_command('initialiser', demo=True, verbosity=0)
+        cls.direction = User.objects.get(username='admin')
+        cls.jour = timezone.localdate()
+        cls.banque = CompteTresorerie.objects.get(compte__numero='521')
+        cls.article = Article.objects.create(code='RECETTE', designation='Article de la recette', categorie='FG', unite='u',
+                                             famille=CategorieArticle.objects.get(code='PIECES'))
+        # Le fournisseur en dollars de la démonstration est étranger : ses commandes passent par un dossier d'import.
+        cls.en_dollars = Tiers.objects.create(type='FRAIS_GENERAUX', nom='Fournisseur en dollars', devise='USD')
+
+    def assertAuCentime(self, *pieces):
+        """Aucune ligne des écritures de ces pièces n'est un multiple de 1 € : leurs montants de départ ont des centimes."""
+        montants = [l.debit or l.credit for l in LigneEcriture.objects.filter(ecriture__piece__in=pieces)]
+        self.assertTrue(montants, pieces)
+        self.assertEqual([m for m in montants if m % 1 == 0], [], pieces)
+
+    def facture_fournisseur(self, fournisseur, prix, devise=None, taux=1, tva=None, reference='RECETTE-1'):
+        """Une facture fournisseur validée, d'une commande d'une ligne reçue au magasin de l'usine 1."""
+        c = CommandeAchat.objects.create(fournisseur=fournisseur, date=self.jour, entrepot=Entrepot.objects.get(code='U01-MAGA'),
+                                         devise=devise or code_devise_societe(), taux_change=taux)
+        LigneCommande.objects.create(commande=c, article=self.article, quantite=1, prix_unitaire=prix)
+        acs.soumettre_commande(c)
+        acs.valider_commande(c, self.direction)
+        r = c.receptions.get()
+        acs.valider_reception(r)
+        f = s.creer_facture(fournisseur, reference, self.jour, [r.lignes.get().pk])
+        if tva is not None:
+            f.taux_tva = tva
+            f.save()
+        s.valider_facture(f)
+        f.refresh_from_db()
+        return f
+
+    def test_la_demonstration_s_installe_en_euros(self):
+        societe = Societe.courante()
+        self.assertEqual((societe.devise_id, code_devise_societe()), ('EUR', 'EUR'))
+        self.assertTrue(societe.verrou_devise().startswith('La comptabilité est tenue en EUR depuis'))
+        locaux = CompteTresorerie.objects.filter(compte__numero__in=('521', '571', '5215'))
+        self.assertEqual(sorted(locaux.values_list('code', 'devise')), [('BQ-EUR', 'EUR'), ('CAISSE', 'EUR'), ('MOMO', 'EUR')])
+        self.assertFalse(Tiers.objects.filter(devise='XOF').exists())          # les tiers locaux sont dans la devise de tenue
+
+    def test_aucun_ecran_ne_montre_le_franc_cfa(self):
+        """Le parcours de core.tests.test_tous_les_ecrans_s_affichent, les pages hors registre et les impressions. Seul
+        l'écran du référentiel des devises nomme le franc CFA : XOF et XAF y figurent avec leur symbole."""
+        sc = SousContrat.objects.get()
+        sc.statut = 'EXPEDIE'
+        sc.save()
+        vs.facturer_sous_contrat(sc, data={'date': self.jour.isoformat()})
+        facture_client = FactureClient.objects.filter(statut='VALIDEE').first()
+        avoir = s.nouvel_avoir(facture_client, 'REFACTION', 'Réclamation du client', self.jour)
+        s.valider_avoir(avoir)
+        eq = EquivalentConteneur.objects.first()
+        decompte = FactureAchatFDT.objects.filter(statut='VALIDEE').exclude(tiers__mode_reglement='VIREMENT').first()
+        ordre = ps.generer_ordre_paiement(decompte.date, decompte.date, decompte.tiers.mode_reglement, self.jour)
+        urls = ['/', '/tracabilite/', '/planteurs/import/', '/planteurs/generation/', '/planteurs/paiements/',
+                '/planteurs/encours/', f'/planteurs/compte/{Tiers.objects.get(nom__startswith="Kouassi").pk}/',
+                f'/ventes/transit/{sc.pk}/', f'/ventes/certificat/{eq.pk}/', f'/ventes/bordereau/{eq.pk}/',
+                f'/ventes/facture/{FactureVente.objects.get(sous_contrat=sc).pk}/',
+                f'/compta/facture-client/{facture_client.pk}/imprimer/', f'/compta/facture-client/{facture_client.pk}/livraison/',
+                f'/compta/avoir/{avoir.pk}/imprimer/', reverse('rh-bulletin', args=[Bulletin.objects.first().pk]),
+                f'/planteurs/decompte/{decompte.pk}/', f'/planteurs/bordereau/{ordre.pk}/',
+                f'/achats/commande/{CommandeAchat.objects.first().pk}/imprimer/']
+        urls += [reverse(nom_url) for _, _, nom_url, _ in PAGES]
+        demande = type('R', (), {'user': self.direction, 'GET': {}})()
+        for r in REGISTRE.values():
+            urls.append(r.url())
+            obj = r.queryset(demande).first()
+            if obj:
+                urls.append(r.url(obj))
+                if r.champs_pour(obj) and r.modifiable(obj):
+                    urls.append(f'/e/{r.slug}/{obj.pk}/modifier/')
+            if r.creation and r.champs:
+                urls.append(f'/e/{r.slug}/nouveau/')
+        for url in dict.fromkeys(urls):
+            with self.subTest(url=url):
+                if url.startswith('/e/devises/'):
+                    self.client.force_login(self.direction)
+                    self.assertEqual(self.client.get(url).status_code, 200, url)
+                else:
+                    self.page(url)
+
+    def test_parcours_tresorerie_et_reglements(self):
+        f = self.facture_fournisseur(Tiers.objects.get(nom='CFAO Équipement'), D('1234.56'))
+        avant = self.banque.solde()
+        r = Reglement.objects.create(facture_fournisseur=f, date=self.jour, compte_tresorerie=self.banque, montant=D('1456.78'))
+        s.valider_reglement(r)
+        m = MouvementTresorerie.objects.filter(compte_tresorerie=self.banque).latest('id')
+        self.assertEqual((m.montant, m.contre_valeur), (D('-1456.78'), D('-1456.78')))
+        self.assertEqual(self.banque.solde() - avant, D('-1456.78'))
+        f.refresh_from_db()
+        self.assertEqual(f.statut, 'PAYEE')
+        self.assertAuCentime(f.numero, r.numero)
+        self.page(f'/e/tresorerie/{self.banque.pk}/')
+
+    def test_parcours_facture_export_en_dollars(self):
+        """La facture au cours du sous-contrat, l'encaissement sur la banque en euros au cours du jour : l'écart de change
+        au centime."""
+        sc = SousContrat.objects.get()
+        ContratVente.objects.filter(lignes_sous_contrat__sous_contrat=sc).update(devise='USD')
+        sc.statut, sc.taux_change = 'EXPEDIE', D('0.92345678')
+        sc.save()
+        vs.facturer_sous_contrat(sc, data={'date': self.jour.isoformat()})
+        f = FactureVente.objects.get(sous_contrat=sc)
+        attendu = (f.montant_devise * D('0.92345678')).quantize(D('0.01'), ROUND_HALF_UP)
+        self.assertEqual((f.devise, f.taux_change, f.montant_fcfa), ('USD', D('0.92345678'), attendu))
+        self.assertNotEqual(attendu % 1, 0)
+        r = Reglement.objects.create(facture_vente=f, date=self.jour, compte_tresorerie=self.banque, montant=f.montant_devise,
+                                     taux_change=D('0.93'))
+        s.valider_reglement(r)
+        r.refresh_from_db()
+        ecart = (f.montant_devise * D('0.93')).quantize(D('0.01'), ROUND_HALF_UP) - attendu
+        self.assertEqual(r.ecart_change, ecart)
+        self.assertNotEqual(ecart % 1, 0)
+        self.assertTrue(f.soldee())
+        self.assertAuCentime(f.numero, r.numero)
+        impression = self.page(f'/ventes/facture/{f.pk}/')
+        for texte in (f'Contre-valeur : {nombre(attendu)} € au taux de 0,92345678', 'dollars US'):
+            self.assertIn(texte, impression)
+
+    def test_parcours_facture_fournisseur(self):
+        f = self.facture_fournisseur(Tiers.objects.get(nom='CFAO Équipement'), D('1234.56'))
+        self.assertEqual((f.devise, f.taux_change, f.statut), ('EUR', 1, 'VALIDEE'))
+        self.assertEqual((f.total_ht(), f.tva(), f.total_ttc()), (D('1234.56'), D('222.22'), D('1456.78')))
+        en_dollars = self.facture_fournisseur(self.en_dollars, D('1000'), devise='USD', taux=D('0.92345678'), tva=0,
+                                              reference='RECETTE-USD')
+        self.assertEqual((en_dollars.devise, en_dollars.total_ttc()), ('USD', D('1000')))
+        self.assertEqual(LigneEcriture.objects.filter(ecriture__piece=en_dollars.numero).aggregate(t=Sum('debit'))['t'],
+                         D('923.46'))
+        self.assertAuCentime(f.numero, en_dollars.numero)
+        self.page(f'/e/factures-fournisseurs/{f.pk}/')
+
+    def test_parcours_note_de_frais_en_xof(self):
+        """65 600 XOF au cours de 0,00152449 € : 100,01 €, comptabilisés puis remboursés par la banque."""
+        Parametre.objects.filter(cle='NDF_PIECES_OBLIGATOIRES').update(valeur='0')
+        awa = Tiers.objects.create(type='SALARIE', nom='Awa Koné')
+        n = NoteFrais.objects.create(collaborateur=awa, date=self.jour, objet='Mission à Abidjan')
+        d = DepenseFrais(note=n, date=self.jour, libelle='Hôtel à Abidjan', categorie=CategorieFrais.objects.get(code='HEBERGEMENT'),
+                         devise='XOF', montant_devise=D('65600'), taux_change=D('0.00152449'))
+        d.full_clean()
+        d.save()
+        self.assertEqual((d.montant, d.tva_deductible()), (D('100.01'), 0))
+        fs.soumettre(n)
+        fs.approuver(n)
+        self.assertTrue(fs.comptabiliser(n).endswith('100,01 € sont dus à Awa Koné.'))
+        r = RemboursementFrais.objects.create(collaborateur=awa, date=self.jour, mode='VIREMENT', compte_tresorerie=self.banque)
+        fs.rattacher_notes(r)
+        self.assertEqual(fs.valider_remboursement(r), '100,01 € remboursés à Awa Koné pour 1 note(s).')
+        self.assertAuCentime(n.numero)
+        contenu = self.page(f'/e/notes-frais/{n.pk}/')
+        for texte in ('65\u202f600', 'XOF', '0,00152449', '100,01'):
+            self.assertIn(texte, contenu)
+
+    def test_parcours_bulletin_de_paie(self):
+        awa = Tiers.objects.create(type='SALARIE', nom='Awa Koné')
+        rs.activer_contrat(Contrat.objects.create(salarie=awa, type='CDI', date_debut=self.jour.replace(month=1, day=1),
+                                                  poste=Poste.objects.first(), salaire_base=D('2345.67')))
+        periode = PeriodePaie.objects.get_or_create(mois=self.jour.replace(day=1))[0]
+        b = paie.calculer(periode, awa)
+        lignes = {l.rubrique.code: l.montant for l in b.lignes.all()}
+        self.assertEqual((lignes['SAL_BASE'], lignes['CNPS_RETRAITE']), (D('2345.67'), D('147.78')))     # 6,3 % de 2 345,67 €
+        montants = list(lignes.values()) + [b.brut, b.cotisations_salariales, b.impot, b.autres_retenues, b.net_a_payer]
+        self.assertTrue(all(m == m.quantize(D('0.01')) for m in montants), montants)
+        self.assertNotEqual(b.net_a_payer % 1, 0)
+        impression = self.page(reverse('rh-bulletin', args=[b.pk]))
+        for texte in ('2\u202f345,67', '147,78', nombre(b.net_a_payer)):
+            self.assertIn(texte, impression)
+
+    def test_parcours_planning_de_tresorerie(self):
+        """Une facture de 1 000 USD au cours de 0,92345678 € : 923,46 € à payer au planning et dans la position de change."""
+        position = {p['devise']: p['a_payer'] for p in s.position_change(self.jour)}
+        avant = Counter(s.flux_prevus(self.jour))
+        f = self.facture_fournisseur(self.en_dollars, D('1000'), devise='USD', taux=D('0.92345678'), tva=0,
+                                     reference='RECETTE-USD')
+        nouveaux = Counter(s.flux_prevus(self.jour)) - avant
+        self.assertEqual([(m, dv, md) for *_, m, dv, md in nouveaux.elements()], [(D('923.46'), 'USD', D('1000'))])
+        apres = {p['devise']: p['a_payer'] for p in s.position_change(self.jour)}
+        self.assertEqual(apres['USD'] - position.get('USD', 0), D('1000'))
+        self.assertAuCentime(f.numero)
+        self.page('/compta/planning/')
+
+    def test_parcours_impression_en_lettres(self):
+        acheteur = Tiers.objects.get(nom='Plastiques et Semelles du Sud')
+        f = FactureClient.objects.create(client=acheteur, date=self.jour, taux_tva=18)
+        LigneFactureClient.objects.create(facture=f, libelle='Prestation', quantite=1, prix_unitaire=D('1234.56'),
+                                          compte=Compte.objects.filter(numero__startswith='70').first())
+        self.assertEqual(f.devise, 'EUR')
+        self.assertIn('1\u202f456,78 € TTC', s.valider_facture_client(f))
+        impression = self.page(f'/compta/facture-client/{f.pk}/imprimer/')
+        self.assertIn('mille quatre cent cinquante-six euros et soixante-dix-huit centimes', impression)
+        self.assertAuCentime(f.numero)

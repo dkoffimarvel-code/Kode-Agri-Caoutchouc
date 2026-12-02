@@ -343,13 +343,13 @@ class BonCapex(Document):
 class CoutStandard(models.Model):
     """Coûts standards d'une campagne, définis à son ouverture : matière, usinage, logistique, structure."""
     campagne = models.OneToOneField(Campagne, on_delete=models.CASCADE, related_name='standard', verbose_name='Campagne')
-    prix_fdt = models.DecimalField('Prix d\'achat du fond de tasse (F par kg humide)', max_digits=12, decimal_places=2)
+    prix_fdt = models.DecimalField('Prix d\'achat du fond de tasse (par kg humide)', max_digits=12, decimal_places=2)
     rendement = models.DecimalField('Rendement usinage (%)', max_digits=5, decimal_places=2,
                                     help_text='Kilos de caoutchouc produits pour 100 kg de fond de tasse traités.')
-    usinage = models.DecimalField('Coût d\'usinage (F par kg produit)', max_digits=12, decimal_places=2)
-    mise_a_fob = models.DecimalField('Frais de mise à FOB (F par kg vendu)', max_digits=12, decimal_places=2)
-    frais_vente = models.DecimalField('Autres frais sur vente (F par kg vendu)', max_digits=12, decimal_places=2, default=ZERO)
-    administratif = models.DecimalField('Frais administratifs (F par kg vendu)', max_digits=12, decimal_places=2, default=ZERO)
+    usinage = models.DecimalField('Coût d\'usinage (par kg produit)', max_digits=12, decimal_places=2)
+    mise_a_fob = models.DecimalField('Frais de mise à FOB (par kg vendu)', max_digits=12, decimal_places=2)
+    frais_vente = models.DecimalField('Autres frais sur vente (par kg vendu)', max_digits=12, decimal_places=2, default=ZERO)
+    administratif = models.DecimalField('Frais administratifs (par kg vendu)', max_digits=12, decimal_places=2, default=ZERO)
 
     class Meta:
         verbose_name = 'Coûts standards'
@@ -365,7 +365,7 @@ class CoutStandard(models.Model):
 
     def matiere(self):
         return (self.prix_fdt * 100 / self.rendement).quantize(Decimal('0.01'))
-    matiere.short_description = 'Matière (F par kg produit)'
+    matiere.short_description = 'Matière (par kg produit)'
 
     def cout_production(self):
         return self.matiere() + self.usinage
@@ -454,11 +454,11 @@ class AnneePlan(models.Model):
     annee = models.PositiveSmallIntegerField('Année')
     tonnage_fdt = models.DecimalField('Fond de tasse collecté (kg)', max_digits=16, decimal_places=0)
     rendement = models.DecimalField('Rendement usinage (%)', max_digits=5, decimal_places=2)
-    prix_fdt = models.DecimalField('Prix du fond de tasse (F par kg)', max_digits=12, decimal_places=2)
-    usinage_variable = models.DecimalField('Usinage variable (F par kg produit)', max_digits=12, decimal_places=2)
+    prix_fdt = models.DecimalField('Prix du fond de tasse (par kg)', max_digits=12, decimal_places=2)
+    usinage_variable = models.DecimalField('Usinage variable (par kg produit)', max_digits=12, decimal_places=2)
     usinage_fixe = models.DecimalField('Usinage — charges fixes annuelles', max_digits=18, decimal_places=0, default=ZERO)
-    mise_a_fob = models.DecimalField('Mise à FOB (F par kg)', max_digits=12, decimal_places=2)
-    frais_vente = models.DecimalField('Autres frais sur vente (F par kg)', max_digits=12, decimal_places=2, default=ZERO)
+    mise_a_fob = models.DecimalField('Mise à FOB (par kg)', max_digits=12, decimal_places=2)
+    frais_vente = models.DecimalField('Autres frais sur vente (par kg)', max_digits=12, decimal_places=2, default=ZERO)
     administratif = models.DecimalField('Frais administratifs annuels', max_digits=18, decimal_places=0, default=ZERO)
     investissements = models.DecimalField('Investissements', max_digits=18, decimal_places=0, default=ZERO,
                                           help_text='Capacité d\'usinage, séchage…')

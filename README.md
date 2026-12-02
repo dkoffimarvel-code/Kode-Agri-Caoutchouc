@@ -137,6 +137,51 @@ python manage.py certifier_fne
 La première envoie les courriels (décisions à prendre, alertes, récapitulatif quotidien) ; la seconde retransmet à la
 FNE ce qui attend sa certification (après une panne de la plateforme, par exemple).
 
+### Devise de tenue de la comptabilité
+
+La comptabilité est tenue en francs CFA (XOF) par défaut. Une autre devise se choisit à l'installation, avant la
+première écriture : après `initialiser` (et `python manage.py createsuperuser` pour un premier compte, hors
+démonstration), ouvrez Paramétrage → Identité de l'entreprise et choisissez la « Devise de tenue de la comptabilité ».
+
+- **Tout l'ERP la suit** : écritures et arrondis (au franc en XOF, au centime en euros), caisse, banque et mobile
+  money, règlements, planning de trésorerie et position de change, factures et leur montant en lettres, paie, notes de
+  frais, missions, contrôle de gestion, immobilisations, maintenance, parc et documents imprimés. Les montants en devise
+  (factures export, commandes et dépenses en devises) gardent leur devise et leur cours, en unités de la devise de tenue
+  pour une unité de la devise étrangère ; leur « Contre-valeur (devise de la société) » est l'ancien montant en FCFA.
+- **Choix libre, puis verrou** : tant que la comptabilité n'a aucune écriture, la devise se change librement, et les
+  comptes de trésorerie et les tiers de l'ancienne devise la suivent (le compte bancaire créé par l'installation garde
+  son code, `BQ-XOF`, qui se renomme sur sa fiche). Dès la première écriture, le champ se fige et son aide le dit :
+  « La comptabilité est tenue en EUR depuis 05/01/2026 : la devise de tenue ne se change plus. » Changer de devise
+  après coup mélangerait deux devises dans les mêmes comptes ; les décimales de la devise de tenue se figent au même
+  moment.
+- **Référentiel des devises** (Paramétrage → Devises, pour l'administration et la comptabilité) : treize devises
+  courantes sont livrées — XOF, XAF, EUR, USD, GBP, CHF, CAD, JPY, CNY, GHS, NGN, MAD et ZAR —, chacune avec son
+  symbole, ses décimales (0 pour XOF, XAF et JPY, 2 pour les autres) et ses noms en toutes lettres, qu'emploient les
+  montants en lettres. Une autre s'ajoute à l'écran ; son code ISO, en trois majuscules, se saisit à la création et ne
+  se change plus. Tous les champs « Devise » (tiers, comptes de trésorerie, commandes, offres, factures, dépenses…) se
+  choisissent dans ce référentiel ; un code qui n'y est pas est refusé.
+- **Démonstration dans une autre devise** : la devise se choisit avant `initialiser --demo`, qui crée des écritures.
+  Les cours de la démonstration sont convertis, mais ses montants restent ceux de la version en francs CFA (le fond de
+  tasse à 340 le kilo) : elle montre l'ERP dans la devise, pas des ordres de grandeur réalistes. Par exemple, en euros,
+  sur une base neuve :
+
+```bash
+python manage.py migrate
+python manage.py shell -c "from core.models import Societe; s = Societe.courante(); s.devise_id = 'EUR'; s.save()"
+python manage.py initialiser --demo
+```
+
+**Limites connues de la devise de tenue** :
+
+- **Montants de paramétrage** : barèmes de paie (rubriques, impôt sur les salaires, plafonds), prix APROMAC et prix de
+  référence CAF, taxe de service douanière, tarifs des contrats, seuils des alertes… sont exprimés dans la devise de
+  tenue. Ceux que livre `initialiser` sont en francs CFA : une installation hors XOF saisit des barèmes adaptés avant le
+  premier usage. De même, le cours proposé par défaut sur un sous-contrat est la parité de l'euro en francs CFA
+  (655,957), à corriger à la saisie.
+- **FNE** : la plateforme de la DGI ne certifie que des montants en XOF. Hors XOF, toute transmission est refusée avec
+  ce motif ; le document se certifie sur la plateforme, puis son numéro se saisit dans KODE.
+- **Rapports** : ils sont dans la devise de tenue seulement, sans présentation dans une seconde devise.
+
 ### Mettre à jour une base existante
 
 ```bash
@@ -260,6 +305,12 @@ autre cause possible, sur toute famille. L'écart s'analyse, puis se corrige par
 comptabilité → Écritures comptables) au compte que retient la politique comptable : variation de stock de l'exercice,
 ou correction des exercices antérieurs.
 
+À l'arrivée de la devise de tenue (correction du module 6), la société prend XOF, la devise de toutes ses écritures :
+rien ne change pour une base existante, et la devise ne se change plus puisque la comptabilité est ouverte. Le
+référentiel des devises est chargé, et complété des codes déjà employés dans la base (tiers, comptes de trésorerie,
+documents), avec leur code pour libellé et symbole et deux décimales : à compléter dans Paramétrage → Devises. Les
+dépenses des notes de frais déjà saisies sont reprises en XOF au cours 1, leur montant payé égal à leur montant.
+
 ```bash
 python manage.py test
 ```
@@ -354,9 +405,9 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
 - **DUS et parafiscalité** : seuls frais encore générés aux taux des paramètres généraux, sans commande, en « réceptions
   de frais » au compte du transitaire du sous-contrat, une fois par déclaration d'exportation ; le transitaire se fige
   dès que l'un des deux est généré. Le DUS vaut `TAUX_DUS` %
-  (1,5 % par défaut ; le cahier ne donne pas de taux) du prix de référence CAF du mois de la déclaration (FCFA/kg) × le
+  (1,5 % par défaut ; le cahier ne donne pas de taux) du prix de référence CAF du mois de la déclaration (par kg) × le
   poids déclaré à l'export, plus la taxe de service douanière, les agios du trésor et la gestion du crédit
-  d'enlèvement ; la parafiscalité vaut `PARAFISCALITE_KG` FCFA par kg déclaré.
+  d'enlèvement ; la parafiscalité vaut `PARAFISCALITE_KG` par kg déclaré. Tous deux sont dans la devise de tenue.
 - **Limites connues du module 5** : le prix de référence CAF se saisit chaque mois (pas d'import du barème publié) ;
   un contrat logistique tarifie chaque prestation à un prix unique, sans barème par distance ni par volume.
 - **Demande d'achat** : elle porte un fournisseur, par défaut le « fournisseur générique de demande d'achat » du cahier,
@@ -447,12 +498,12 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   export et sous-contrats non facturés sont projetés automatiquement, de même que les investissements reçus ou
   facturés et les cessions à encaisser (module 3) et les notes de frais dues au personnel (module 6) ; emprunts,
   crédits spots, impôts et investissements seulement projetés se saisissent en échéances.
-- **Ventes locales** (non décrites par le cahier, qui ne détaille que l'export) : une facture client en FCFA porte des
-  colis vendus entiers à un prix au kilogramme et des lignes libres sur un compte de produit ; la TVA collectée vient de
-  la position fiscale du client. La validation de la facture sort les colis du stock et constate le coût des ventes
-  (§ 8.3.1). Sont proposés les colis qualifiés par le laboratoire, libres de tout conteneur et conformes à la fiche du
-  client ; il n'y a pas de contrôle à libération distinct comme à l'export. Un colis réservé par une facture n'est plus
-  proposé à l'empotage et ne peut plus être déclassé ni reconditionné.
+- **Ventes locales** (non décrites par le cahier, qui ne détaille que l'export) : une facture client dans la devise de
+  tenue porte des colis vendus entiers à un prix au kilogramme et des lignes libres sur un compte de produit ; la TVA
+  collectée vient de la position fiscale du client. La validation de la facture sort les colis du stock et constate le
+  coût des ventes (§ 8.3.1). Sont proposés les colis qualifiés par le laboratoire, libres de tout conteneur et conformes
+  à la fiche du client ; il n'y a pas de contrôle à libération distinct comme à l'export. Un colis réservé par une
+  facture n'est plus proposé à l'empotage et ne peut plus être déclassé ni reconditionné.
 - **Factures d'avoir** : elles se font sur une facture validée, locale ou export, par quantité reprise sur ses lignes,
   au prix et au taux de TVA de la facture — c'est ainsi que la plateforme FNE certifie les avoirs. Trois natures :
   retour de marchandise (le colis revient entier en stock et son coût des ventes est annulé), réclamation sur le poids
@@ -483,9 +534,9 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   ils restent modifiables jusqu'à la mise en service. Ensuite la valeur, les dates et les règles sont figées : seul le
   rattachement (compte analytique, site, emplacement) évolue, par une action tracée qui vaut pour les dotations à venir.
   Modifier une catégorie ne change pas les fiches déjà en service.
-- **Tableau d'amortissement** : une échéance par mois, datée du dernier jour du mois, au franc près et sans perte
-  d'arrondi (la dernière solde les centimes d'une valeur convertie d'une devise). Il se valide à la mise en service
-  (écran 3.2), qui le fige ; avant, la fiche montre le tableau prévu.
+- **Tableau d'amortissement** : une échéance par mois, datée du dernier jour du mois, à l'arrondi de la devise de
+  tenue (au franc en XOF, au centime en euros) et sans perte d'arrondi (la dernière échéance solde le reste). Il se
+  valide à la mise en service (écran 3.2), qui le fige ; avant, la fiche montre le tableau prévu.
   - *Linéaire* : au prorata des jours depuis la mise en service, sur une année de 360 jours (mois de 30 jours).
   - *Dégressif* : par exercice civil, taux linéaire × coefficient appliqué à la valeur nette (1,5 jusqu'à 4 ans, 2 pour
     5 ou 6 ans, 2,5 au-delà ; modifiable sur la catégorie ou la fiche) ; le mois de mise en service compte en entier
@@ -588,12 +639,18 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   sont jamais proposés comme tiers dans les autres écrans. La dette envers chaque salarié reste nominative en
   comptabilité (grand livre auxiliaire, § 8.5).
 - **Saisie** : la note regroupe des dépenses ; chacune a une catégorie, qui donne son compte de charge, un montant payé
-  toutes taxes comprises et la référence de son justificatif. Le collaborateur saisit ses propres notes ; le service RH,
-  l'administration et la comptabilité saisissent pour un collaborateur sans accès à l'ERP. Les justificatifs se joignent
-  à la note (au moins un pour la soumettre ; le nombre exigé est un paramètre général).
+  toutes taxes comprises, sa devise et la référence de son justificatif. Le collaborateur saisit ses propres notes ;
+  le service RH, l'administration et la comptabilité saisissent pour un collaborateur sans accès à l'ERP. Les
+  justificatifs se joignent à la note (au moins un pour la soumettre ; le nombre exigé est un paramètre général).
+- **Dépenses en devises** (§ 5.6.1) : une dépense se saisit dans la devise payée, par défaut la devise de tenue. Hors de
+  celle-ci, le cours est obligatoire (unités de la devise de tenue pour une unité de la devise de la dépense, jusqu'à
+  huit décimales) et le montant converti est arrondi dans la devise de tenue : au franc en XOF, au centime en euros. Le
+  tableau des dépenses montre le montant payé, sa devise, le cours et le montant converti ; la comptabilisation et le
+  remboursement portent sur ce dernier.
 - **TVA récupérable** : elle dépend de la catégorie (livrée récupérable pour l'hébergement et les fournitures, non
   récupérable pour le carburant, la restauration et le transport — à adapter). Elle se calcule « en dedans » au taux de
-  TVA sur les achats de la position fiscale locale par défaut, ou se saisit telle que lue sur le justificatif.
+  TVA sur les achats de la position fiscale locale par défaut, ou se saisit telle que lue sur le justificatif. Elle ne
+  se récupère que sur une dépense dans la devise de tenue : hors de celle-ci, elle vaut zéro et ne se saisit pas.
 - **Imputation analytique** (§ 6.2) : centre de coûts, zone de collecte et campagne se choisissent sur la note et valent
   pour toutes ses dépenses, sauf exception sur une ligne. Sans centre de coûts, la dépense suit l'activité de son compte
   de charge ; sur une charge indirecte (un véhicule), elle attend la répartition du mois.
@@ -608,10 +665,11 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
 - **Correction d'imputation** (§ 9.1.3) : sur la dépense, dès l'approbation ; si la note est comptabilisée, la
   correction se propage au journal analytique. Le compte de charge, lui, ne change plus après la comptabilisation.
 - **Remboursement** : un paiement par collaborateur, pour une ou plusieurs de ses notes comptabilisées, par caisse,
-  banque ou mobile money en FCFA. Il solde et lettre la dette de chaque note, et ne crée qu'un mouvement de trésorerie,
-  comme sur le relevé bancaire. Les notes dues figurent au planning de trésorerie, à la nature « Personnel ». La fiche
-  du collaborateur tient son compte : ce qui lui reste dû et ses écritures, lettrées une fois payées (§ 8.5).
-- **Limites connues** : dépenses en FCFA seulement ; l'avance et l'ordre de mission relèvent du module 7, qui reprend
+  banque ou mobile money dans la devise de tenue. Il solde et lettre la dette de chaque note, et ne crée qu'un
+  mouvement de trésorerie, comme sur le relevé bancaire. Les notes dues figurent au planning de trésorerie, à la nature
+  « Personnel ». La fiche du collaborateur tient son compte : ce qui lui reste dû et ses écritures, lettrées une fois
+  payées (§ 8.5).
+- **Limites connues** : l'avance et l'ordre de mission relèvent du module 7, qui reprend
   les notes rattachées à une mission dans son décompte ; pas de
   plafond par catégorie ni d'indemnité kilométrique ; les justificatifs sont joints à la note, pas à chaque ligne ; une
   note se rembourse en entier ; une
@@ -716,8 +774,8 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   de cotisations et d'impôt. Le contrat désigne sa structure ; à défaut, celle de son mode de rémunération.
 - **Cascade du bulletin** (§ 7.3.2) : salaire de base, primes et indemnités, brut, cotisations salariales sur le brut
   soumis, net imposable (brut imposable moins cotisations salariales), impôt, autres retenues, net à payer ; les
-  charges patronales à part. Chaque rubrique est arrondie au franc. Une rubrique sans montant n'apparaît pas. Un net
-  négatif arrête le calcul.
+  charges patronales à part. Chaque rubrique est arrondie dans la devise de tenue (au franc en XOF, au centime en
+  euros). Une rubrique sans montant n'apparaît pas. Un net négatif arrête le calcul.
 - **Données du mois** : salaire mensuel ou taux horaire du contrat (173,33 heures par mois, paramètre général) ;
   prorata calendaire pour une entrée ou une sortie en cours de mois ; congés payés (leur absence et leur indemnité
   s'annulent : le salaire est maintenu) et absences non rémunérées, au prorata des jours du mois dans le décompte du
@@ -781,8 +839,8 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   mois s'applique au mois entier ; pas de prêt au personnel avec échéancier (un élément
   borné dans le temps en tient lieu) ; pas de provision pour congés payés ; pas de fichier de virement ni de
   télédéclaration : les états se lisent à l'écran et s'impriment ; pas d'état annuel (DISA, état 301) ; une seule
-  avance par mission, en FCFA ; le véhicule de mission est une immatriculation libre (l'ordre de mission d'une tournée
-  du parc automobile reprend celle du véhicule).
+  avance par mission, dans la devise de tenue ; le véhicule de mission est une immatriculation libre (l'ordre de
+  mission d'une tournée du parc automobile reprend celle du véhicule).
 
 ### Module 7 — Ressources humaines (troisième livraison : recrutement, formation et carrière)
 
@@ -1106,10 +1164,12 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   certifie rien.
 - **Limites connues** : la transmission suit la procédure publiée par la DGI et a été éprouvée contre le simulateur,
   pas contre la plateforme elle-même, faute d'accès : les essais en environnement de test restent à faire avec votre
-  clé. Deux points sont à confirmer avec la DGI pendant ces essais : les montants d'une facture export (transmis en
-  FCFA au cours de la facture, ou dans sa devise si l'option est cochée) et la présentation du bordereau d'achat
-  (primes en articles distincts). Les montants unitaires transmis sont arrondis à quatre décimales, si bien que le
-  total certifié d'une facture export peut différer de quelques francs de celui de KODE. Un avoir certifié suppose une
+  clé. La plateforme ne certifie que des montants en XOF : une comptabilité tenue dans une autre devise certifie ses
+  documents à la main (voir « Devise de tenue de la comptabilité »). Deux points sont à confirmer avec la DGI pendant
+  ces essais : les montants d'une facture export (transmis en FCFA au cours de la facture, ou dans sa devise si
+  l'option est cochée) et la présentation du bordereau d'achat (primes en articles distincts). Les montants unitaires
+  transmis sont arrondis à quatre décimales, si bien que le total certifié d'une facture export peut différer de
+  quelques francs de celui de KODE. Un avoir certifié suppose une
   facture d'origine certifiée par la plateforme ; sinon il se certifie sur la plateforme web et son numéro se saisit.
   La FNE ne connaît pas de remise sans reprise de quantité : une erreur de prix se corrige par une annulation et une
   nouvelle facture. L'imputation d'un avoir sur une autre facture n'est pas lettrée automatiquement. Les courriels

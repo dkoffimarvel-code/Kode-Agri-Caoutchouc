@@ -4,7 +4,7 @@
 <div class="actions"><a class="btn" href="{% url 'liste' 'couts-standards' %}">Coûts standards</a></div></div>
 {% include 'gestion/_filtres.html' with sans_grade=True %}
 <h2>Cascade du coût de revient par grade</h2>
-<div class="tableau"><table><thead><tr><th>F par kilo</th>{% for c in colonnes %}<th class="num">{{ c }}</th>{% endfor %}</tr></thead>
+<div class="tableau"><table><thead><tr><th>{{ devise_societe.symbole }} par kilo</th>{% for c in colonnes %}<th class="num">{{ c }}</th>{% endfor %}</tr></thead>
 {% for libelle, cle, style, valeurs in lignes %}<tr class="{{ style }}"><td>{{ libelle }}</td>{% for v in valeurs %}<td class="num">{{ v|num }}</td>{% endfor %}</tr>{% endfor %}</table></div>
 <p class="note">Matière et usinage sont des coûts conjoints, rapportés aux kilos produits : même coût au kilo pour tous les grades. Les frais en aval sont rapportés aux kilos vendus ; ceux qui portent un grade lui sont propres, les autres se partagent au prorata des kilos vendus.</p>
 <h2>Écarts entre coût standard et coût réel{% if standard %} — {{ standard.campagne }}{% endif %}</h2>
@@ -19,7 +19,7 @@
 {% for o in ofs %}<tr><td>{% lien o.of %}</td><td class="num">{{ o.kg_fdt|num }}</td><td class="num">{{ o.kg_produits|num }}</td><td class="num">{{ o.rendement|num }}</td><td class="num">{{ o.prix_fdt|num }}</td><td class="num">{{ o.matiere|num }}</td>
 <td class="num">{{ o.ecart_prix|num }}</td><td class="num">{{ o.ecart_quantite|num }}</td><td class="num {% if o.ecart > 0 %}defavorable{% elif o.ecart < 0 %}favorable{% endif %}">{{ o.ecart|num }}</td></tr>{% endfor %}</table></div>{% endif %}
 <h2>Évolution mensuelle des coûts unitaires — {{ f.annee|id }}</h2>
-<div class="tableau"><table class="serre"><thead><tr><th>F par kilo</th>{% for m in mois %}<th class="num">{{ m }}</th>{% endfor %}</tr></thead>
+<div class="tableau"><table class="serre"><thead><tr><th>{{ devise_societe.symbole }} par kilo</th>{% for m in mois %}<th class="num">{{ m }}</th>{% endfor %}</tr></thead>
 {% for libelle, valeurs in evolution %}<tr><td>{{ libelle }}</td>{% for v in valeurs %}<td class="num">{{ v|num }}</td>{% endfor %}</tr>{% endfor %}</table></div>
 <h2>Contribution de chaque site</h2>
 <div class="tableau"><table><thead><tr><th>Site</th><th class="num">FDT traité (kg)</th><th class="num">Produit (kg)</th><th class="num">Rendement (%)</th><th class="num">Matière ({{ devise_societe.symbole }}/kg)</th><th class="num">Usinage ({{ devise_societe.symbole }}/kg)</th><th class="num">Coût de production ({{ devise_societe.symbole }}/kg)</th><th class="num">Marge sur coût de production</th></tr></thead>

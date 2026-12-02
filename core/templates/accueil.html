@@ -5,7 +5,7 @@
 <div class="kpi"><div class="v">{{ stock_fdt|num }} kg</div><div class="l">Fond de tasse en stock</div></div>
 <div class="kpi"><div class="v">{{ of_en_cours }}</div><div class="l">OF de production en cours</div></div>
 {% for a in par_article %}<div class="kpi"><div class="v">{{ a.n }} colis</div><div class="l">{{ a.article__code }} en stock · {{ a.kg|num }} kg</div></div>{% endfor %}
-<div class="kpi"><div class="v">{{ encours_avances|num }}</div><div class="l">Encours d'avances (FCFA)</div></div>
+<div class="kpi"><div class="v">{{ encours_avances|num }}</div><div class="l">Encours d'avances ({{ devise_societe.symbole }})</div></div>
 <div class="kpi"><div class="v">{{ reste_a_livrer|num }} kg</div><div class="l">Reste à livrer sur contrats</div></div>
 </div>
 {% if alertes_gestion %}<div class="carte"><h2>Alertes de gestion</h2><table>{% for a in alertes_gestion %}
