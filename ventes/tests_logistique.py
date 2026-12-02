@@ -503,6 +503,12 @@ class DusParafiscalite(Demo):
         self.client.force_login(self.logistique)
         self.assertEqual(self.client.get('/e/prix-reference-caf/').status_code, 200)
 
+    def test_le_prix_caf_est_positif(self):
+        for prix in (0, -1):
+            with self.assertRaisesMessage(ValidationError, 'Le prix de référence CAF est positif.'):
+                PrixReferenceCAF(mois=date(2030, 5, 1), prix=prix).full_clean()
+        PrixReferenceCAF(mois=date(2030, 5, 1), prix=D('0.01')).full_clean()
+
     def test_le_prix_caf_se_ramene_au_premier_du_mois_et_reste_unique_dans_le_mois(self):
         prix = PrixReferenceCAF(mois=date(2030, 5, 15), prix=1200)
         prix.full_clean()
@@ -532,6 +538,17 @@ class MiseAJour(Demo):
         self.assertFalse(Parametre.objects.filter(cle__in=ANCIENS_TARIFS).exists())
         self.assertEqual(reprendre_anciens_tarifs(), [])                    # rejouable
         self.assertFalse(set(ANCIENS_TARIFS) & set(PARAMS_DEFAUT))
+
+    def test_le_contrat_repris_court_un_an_jusqu_a_la_veille_du_meme_jour(self):
+        from ventes.contrats import _veille_du_meme_jour_l_an_prochain as fin
+        self.assertEqual(fin(date(2026, 12, 2)), date(2027, 12, 1))
+        self.assertEqual(fin(date(2027, 3, 1)), date(2028, 2, 29))
+        self.assertEqual(fin(date(2028, 2, 29)), date(2029, 2, 28))       # pas de 29 février l'an suivant
+        ContratLogistique.objects.all().delete()
+        Parametre.objects.create(cle='TARIF_VOYAGE_SIMPLE', libelle='TARIF_VOYAGE_SIMPLE', valeur='160000')
+        contrats = reprendre_anciens_tarifs()
+        self.assertTrue(contrats)
+        self.assertEqual({(c.date_debut, c.date_fin) for c in contrats}, {(self.j, fin(self.j))})
 
     def test_tache_des_achats(self):
         ContratLogistique.objects.update(statut='CLOS')
