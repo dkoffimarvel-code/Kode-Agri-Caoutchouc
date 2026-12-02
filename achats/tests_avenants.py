@@ -122,6 +122,21 @@ class Avenant(Base):
         self.recevoir(cmd, {self.c: 2})
         self.assertEqual([la.recu() for la in a.lignes.order_by('id')], [10, 4, 2])
 
+    def test_une_ligne_nouvelle_sans_quantite_ou_sans_prix_est_refusee(self):
+        """L'écran accepte une quantité ou un prix nuls ; la soumission les refuse sur une ligne nouvelle."""
+        cmd = self.commande()
+        a = self.avenant(cmd)
+        nouvelle = LigneAvenant.objects.create(avenant=a, article=self.c, quantite=0, prix_unitaire=500)
+        message = 'Une ligne nouvelle exige un article, une quantité et un prix positifs.'
+        with self.assertRaisesMessage(ErreurMetier, message):
+            ap.soumettre(AvenantCommande.objects.get(pk=a.pk), self.acheteur)
+        LigneAvenant.objects.filter(pk=nouvelle.pk).update(quantite=2, prix_unitaire=0)
+        with self.assertRaisesMessage(ErreurMetier, message):
+            ap.soumettre(AvenantCommande.objects.get(pk=a.pk), self.acheteur)
+        LigneAvenant.objects.filter(pk=nouvelle.pk).update(prix_unitaire=500)
+        ap.soumettre(AvenantCommande.objects.get(pk=a.pk), self.acheteur)
+        self.assertEqual(AvenantCommande.objects.get(pk=a.pk).statut, 'SOUMISE')
+
     def test_rien_ne_change_avant_la_derniere_approbation(self):
         c = CircuitApprobation.objects.get(code='AVENANT_COMMANDE')
         c.etapes.all().delete()
