@@ -16,7 +16,7 @@
 {% if t.editable or t.l.actions %}<td><div class="actions" style="justify-content:flex-end">
 {% for a in actions_ligne %}{% url 'ligne_action' r.slug objet.pk t.l.attr o.pk a.code as url_action %}{% include '_action.html' with taille='petit' %}{% endfor %}
 {% if t.editable %}<a class="btn petit" href="{% url 'ligne_modifier' r.slug objet.pk t.l.attr o.pk %}">Modifier</a>
-{% if t.l.supprimable %}<form method="post" action="{% url 'ligne_supprimer' r.slug objet.pk t.l.attr o.pk %}" onsubmit="return confirm('Supprimer cette ligne ?')">{% csrf_token %}<button class="btn petit danger">Retirer</button></form>{% endif %}{% endif %}
+{% if t.supprimable %}<form method="post" action="{% url 'ligne_supprimer' r.slug objet.pk t.l.attr o.pk %}" onsubmit="return confirm('Supprimer cette ligne ?')">{% csrf_token %}<button class="btn petit danger">Retirer</button></form>{% endif %}{% endif %}
 </div></td>{% endif %}</tr>
 {% empty %}<tr><td colspan="20" class="vide">Aucune ligne.</td></tr>{% endfor %}</tbody></table>
 {% if t.form %}<details class="ajout" {% if not t.objets %}open{% endif %}><summary>Ajouter une ligne</summary>

@@ -128,6 +128,22 @@ def soumettre_commande(cmd, user=None, data=None):
     cmd.save()
 
 
+def abandonner_commande(cmd, user=None, data=None):
+    """Une commande d'appel logistique dont personne ne veut, en brouillon ou refusée, s'abandonne motif à l'appui : elle
+    passe à « Annulée » et sort des tâches des achats. Une commande validée ne se défait que par avenant (M2-1)."""
+    if not cmd.logistique():
+        raise ErreurMetier('Seule une commande de frais logistiques s\'abandonne ainsi.')
+    if cmd.statut not in ('BROUILLON', 'REFUSEE'):
+        raise ErreurMetier('Seule une commande en brouillon ou refusée s\'abandonne.')
+    motif = ((data or {}).get('motif') or '').strip()
+    if not motif:
+        raise ErreurMetier('Indiquez le motif de l\'abandon.')
+    cmd.statut = 'ANNULEE'
+    cmd.save()
+    journaliser(user, cmd, 'Abandon', motif)
+    return f'Commande {cmd.numero} abandonnée.'
+
+
 def refuser_commande(cmd, user=None, data=None):
     if cmd.statut != 'SOUMISE':
         raise ErreurMetier('Seule une commande soumise peut être refusée.')

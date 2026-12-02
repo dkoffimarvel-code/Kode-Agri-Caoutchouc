@@ -221,8 +221,9 @@ contrat signé, ses commandes d'appel attendent leur prix : c'est la tâche des 
 compléter ». `initialiser` crée aussi la famille « Frais logistiques export » (compte 6181, centre EXPORT) et ses huit
 articles de service. Avant de générer un DUS, saisissez le prix de référence CAF du mois (Logistique et vente → Prix de
 référence CAF) et, sur le sous-contrat, le poids déclaré à l'export ; le transitaire est désormais exigé à la
-soumission du sous-contrat. Les réceptions de frais déjà générées restent à facturer ; celles du DUS et de la
-parafiscalité reprennent le numéro de déclaration de leur sous-contrat.
+soumission du sous-contrat. Un sous-contrat déjà expédié sans transitaire le reçoit par « Modifier » sur sa fiche (le
+champ reste proposé tant qu'il est vide), puis génère son DUS et sa parafiscalité. Les réceptions de frais déjà générées
+restent à facturer ; celles du DUS et de la parafiscalité reprennent le numéro de déclaration de leur sous-contrat.
 
 ```bash
 python manage.py test
@@ -309,9 +310,15 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
     l'approbation.
   - *Montant saisi par la logistique* (immobilisation du camion, frais supplémentaires) : elle part à l'approbation de
     la direction générale.
-  - La réception passe 6181 / 4081 au compte du prestataire, puis se rapproche de sa facture comme tout achat.
+  - La réception passe 6181 / 4081 au compte du prestataire, puis se rapproche de sa facture comme tout achat ; le
+    numéro de conteneur ou le motif de chaque ligne suit jusqu'à la facture.
+  - Une commande d'appel dont personne ne veut, en brouillon ou refusée, s'abandonne motif à l'appui (« Abandonner ») ;
+    elle garde au moins une ligne. Les commandes refusées par la direction restent dans les tâches des achats.
+  - La fiche d'un contrat montre ses 20 dernières commandes d'appel ; le lien « Toutes ses commandes d'appel » ouvre
+    la liste complète.
 - **DUS et parafiscalité** : seuls frais encore générés aux taux des paramètres généraux, sans commande, en « réceptions
-  de frais » au compte du transitaire du sous-contrat, une fois par déclaration d'exportation. Le DUS vaut `TAUX_DUS` %
+  de frais » au compte du transitaire du sous-contrat, une fois par déclaration d'exportation ; le transitaire se fige
+  dès que l'un des deux est généré. Le DUS vaut `TAUX_DUS` %
   (1,5 % par défaut ; le cahier ne donne pas de taux) du prix de référence CAF du mois de la déclaration (FCFA/kg) × le
   poids déclaré à l'export, plus la taxe de service douanière, les agios du trésor et la gestion du crédit
   d'enlèvement ; la parafiscalité vaut `PARAFISCALITE_KG` FCFA par kg déclaré.
