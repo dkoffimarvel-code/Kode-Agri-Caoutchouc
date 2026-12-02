@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% load kode %}{% block titre %}Compte courant {{ tiers.nom }}{% endblock %}
 {% block contenu %}
-<h1>Compte courant — {% lien tiers %}</h1><p class="sous-titre">Grand livre auxiliaire : avances, décomptes, récupérations, règlements et lettrage. Solde d'avances restant dû : <b>{{ tiers.solde_avances|num }} FCFA</b>.</p>
+<h1>Compte courant — {% lien tiers %}</h1><p class="sous-titre">Grand livre auxiliaire : avances, décomptes, récupérations, règlements et lettrage. Solde d'avances restant dû : <b>{{ tiers.solde_avances|num }} {{ devise_societe.symbole }}</b>.</p>
 {% for compte, c in comptes %}<h2>{{ compte }}</h2><div class="tableau"><table><thead><tr><th>Date</th><th>Pièce</th><th>Libellé</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th><th>Lettrage</th></tr></thead>
 {% for l, solde in c.lignes %}<tr><td>{{ l.ecriture.date|date:'d/m/Y' }}</td><td>{{ l.ecriture.piece }}</td><td>{{ l.ecriture.libelle }}</td><td class="num">{% if l.debit %}{{ l.debit|num }}{% endif %}</td><td class="num">{% if l.credit %}{{ l.credit|num }}{% endif %}</td><td class="num">{{ solde|num }}</td><td>{{ l.lettrage }}</td></tr>{% endfor %}
 </table></div>{% empty %}<p class="vide">Aucun mouvement comptable.</p>{% endfor %}

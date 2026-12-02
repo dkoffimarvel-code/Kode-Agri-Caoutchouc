@@ -1,11 +1,11 @@
 {% extends 'base.html' %}{% load kode %}{% block titre %}Comparatif {{ da.numero }}{% endblock %}
 {% block contenu %}
 <p class="note" style="margin:0"><a href="{{ retour }}">{{ da.numero }}</a></p>
-<h1>Tableau comparatif des offres</h1><p class="sous-titre">{{ da.objet }} — montants convertis en FCFA ; la meilleure offre de chaque ligne est surlignée.</p>
+<h1>Tableau comparatif des offres</h1><p class="sous-titre">{{ da.objet }} — montants convertis en {{ devise_societe.symbole }} ; la meilleure offre de chaque ligne est surlignée.</p>
 {% if offres %}<div class="tableau"><table><thead><tr><th>Article</th><th class="num">Quantité</th>{% for o, total, mieux in offres %}<th class="num">{% lien o %}</th>{% endfor %}</tr></thead>
 {% for l in lignes %}<tr><td>{{ l.ligne.article }}</td><td class="num">{{ l.ligne.quantite|num }} {{ l.ligne.unite }}</td>
 {% for c, mieux in l.cellules %}<td class="num">{% if c is None %}<span class="note">non coté</span>{% elif mieux %}<span class="badge ok">{{ c|num }}</span>{% else %}{{ c|num }}{% endif %}</td>{% endfor %}</tr>{% endfor %}
-<tfoot><tr><td colspan="2">Total (FCFA)</td>{% for o, total, mieux in offres %}<td class="num">{% if total is None %}incomplète{% elif mieux %}<span class="badge ok">{{ total|num }}</span>{% else %}{{ total|num }}{% endif %}</td>{% endfor %}</tr>
+<tfoot><tr><td colspan="2">Total ({{ devise_societe.symbole }})</td>{% for o, total, mieux in offres %}<td class="num">{% if total is None %}incomplète{% elif mieux %}<span class="badge ok">{{ total|num }}</span>{% else %}{{ total|num }}{% endif %}</td>{% endfor %}</tr>
 <tr><td colspan="2">Devise · délai · conditions</td>{% for o, total, mieux in offres %}<td class="num" style="font-weight:400">{{ o.devise }} · {{ o.delai_jours }} j<br>{{ o.conditions }}</td>{% endfor %}</tr>
 <tr><td colspan="2"></td>{% for o, total, mieux in offres %}<td class="num">{% if o.retenue %}<span class="badge ok">Retenue</span>{% elif peut_retenir and total is not None %}
 <form method="post" action="{% url 'action' 'offres' o.pk 'retenir' %}" onsubmit="return confirm('Retenir l\'offre de {{ o.fournisseur.nom|escapejs }} et créer la commande ?')">{% csrf_token %}<button class="btn petit primaire">Retenir</button></form>{% endif %}</td>{% endfor %}</tr></tfoot></table></div>

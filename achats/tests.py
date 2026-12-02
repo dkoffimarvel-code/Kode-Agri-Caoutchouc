@@ -42,8 +42,9 @@ class Base(TestCase):
         cls.etranger = Tiers.objects.create(type='FRAIS_GENERAUX', nom='Étranger', etranger=True, devise='USD')
         cls.transitaire = Tiers.objects.create(type='TRANSITAIRE', nom='Transit')
 
-    def commande(self, fournisseur, lignes, taux=1):
-        c = CommandeAchat.objects.create(fournisseur=fournisseur, date=J, entrepot=self.magasin, taux_change=taux)
+    def commande(self, fournisseur, lignes, taux=1, devise='XOF'):
+        c = CommandeAchat.objects.create(fournisseur=fournisseur, date=J, entrepot=self.magasin, devise=devise,
+                                         taux_change=taux)
         for art, q, prix in lignes:
             LigneCommande.objects.create(commande=c, article=art, quantite=q, prix_unitaire=prix)
         s.soumettre_commande(c)
@@ -131,7 +132,7 @@ class Achats(Base):
 
     @override_settings(MEDIA_ROOT='/tmp/kode-test-media')
     def test_dossier_d_import_au_cout_complet(self):
-        c = self.commande(self.etranger, [(self.a, 100, 10), (self.b, 10, 100)], taux=600)   # 600 000 FOB chacun
+        c = self.commande(self.etranger, [(self.a, 100, 10), (self.b, 10, 100)], taux=600, devise='USD')   # 600 000 FOB chacun
         d = c.dossier_import
         r = c.receptions.get()
         with self.assertRaises(ErreurMetier):

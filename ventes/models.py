@@ -8,7 +8,8 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Sum
 
-from core.models import ZERO, Article, CertifiableFNE, Document, Specifications, Tiers, Usine, param
+from core.models import (ZERO, Article, CertifiableFNE, Document, Specifications, Tiers, Usine, est_locale, param,
+                         valider_devise)
 
 EMBALLAGES = [('GPS5', 'Metal box GPS5'), ('MB5', 'Metal box MB5'), ('PALETTE', 'Palette en plastique'), ('VRAC', 'En vrac')]
 PAIEMENTS = [('PREFINANCEMENT', 'Préfinancement'), ('REMISE_DOC', 'Paiement contre remise documentaire')]
@@ -64,7 +65,8 @@ class ContratVente(Document, Specifications):
                                help_text='Obligatoire : EUDR (Oui) ou NON EUDR (Non).')
     poids = models.DecimalField('Poids (kg)', max_digits=14, decimal_places=2)
     prix_tonne = models.DecimalField('Prix (devise par tonne)', max_digits=12, decimal_places=2)
-    devise = models.CharField('Devise', max_length=3, blank=True, help_text='Vide : reprise de la fiche client.')
+    devise = models.CharField('Devise', max_length=3, blank=True, validators=[valider_devise],
+                              help_text='Vide : reprise de la fiche client.')
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
 
     class Meta:
@@ -167,7 +169,7 @@ class SousContrat(Document):
     date_declaration = models.DateField('Date de déclaration', null=True, blank=True)
     poids_declare = models.DecimalField('Poids déclaré (kg)', max_digits=14, decimal_places=2, null=True, blank=True,
                                         help_text='Poids déclaré à l\'export : base du DUS et de la parafiscalité.')
-    taux_change = models.DecimalField('Taux de change (FCFA pour 1 unité de devise)', max_digits=12, decimal_places=4,
+    taux_change = models.DecimalField('Cours (devise de la société pour 1 unité)', max_digits=18, decimal_places=8,
                                       default=Decimal('655.957'))
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
     scinde_de = models.ForeignKey('self', null=True, blank=True, on_delete=models.SET_NULL, related_name='scissions',
@@ -182,6 +184,11 @@ class SousContrat(Document):
         verbose_name = 'Sous-contrat'
         verbose_name_plural = 'Sous-contrats'
         ordering = ['-date', '-id']
+
+    def save(self, *args, **kwargs):
+        if self.pk and est_locale(self.devise()):
+            self.taux_change = 1                    # un sous-contrat dans la devise de la société est toujours au cours 1
+        super().save(*args, **kwargs)
 
     def clean(self):
         if self.bmc and not self.date_booking:
@@ -282,7 +289,7 @@ class DocumentLiasse(models.Model):
 class FraisSupplementaire(models.Model):
     sous_contrat = models.ForeignKey(SousContrat, on_delete=models.CASCADE, related_name='frais')
     libelle = models.CharField('Motif', max_length=150)
-    montant = models.DecimalField('Montant (FCFA)', max_digits=14, decimal_places=2)
+    montant = models.DecimalField('Montant (devise de la société)', max_digits=14, decimal_places=2)
 
 
 class OrdreVoyage(Document):
@@ -308,7 +315,7 @@ class OrdreVoyage(Document):
     date_prise = models.DateField('Date de prise des conteneurs', null=True, blank=True)
     urgent = models.BooleanField('Priorité urgente', default=False)
     # Immobilisation camion
-    frais_immobilisation = models.DecimalField('Frais d\'immobilisation (FCFA)', max_digits=14, decimal_places=2, default=ZERO)
+    frais_immobilisation = models.DecimalField('Frais d\'immobilisation (devise de la société)', max_digits=14, decimal_places=2, default=ZERO)
     motif_immobilisation = models.CharField('Motif de l\'immobilisation', max_length=200, blank=True)
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='PLANIFIE', editable=False)
 
@@ -422,7 +429,7 @@ class ChargeLogistique(Document):
     voyage = models.ForeignKey(OrdreVoyage, null=True, blank=True, on_delete=models.PROTECT, related_name='charges',
                                verbose_name='Voyage')
     libelle = models.CharField('Libellé', max_length=200)
-    montant = models.DecimalField('Montant (FCFA)', max_digits=16, decimal_places=2)
+    montant = models.DecimalField('Montant (devise de la société)', max_digits=16, decimal_places=2)
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='A_FACTURER')
     declaration = models.CharField('Déclaration d\'exportation', max_length=40, blank=True, editable=False)
 
@@ -435,7 +442,7 @@ class ChargeLogistique(Document):
 class PrixReferenceCAF(models.Model):
     """Prix de référence CAF du mois (M5-3) : le DUS vaut TAUX_DUS % de ce prix × le poids déclaré à l'export."""
     mois = models.DateField('Mois', unique=True, help_text='Ramené au 1er du mois.')
-    prix = models.DecimalField('Prix de référence CAF (FCFA/kg)', max_digits=12, decimal_places=2)
+    prix = models.DecimalField('Prix de référence CAF (par kg)', max_digits=12, decimal_places=2)
     observation = models.CharField('Observation', max_length=200, blank=True)
 
     class Meta:
@@ -492,7 +499,7 @@ class ContratLogistique(Document):
 
 
 class TarifLogistique(models.Model):
-    """Un prix unitaire du contrat, en FCFA hors taxes, par prestation."""
+    """Un prix unitaire du contrat, dans la devise de la société et hors taxes, par prestation."""
     PRESTATIONS = [('VOYAGE_SIMPLE', 'Voyage simple plateau (par voyage)'),
                    ('VOYAGE_BITRAIN', 'Voyage bi-train (par voyage)'),
                    ('TRANSFERT_PORT', 'Transfert terre-plein → port (par conteneur)'),
@@ -501,7 +508,7 @@ class TarifLogistique(models.Model):
                    ('TRANSIT', 'Transit (par conteneur)')]
     contrat = models.ForeignKey(ContratLogistique, on_delete=models.CASCADE, related_name='tarifs')
     prestation = models.CharField('Prestation', max_length=15, choices=PRESTATIONS)
-    prix_unitaire = models.DecimalField('Prix unitaire (FCFA HT)', max_digits=14, decimal_places=2)
+    prix_unitaire = models.DecimalField('Prix unitaire (HT)', max_digits=14, decimal_places=2)
 
     class Meta:
         verbose_name = 'Tarif logistique'
@@ -524,10 +531,10 @@ class FactureVente(Document, CertifiableFNE):
     client = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='factures_vente', verbose_name='Client')
     date = models.DateField('Date')
     poids = models.DecimalField('Poids net (kg)', max_digits=14, decimal_places=2)
-    devise = models.CharField('Devise', max_length=3)
+    devise = models.CharField('Devise', max_length=3, validators=[valider_devise])
     montant_devise = models.DecimalField('Montant (devise)', max_digits=16, decimal_places=2)
-    taux_change = models.DecimalField('Taux de change', max_digits=12, decimal_places=4)
-    montant_fcfa = models.DecimalField('Montant (FCFA)', max_digits=18, decimal_places=2)
+    taux_change = models.DecimalField('Cours (devise de la société pour 1 unité)', max_digits=18, decimal_places=8)
+    montant_fcfa = models.DecimalField('Contre-valeur (devise de la société)', max_digits=18, decimal_places=2)
     echeance = models.DateField('Échéance', null=True, blank=True)
 
     def encaisse(self):

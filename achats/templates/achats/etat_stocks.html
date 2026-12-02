@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% load kode %}{% block titre %}État des stocks{% endblock %}
 {% block contenu %}
 <h1>État des stocks — frais généraux</h1><p class="sous-titre">Quantités et valorisation au coût moyen pondéré, par entrepôt. Mode d'inventaire : {{ mode|lower }}.</p>
-<div class="kpis"><div class="kpi"><div class="v">{{ total|num }}</div><div class="l">Valeur du stock (FCFA)</div></div></div>
+<div class="kpis"><div class="kpi"><div class="v">{{ total|num }}</div><div class="l">Valeur du stock ({{ devise_societe.symbole }})</div></div></div>
 <div class="tableau"><table><thead><tr><th>Entrepôt</th><th>Article</th><th>Désignation</th><th class="num">Quantité</th><th>Unité</th><th class="num">Coût moyen</th><th class="num">Valeur</th></tr></thead>
 {% for l in lignes %}<tr><td>{{ l.entrepot__code }} — {{ l.entrepot__libelle }}</td><td>{{ l.article__code }}</td><td>{{ l.article__designation }}</td><td class="num">{{ l.q|num }}</td><td>{{ l.article__unite }}</td><td class="num">{{ l.cmup|num }}</td><td class="num">{{ l.v|num }}</td></tr>
 {% empty %}<tr><td colspan="7" class="vide">Aucun article en stock.</td></tr>{% endfor %}</table></div>

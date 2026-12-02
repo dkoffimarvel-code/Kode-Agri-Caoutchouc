@@ -328,6 +328,11 @@ def nombre(v):
     return texte[:-3] if texte.endswith(',00') else texte
 
 
+def nombre_exact(v):
+    """Un poids, un taux : sans zéros inutiles ni arrondi, milliers séparés comme nombre() — 1 000,5 ; 0,0335."""
+    return f'{Decimal(v).normalize():,f}'.replace(',', ' ').replace('.', ',')
+
+
 def formater(v):
     if v is None or v == '':
         return '—'

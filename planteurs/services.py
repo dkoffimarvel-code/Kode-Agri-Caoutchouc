@@ -10,8 +10,8 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from core import fne
-from core.models import (ZERO, Article, ErreurMetier, Parcelle, Tiers, Usine, comptabiliser, compte_regle, compte_tresorerie,
-                         entrepot, journaliser, lettrer, mode_inventaire, mouvement_tresorerie,
+from core.models import (ZERO, Article, ErreurMetier, Parcelle, Tiers, Usine, arrondi, comptabiliser, compte_regle,
+                         compte_tresorerie, entrepot, journaliser, lettrer, mode_inventaire, mouvement_tresorerie,
                          mouvement)
 from .models import (Avance, CommandeAchatFDT, FactureAchatFDT, LignePrime, LigneRetenue, LotFDT, NatureRetenue,
                      OrdrePaiement, PrixApromac, ReceptionFDT, RecuperationAvance, TicketPesee, TypePrime)
@@ -147,7 +147,7 @@ def valider_ticket(ticket, user=None, data=None):
         raise ErreurMetier('Le ticket doit être contrôlé avant validation.')
     prix = prix_apromac(ticket.date, ticket.lieu_livraison)
     CommandeAchatFDT.objects.create(ticket=ticket, tiers=ticket.tiers, date=ticket.date, poids=ticket.poids_net,
-                                    prix_unitaire=prix, montant=(ticket.poids_net * prix).quantize(Decimal('1')))
+                                    prix_unitaire=prix, montant=arrondi(ticket.poids_net * prix))
     ticket.statut = 'VALIDE'
     ticket.save()
     journaliser(user, ticket, 'Validation', 'Commande d\'achat générée')
@@ -211,7 +211,7 @@ def _primes(tiers, commandes, mois, periode_fin):
         if tp.forme == 'KG':
             base = sum((c.poids for c in commandes if tp.concerne(tiers, c.date)), ZERO)
             if base:
-                lignes.append((tp, base, (base * tp.montant_kg).quantize(Decimal('1'))))
+                lignes.append((tp, base, arrondi(base * tp.montant_kg)))
         elif periode_fin == _fin_de_mois(mois) and tp.concerne(tiers, periode_fin):
             if LignePrime.objects.filter(type=tp, mois=mois, facture__tiers=tiers).exists():
                 continue
@@ -219,7 +219,7 @@ def _primes(tiers, commandes, mois, periode_fin):
                 .aggregate(t=Sum('poids'))['t'] or ZERO
             if cumul and cumul >= tp.seuil_kg:
                 montant = tp.montant_forfait + cumul * tp.montant_kg
-                lignes.append((tp, cumul, montant.quantize(Decimal('1'))))
+                lignes.append((tp, cumul, arrondi(montant)))
     return lignes
 
 
@@ -275,7 +275,7 @@ def generer_receptions_factures(debut, fin, date_compta, user=None):
             poids_total = sum((c.poids for c in cmds), ZERO)
             reste = primes
             for i, c in enumerate(cmds):
-                part = reste if i == len(cmds) - 1 else (primes * c.poids / poids_total).quantize(Decimal('1'))
+                part = reste if i == len(cmds) - 1 else arrondi(primes * c.poids / poids_total)
                 reste -= part
                 mouvement(date_compta, 'FDT', entrepot('FDT', c.ticket.lot.usine), 0, part, f.numero,
                           f'Primes ventilées — {tiers.nom}', lot=c.ticket.lot)
@@ -285,7 +285,7 @@ def generer_receptions_factures(debut, fin, date_compta, user=None):
         for n in NatureRetenue.objects.filter(active=True):
             if n.cooperatives_seulement and tiers.type != 'COOPERATIVE':
                 continue
-            m = (livraisons * n.taux / 100 + n.forfait).quantize(Decimal('1'))
+            m = arrondi(livraisons * n.taux / 100 + n.forfait)
             if m:
                 LigneRetenue.objects.create(facture=f, nature=n, montant=m)
                 retenues += m

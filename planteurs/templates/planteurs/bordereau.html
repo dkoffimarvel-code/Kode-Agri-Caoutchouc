@@ -4,6 +4,6 @@
 <p>Mode de règlement : <b>{{ o.get_mode_display }}</b> — décomptes du {{ o.periode_debut|date:'d/m/Y' }} au {{ o.periode_fin|date:'d/m/Y' }} — statut : {{ o.get_statut_display }}</p>
 <table><thead><tr><th>Bénéficiaire</th><th>Banque</th><th>RIB / IBAN / mobile</th><th>Décompte</th><th class="num">Montant</th></tr></thead>
 {% for f in factures %}<tr><td>{{ f.tiers.nom }} ({{ f.tiers.code }})</td><td>{{ f.tiers.banque }}</td><td>{{ f.tiers.rib|default:f.tiers.numero_mobile }}</td><td>{{ f.numero }}</td><td class="num">{{ f.net_a_payer|num }}</td></tr>{% endfor %}
-<tfoot><tr><td colspan="4">Total de l'ordre — {{ o.nb_beneficiaires }} bénéficiaire(s)</td><td class="num">{{ o.total|num }} FCFA</td></tr></tfoot></table>
+<tfoot><tr><td colspan="4">Total de l'ordre — {{ o.nb_beneficiaires }} bénéficiaire(s)</td><td class="num">{{ o.total|num }} {{ devise_societe.symbole }}</td></tr></tfoot></table>
 <div class="signatures"><span>Établi par</span><span>Validé par</span></div>
 {% endblock %}

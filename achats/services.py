@@ -5,9 +5,9 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 
-from core.models import (ZERO, Article, CentreCout, EcritureAnalytique, ErreurMetier, PieceJointe, comptabiliser,
-                         corriger_imputation, deverser, journaliser, mode_inventaire, mouvement, param, param_texte,
-                         periode_ouverte, stock)
+from core.models import (ZERO, Article, CentreCout, EcritureAnalytique, ErreurMetier, PieceJointe, code_devise_societe,
+                         comptabiliser, corriger_imputation, deverser, en_devise_societe, journaliser, mode_inventaire,
+                         montant_affiche, mouvement, param, param_texte, periode_ouverte, stock)
 from .models import (GENERIQUE, CommandeAchat, DemandeAchat, DossierImport, LigneCommande, LigneInventaire, LigneOffre,
                      LigneReception, Offre, Reception, est_generique)
 from .signals import commande_creee, commande_validee, demande_approuvee, reception_validee
@@ -48,7 +48,7 @@ def approuver_demande(da, user=None, data=None):
     f = da.fournisseur
     if f is not None and not est_generique(f) and not da.offres.filter(fournisseur=f).exists():
         offre = Offre.objects.create(demande=da, fournisseur=f, date=timezone.localdate(),
-                                     devise=f.devise if f.etranger and f.devise else 'XOF')
+                                     devise=f.devise if f.etranger and f.devise else code_devise_societe())
         preparer_offre(offre)
         return f'Demande approuvée : l\'offre de {f.nom} est préparée, complétez ses prix.'
     return 'Demande approuvée : saisissez les offres des fournisseurs consultés.'
@@ -69,7 +69,8 @@ def preparer_offre(offre):
 
 
 def comparatif(da):
-    """Tableau comparatif : pour chaque ligne demandée, le prix en FCFA de chaque offre et la mieux-disante."""
+    """Tableau comparatif : pour chaque ligne demandée, le prix de chaque offre converti dans la devise de la société,
+    et la mieux-disante."""
     offres = list(da.offres.select_related('fournisseur'))
     prix = {(lo.offre_id, lo.ligne_id): lo for o in offres for lo in o.lignes.all()}
     lignes = []
@@ -77,7 +78,7 @@ def comparatif(da):
         cellules = []
         for o in offres:
             lo = prix.get((o.id, l.id))
-            cellules.append((lo.montant() * o.taux_change).quantize(Decimal('1')) if lo and lo.prix_unitaire else None)
+            cellules.append(en_devise_societe(lo.montant(), o.taux_change) if lo and lo.prix_unitaire else None)
         valides = [c for c in cellules if c is not None]
         lignes.append({'ligne': l, 'cellules': [(c, c is not None and c == min(valides)) for c in cellules]})
     totaux = [o.total_fcfa() if o.complete() else None for o in offres]
@@ -174,8 +175,8 @@ def valider_commande(cmd, user=None, data=None):
             raise ErreurMetier('Un investissement ne se commande pas sur un article géré en stock.')
         depassement = bon.engage() + cmd.total_fcfa() - bon.dotation
         if depassement > 0 and param_texte('CAPEX_DEPASSEMENT').upper() != 'ALERTER':
-            raise ErreurMetier(f'Cette commande dépasse de {depassement:.0f} FCFA le disponible du bon {bon.numero} '
-                               f'(dotation {bon.dotation:.0f}, déjà engagé {bon.engage():.0f}).')
+            raise ErreurMetier(f'Cette commande dépasse de {montant_affiche(depassement)} le disponible du bon {bon.numero} '
+                               f'(dotation {montant_affiche(bon.dotation)}, déjà engagé {montant_affiche(bon.engage())}).')
     biens = [(l, l.quantite) for l in lignes if l.article.type_achat != 'SERVICE']
     travaux = [(l, l.quantite) for l in lignes if l.article.type_achat == 'SERVICE']
     crees = []

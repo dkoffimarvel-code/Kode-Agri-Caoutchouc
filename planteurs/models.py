@@ -5,15 +5,15 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Sum
 
-from core.models import ZERO, CertifiableFNE, Document, Tiers, Usine, stock
+from core.models import ZERO, CertifiableFNE, Document, Tiers, Usine, arrondi, stock
 
 APPORTEURS = {'type__in': Tiers.APPORTEURS}
 
 
 class PrixApromac(models.Model):
     mois = models.DateField('Mois (1er jour)', unique=True)
-    prix_usine = models.DecimalField('Prix usine (FCFA/kg)', max_digits=10, decimal_places=2)
-    prix_bord_champ = models.DecimalField('Prix bord champ (FCFA/kg)', max_digits=10, decimal_places=2)
+    prix_usine = models.DecimalField('Prix usine (par kg)', max_digits=10, decimal_places=2)
+    prix_bord_champ = models.DecimalField('Prix bord champ (par kg)', max_digits=10, decimal_places=2)
 
     class Meta:
         verbose_name = 'Prix Apromac mensuel'
@@ -81,7 +81,7 @@ class Avance(Document):
         m = {'TOTAL': base, 'TAUX': base * t.taux / 100, 'ECHEANCIER': t.montant_echeance}[t.mode_recuperation]
         if t.plafond is not None:
             m = min(m, t.plafond)
-        return max(min(m, self.solde()), ZERO).quantize(Decimal('1'))
+        return arrondi(max(min(m, self.solde()), ZERO))
 
 
 class TypePrime(models.Model):
@@ -275,7 +275,7 @@ class CommandeAchatFDT(Document):
     tiers = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='commandes_fdt', verbose_name='Fournisseur')
     date = models.DateField('Date')
     poids = models.DecimalField('Poids humide (kg)', max_digits=12, decimal_places=2)
-    prix_unitaire = models.DecimalField('Prix Apromac (FCFA/kg)', max_digits=10, decimal_places=2)
+    prix_unitaire = models.DecimalField('Prix Apromac (par kg)', max_digits=10, decimal_places=2)
     montant = models.DecimalField('Montant', max_digits=16, decimal_places=2)
     facture = models.ForeignKey(FactureAchatFDT, null=True, blank=True, on_delete=models.PROTECT,
                                 related_name='commandes', verbose_name='Facture')

@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% load kode %}{% block titre %}Encours apporteurs{% endblock %}
 {% block contenu %}
 <h1>Encours planteurs et coopératives</h1><p class="sous-titre">Avances non soldées, balance âgée et exposition (encours rapporté aux livraisons des 90 derniers jours).</p>
-<div class="kpis"><div class="kpi"><div class="v">{{ total|num }}</div><div class="l">Encours total (FCFA)</div></div>
+<div class="kpis"><div class="kpi"><div class="v">{{ total|num }}</div><div class="l">Encours total ({{ devise_societe.symbole }})</div></div>
 <div class="kpi"><div class="v">{{ non_couvert|num }}</div><div class="l">Non couvert — sans livraison depuis 30 jours</div></div></div>
 <div class="tableau"><table><thead><tr><th>Apporteur</th><th>Dernière livraison</th><th class="num">0–30 j</th><th class="num">31–60 j</th><th class="num">61–90 j</th><th class="num">+ 90 j</th><th class="num">Encours</th><th class="num">Livré 90 j</th><th class="num">Exposition</th><th></th></tr></thead>
 {% for l in lignes %}<tr><td>{% lien l.tiers %}</td><td>{{ l.derniere|date:'d/m/Y'|default:'jamais' }}</td>{% for t in l.tranches %}<td class="num">{{ t|num }}</td>{% endfor %}

@@ -5,8 +5,9 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 
-from core.models import (Article, ErreurMetier, comptabiliser, date_saisie, entrepot, journaliser, mouvement, param,
-                         stock)
+from core.crud import nombre_exact
+from core.models import (Article, ErreurMetier, arrondi, comptabiliser, date_saisie, devise_societe, en_devise_societe,
+                         entrepot, journaliser, montant_affiche, mouvement, param, stock)
 from production.models import EUDR_COLIS, Colis
 from production.services import _deplacer, sortir_colis
 from .frais import Frais, commander_frais, resume
@@ -154,7 +155,7 @@ def cloturer_voyage(voyage, user=None, data=None):
 
 def _charge(type_, d, tiers, libelle, montant, sous_contrat=None, voyage=None, declaration=''):
     """Réception de frais générée aux taux des paramètres généraux : ne sert plus qu'au DUS et à la parafiscalité."""
-    montant = Decimal(montant).quantize(Decimal('1'))
+    montant = arrondi(montant)
     if montant <= 0:
         return None
     ch = ChargeLogistique.objects.create(type=type_, date=d, tiers=tiers, libelle=libelle[:200], montant=montant,
@@ -348,24 +349,27 @@ def generer_dus(sc, user=None, data=None):
     droits = taux / 100 * caf.prix * sc.poids_declare
     ts, agios, gestion = param('TS_DOUANE'), droits * param('TAUX_AGIOS_TRESOR') / 100, droits * param('TAUX_GESTION_CREDIT') / 100
     ch = _charge('DUS', d, sc.transitaire,
-                 f'Déclaration {sc.numero_declaration} : droits {droits:.0f} ({taux} % × {caf.prix:.0f} FCFA/kg × '
-                 f'{sc.poids_declare:.0f} kg) + TS douane {ts:.0f} + agios trésor {agios:.0f} + gestion crédit {gestion:.0f}',
+                 f'Déclaration {sc.numero_declaration} : droits {montant_affiche(droits)} ({nombre_exact(taux)} % × '
+                 f'{montant_affiche(caf.prix)}/kg × {nombre_exact(sc.poids_declare)} kg) + TS douane {montant_affiche(ts)} + '
+                 f'agios trésor {montant_affiche(agios)} + gestion crédit {montant_affiche(gestion)}',
                  droits + ts + agios + gestion, sc, declaration=sc.numero_declaration)
     if ch is None:
         raise ErreurMetier('Montant nul : vérifiez les taux des paramètres généraux.')
-    return f'DUS généré : réception {ch.numero} de {ch.montant:.0f} FCFA au compte de {sc.transitaire}.'
+    return f'DUS généré : réception {ch.numero} de {montant_affiche(ch.montant)} au compte de {sc.transitaire}.'
 
 
 @transaction.atomic
 def generer_parafiscalite(sc, user=None, data=None):
-    """Parafiscalité : PARAFISCALITE_KG FCFA par kg déclaré à l'export, au compte du transitaire."""
+    """Parafiscalité : PARAFISCALITE_KG (dans la devise de la société) par kg déclaré à l'export, au compte du
+    transitaire."""
     _declaration(sc, 'PARAFISCALITE')
     taux = param('PARAFISCALITE_KG')
-    ch = _charge('PARAFISCALITE', sc.date_declaration, sc.transitaire, f'{sc.poids_declare:.0f} kg déclarés × {taux} FCFA',
+    ch = _charge('PARAFISCALITE', sc.date_declaration, sc.transitaire,
+                 f'{nombre_exact(sc.poids_declare)} kg déclarés × {nombre_exact(taux)} {devise_societe().symbole}',
                  sc.poids_declare * taux, sc, declaration=sc.numero_declaration)
     if ch is None:
         raise ErreurMetier('Montant nul : vérifiez les taux des paramètres généraux.')
-    return f'Parafiscalité générée : réception {ch.numero} de {ch.montant:.0f} FCFA au compte de {sc.transitaire}.'
+    return f'Parafiscalité générée : réception {ch.numero} de {montant_affiche(ch.montant)} au compte de {sc.transitaire}.'
 
 
 @transaction.atomic
@@ -441,7 +445,7 @@ def facturer_sous_contrat(sc, user=None, data=None):
     d = _date(data)
     f = FactureVente(sous_contrat=sc, client=sc.client(), date=d, poids=poids, devise=sc.devise(),
                      montant_devise=montant, taux_change=sc.taux_change,
-                     montant_fcfa=(montant * sc.taux_change).quantize(Decimal('1')),
+                     montant_fcfa=en_devise_societe(montant, sc.taux_change),
                      echeance=d + timedelta(days=int(param('DELAI_PAIEMENT'))))
     from core import fne
     fne.a_certifier(f)                  # facture normalisée électronique (B2F)
