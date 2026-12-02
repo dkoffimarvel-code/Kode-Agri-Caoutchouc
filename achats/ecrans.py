@@ -1,10 +1,12 @@
 """Écrans du module 2."""
+from decimal import Decimal
+
 from django.urls import reverse
 
-from core.approbations import actions_circuit, autorise_circuit, etat_circuit
-from core.crud import Action, Choix, Lignes, Ressource, enregistrer, page
-from core.ecrans import ACHATS, ADMIN, COMPTA, DG, MAGASIN
-from core.models import CentreCout, Entrepot, Tiers
+from core.approbations import actions_circuit, autorise_circuit, etat_circuit, roles_approbateurs
+from core.crud import Action, Choix, Lignes, Ressource, a_role, enregistrer, page
+from core.ecrans import ACHATS, ADMIN, CDG, COMPTA, DG, MAGASIN
+from core.models import ZERO, CentreCout, Entrepot, Tiers
 from . import avenants
 from . import services as s
 from .models import (AvenantCommande, CommandeAchat, DemandeAchat, DossierImport, Inventaire, Offre, Reception,
@@ -66,7 +68,7 @@ class Demandes(Ressource):
 
     def formulaire(self, form, request, obj):
         form.fields['entrepot'].queryset = Entrepot.objects.filter(type='MAGASIN')
-        form.fields['fournisseur'].queryset = Tiers.objects.filter(type='FRAIS_GENERAUX', actif=True)
+        form.fields['fournisseur'].queryset = form.fields['fournisseur'].queryset.filter(type='FRAIS_GENERAUX', actif=True)
 
     def apres_enregistrement(self, obj, request):
         if not obj.demandeur_id:
@@ -183,7 +185,11 @@ class Avenants(Ressource):
     gabarit = '_circuit.html'
     creation = False
     roles = ACHETEURS
-    lecteurs = None                   # l'approbateur peut avoir tout rôle : la fiche se consulte librement
+    lecteurs = [COMPTA, MAGASIN, CDG]
+
+    def peut_voir(self, user):
+        """Comme les commandes, plus les rôles qui décident des avenants (circuits ou demandes en attente)."""
+        return super().peut_voir(user) or a_role(user, list(roles_approbateurs(AvenantCommande)))
 
     def modifiable(self, obj):
         return obj.statut in ('BROUILLON', 'REFUSEE')
@@ -192,8 +198,10 @@ class Avenants(Ressource):
         return autorise_circuit(action, obj, user)
 
     def formulaire_ligne(self, lignes, form, request, obj):
-        if form.instance.ligne_id and 'article' in form.fields:
-            form.fields['article'].disabled = True          # une ligne de la commande garde son article
+        if form.instance.ligne_id:                      # une ligne de la commande garde son article et son centre de coûts
+            for champ in ('article', 'centre_cout'):
+                if champ in form.fields:
+                    form.fields[champ].disabled = True
 
     def contexte(self, obj, request):
         return {'demande': obj, 'circuit': etat_circuit(obj), 'decisions': obj.decisions()}
@@ -274,7 +282,11 @@ class Dossiers(Ressource):
         return obj.statut == 'EN_COURS'
 
     def contexte(self, obj, request):
-        return {'ventilation': obj.ventilation()}
+        ventilation = obj.ventilation()
+        ventiles, total = sum((f for _, _, f, _ in ventilation), ZERO), obj.total_frais()
+        return {'ventilation': ventilation, 'frais_ventiles': ventiles,
+                'cout_complet': sum((c for *_, c in ventilation), ZERO),
+                'part_ventilee': (ventiles / total * 100).quantize(Decimal('0.01')) if total else Decimal(100)}
 
 
 class _Mouvement(Ressource):

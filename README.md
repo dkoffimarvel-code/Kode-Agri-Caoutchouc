@@ -289,19 +289,28 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   ni commande, ni facture.
 - **Avenants et annulation des commandes** : une commande validée ne se défait que par une demande approuvée.
   - *Avenant* : nouvelles quantités, nouveaux prix, lignes nouvelles ; *annulation du reste* : chaque ligne ramenée à
-    la quantité déjà reçue (depuis la commande, ou « Demander l'annulation du reliquat » depuis une réception en
-    attente, qui remplace l'ancien « Abandonner ce reliquat »).
+    la quantité reçue au moment de l'approbation, une livraison validée entre-temps restant acquise (depuis la
+    commande, ou « Demander l'annulation du reliquat » depuis une réception en attente, qui remplace l'ancien
+    « Abandonner ce reliquat »).
   - La demande suit le circuit d'approbation de son type (Paramétrage → Circuits d'approbation : une étape par rôle, la
-    Direction seule par défaut), figé à la soumission. Rien ne change avant la dernière approbation ; le demandeur
-    n'approuve jamais sa demande, une même personne n'approuve qu'une étape, l'administration peut se substituer à tout
-    rôle. La tâche « Demandes à approuver » prévient chaque approbateur.
+    Direction seule par défaut), figé à la soumission. Rien ne change avant la dernière approbation ; ni le demandeur
+    ni l'auteur de la soumission ne décident de la demande, une même personne n'approuve qu'une étape,
+    l'administration peut se substituer à tout rôle. La tâche « Demandes à approuver » prévient chaque approbateur, y
+    compris d'un rôle retiré des circuits depuis la soumission. Une décision prise sur une page périmée est refusée.
+  - Tant que rien n'est approuvé, l'acheteur peut abandonner la demande : elle reste consultable et ne bloque plus la
+    commande. Un avenant se reprend en brouillon pour être corrigé ; une annulation, qui n'a rien à corriger, non.
+  - Les avenants se consultent par les achats, la comptabilité, le magasin, le contrôle de gestion, la Direction et
+    les rôles de leurs circuits. Une ligne de la commande garde son article et son centre de coûts.
   - Ce qui est reçu reste acquis : une quantité ne descend pas sous le reçu, le prix d'une ligne en partie reçue ne
-    change plus ; les réceptions en attente sont ajustées. Une commande annulée sans aucune réception passe « Annulée »
-    (elle sort de l'engagement d'un bon CAPEX), sinon « Soldée ».
+    change plus ; les réceptions en attente sont ajustées, sans jamais augmenter une quantité reçue déjà portée. Une
+    commande annulée sans aucune réception passe « Annulée » (elle sort de l'engagement d'un bon CAPEX), sinon
+    « Soldée ». Sur une commande d'investissement, l'avenant qui augmente l'engagement est contrôlé sur la commande
+    entière (lignes reprises ou non) ; une réduction passe toujours.
   - Le bon de commande s'imprime avec l'en-tête de l'entreprise et cite ses avenants appliqués.
   - Les commandes nées de la maintenance ou du parc se gèrent depuis leur module. Sur une commande d'import dont le
     dossier est validé, seule l'annulation du reste est possible ; les frais d'approche ventilés sur la partie annulée
-    ne sont pas reventilés : l'écart sur la facture du transitaire passe par le contrôle de facture.
+    ne sont pas reventilés : le dossier affiche la part réellement ventilée, et l'écart sur la facture du transitaire
+    passe par le contrôle de facture.
 - **Import** : la réception d'une commande étrangère est bloquée tant que son dossier d'import n'est pas validé,
   puisque c'est lui qui fixe le coût complet d'entrée en stock.
 - **Mode d'inventaire** : paramètre général `MODE_INVENTAIRE` (PERMANENT ou INTERMITTENT) ; il ne concerne que les

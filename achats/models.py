@@ -303,6 +303,7 @@ class AvenantCommande(Document, DemandeApprouvable):
     """Modification ou annulation du reste d'une commande validée, exécutée seulement à la dernière approbation."""
     SOUCHE = 'AVC'
     NATURES = [('MODIFICATION', 'Modification de la commande'), ('ANNULATION', 'Annulation du reste à recevoir')]
+    CIRCUITS = ('AVENANT_COMMANDE', 'ANNULATION_COMMANDE')
     commande = models.ForeignKey(CommandeAchat, on_delete=models.PROTECT, related_name='avenants', editable=False,
                                  verbose_name='Commande')
     nature = models.CharField('Nature', max_length=12, choices=NATURES, editable=False)
@@ -315,6 +316,9 @@ class AvenantCommande(Document, DemandeApprouvable):
 
     def type_circuit(self):
         return 'AVENANT_COMMANDE' if self.nature == 'MODIFICATION' else 'ANNULATION_COMMANDE'
+
+    def peut_etre_reprise(self):
+        return self.nature == 'MODIFICATION'          # une annulation n'a rien à corriger : elle s'abandonne
 
     def controler(self):
         from .avenants import controler_avenant
@@ -410,8 +414,14 @@ class DossierImport(Document):
     cout_complet.short_description = 'Coût complet (FCFA)'
 
     def ventilation(self):
-        """Répartition des frais d'approche : [(ligne, coefficient, frais ventilés, coût complet)], total = 100 %."""
+        """Répartition des frais d'approche : [(ligne, coefficient, frais ventilés, coût complet)], total = 100 %.
+        Le dossier validé montre les frais portés par ses lignes : après l'annulation d'une partie, la part des quantités
+        annulées n'est pas reventilée sur le reste."""
         lignes = list(self.commande.lignes.select_related('article', 'commande'))
+        if self.statut != 'EN_COURS':
+            frais = self.total_frais()
+            return [(l, (l.frais_ventiles / frais * 100).quantize(CENT) if frais else None, l.frais_ventiles,
+                     l.valeur_fcfa() + l.frais_ventiles) for l in lignes]
         base = {'VALEUR': lambda l: l.valeur_fcfa(), 'QUANTITE': lambda l: l.quantite,
                 'POIDS': lambda l: l.quantite * (l.article.poids_unitaire or ZERO)}[self.cle]
         bases = [base(l) for l in lignes]

@@ -1657,9 +1657,12 @@ class DemandeApprouvable(models.Model):
     `controler()`, repris à la soumission puis juste avant l'exécution. Les services sont dans `core.approbations`.
     """
     STATUTS = [('BROUILLON', 'Brouillon'), ('SOUMISE', 'En attente d\'approbation'), ('APPROUVEE', 'Approuvée — exécutée'),
-               ('REFUSEE', 'Refusée')]
+               ('REFUSEE', 'Refusée'), ('ABANDONNEE', 'Abandonnée')]
     demandeur = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+',
                                   editable=False, verbose_name='Demandeur')
+    soumis_par = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+',
+                                   editable=False, verbose_name='Soumise par',
+                                   help_text='Auteur de la dernière soumission : il ne décide pas de la demande.')
     motif = models.TextField('Motif de la demande')
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
     etape = models.PositiveSmallIntegerField('Étape en cours', default=0, editable=False)
@@ -1680,6 +1683,15 @@ class DemandeApprouvable(models.Model):
 
     def executer(self, user):
         raise NotImplementedError
+
+    def peut_etre_reprise(self):
+        """Vrai si la demande soumise peut revenir en brouillon pour être corrigée ; sinon, elle s'abandonne."""
+        return True
+
+    def verrouiller(self):
+        """Réserve la demande dans l'état où elle a été lue (statut et étape) : faux si une autre décision l'a changée
+        entre-temps. Dans une transaction, la ligne reste réservée jusqu'à la fin, même sous SQLite."""
+        return type(self).objects.filter(pk=self.pk, statut=self.statut, etape=self.etape).update(etape=self.etape) == 1
 
     def roles(self):
         return [r for r in self.roles_circuit.split('|') if r]

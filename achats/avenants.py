@@ -102,11 +102,22 @@ def demander_annulation_reliquat(rec, user=None, data=None):
     return demander_annulation(rec.commande, user, data, motif_defaut=f'Reliquat de {rec.numero} non livré')
 
 
+def _ramener_au_recu(a):
+    """L'annulation du reste ramène chaque ligne à ce qui est reçu quand elle est contrôlée : une livraison validée entre
+    la demande et son approbation reste acquise, et l'approbation ne bute pas sur elle."""
+    for la in a.lignes.select_related('ligne'):
+        if la.ligne_id is not None and la.quantite != la.ligne.quantite_recue():
+            la.quantite = la.ligne.quantite_recue()
+            la.save(update_fields=['quantite'])
+
+
 def controler_avenant(a):
     """Contrôles de l'avenant, à sa soumission puis juste avant son exécution."""
     cmd = a.commande
     _controler_commande(cmd, a.nature)
     _exiger_seul(cmd, sauf=a)
+    if a.nature == 'ANNULATION':
+        _ramener_au_recu(a)
     lignes = list(a.lignes.select_related('ligne', 'article'))
     change = False
     for la in lignes:
@@ -129,15 +140,23 @@ def controler_avenant(a):
     if bon:                          # l'avenant change l'engagement de la commande sur le bon à budgétiser (§ 9.2.3)
         if any(la.ligne_id is None and la.article.stockable for la in lignes):
             raise ErreurMetier('Un investissement ne se commande pas sur un article géré en stock.')
-        nouveau = (sum((la.quantite * la.prix_unitaire for la in lignes), ZERO) * cmd.taux_change).quantize(Decimal('1'))
-        depassement = bon.engage() - cmd.total_fcfa() + nouveau - bon.dotation
-        if depassement > 0 and param_texte('CAPEX_DEPASSEMENT').upper() != 'ALERTER':
+        # Une ligne de la commande que l'avenant ne reprend pas (retirée de l'avenant) reste inchangée.
+        par_ligne = {la.ligne_id: la for la in lignes if la.ligne_id}
+        actuelles = list(cmd.lignes.all())
+        avant = sum((l.quantite * l.prix_unitaire for l in actuelles), ZERO)
+        apres = sum(((par_ligne[l.pk] if l.pk in par_ligne else l).quantite
+                     * (par_ligne[l.pk] if l.pk in par_ligne else l).prix_unitaire for l in actuelles), ZERO)
+        apres += sum((la.quantite * la.prix_unitaire for la in lignes if la.ligne_id is None), ZERO)
+        hausse = ((apres - avant) * cmd.taux_change).quantize(Decimal('1'))
+        depassement = bon.engage() + hausse - bon.dotation
+        if hausse > 0 and depassement > 0 and param_texte('CAPEX_DEPASSEMENT').upper() != 'ALERTER':
             raise ErreurMetier(f'Cet avenant dépasse de {depassement:.0f} FCFA le disponible du bon {bon.numero} '
                                f'(dotation {bon.dotation:.0f}, déjà engagé {bon.engage():.0f}).')
 
 
 def _ajuster_receptions(cmd):
-    """Les réceptions en attente attendent ce qui reste à recevoir de chaque ligne, ni plus ni moins."""
+    """Les réceptions en attente attendent ce qui reste à recevoir de chaque ligne, ni plus ni moins. La quantité reçue
+    déjà portée sur une réception en attente n'est jamais augmentée : elle a pu être comptée par le magasinier."""
     en_attente = list(cmd.receptions.filter(statut='A_RECEVOIR').prefetch_related('lignes'))
     for l in cmd.lignes.select_related('article'):
         attendu = l.reste()
@@ -150,9 +169,8 @@ def _ajuster_receptions(cmd):
             lr = pendantes[0]
             for autre in pendantes[1:]:
                 autre.delete()
-            pre_remplie = lr.quantite_recue == lr.quantite_attendue      # quantité reçue jamais retouchée
             lr.quantite_attendue = attendu
-            lr.quantite_recue = attendu if pre_remplie else min(lr.quantite_recue, attendu)
+            lr.quantite_recue = min(lr.quantite_recue, attendu)
             lr.save()
             continue
         type_ = 'TRAVAUX' if l.article.type_achat == 'SERVICE' else 'ENTREPOT'

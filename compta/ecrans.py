@@ -58,6 +58,12 @@ class Factures(_Compta):
     def modifiable(self, obj):
         return obj.statut == 'BROUILLON'
 
+    def formulaire(self, form, request, obj):
+        from achats.models import fournisseur_generique
+        if 'fournisseur' in form.fields:               # le générique des demandes d'achat ne reçoit pas de facture (M2-3)
+            form.fields['fournisseur'].queryset = form.fields['fournisseur'].queryset.exclude(
+                pk=getattr(fournisseur_generique(), 'pk', None))
+
     def autorise(self, action, obj, user):
         """RG-10.3 — l'écart d'une facture de maintenance ne s'accepte qu'au responsable maintenance, depuis son suivi."""
         if action.code == 'accepter':                 # RG-11.3 : celui d'une facture du parc, à l'acheteur, depuis son suivi

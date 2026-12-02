@@ -33,6 +33,7 @@ class Fausse:
     roles = DemandeApprouvable.roles
     role_attendu = DemandeApprouvable.role_attendu
     decisions = DemandeApprouvable.decisions
+    peut_etre_reprise = DemandeApprouvable.peut_etre_reprise
 
     def __init__(self, demandeur, circuit='AVENANT_COMMANDE'):
         self.pk = next(NUMEROS)
@@ -41,6 +42,10 @@ class Fausse:
         self.date_soumission = self.date_decision = None
         self.motif_refus = ''
         self.circuit, self.executee, self.echec = circuit, 0, None
+        self.soumis_par_id, self.perimee = None, False
+
+    def verrouiller(self):
+        return not self.perimee          # périmée : quelqu'un l'a changée depuis qu'elle a été lue
 
     def __str__(self):
         return f'Demande factice {self.pk}'
@@ -198,3 +203,46 @@ class Ecrans(Base):
         self.assertEqual(ap.taches(utilisateur('labo', 'Laboratoire')), [])
         libelles = [t[0] for t in ap.taches(self.dg)]
         self.assertEqual(libelles, ['Demandes à approuver'] if ap.MODELES_DEMANDES else [])
+
+
+class Garanties(Base):
+    """Quatre yeux, abandon, demandes qui ne se reprennent pas et décisions prises sur une page périmée."""
+
+    def test_qui_soumet_ne_decide_pas(self):
+        d = Fausse(self.demandeur)
+        dg2 = utilisateur('dg2', DG)
+        ap.soumettre(d, dg2)                    # soumise par un autre que son demandeur
+        self.assertFalse(ap.peut_decider(d, dg2))
+        self.assertTrue(ap.peut_decider(d, self.dg))
+
+    def test_abandonner_tant_que_rien_n_est_approuve(self):
+        d = Fausse(self.demandeur)
+        ap.abandonner(d, self.demandeur)
+        self.assertEqual(d.statut, 'ABANDONNEE')
+        with self.assertRaisesMessage(ErreurMetier, 'abandonnée'):
+            ap.soumettre(d, self.demandeur)
+        self.deux_etapes()
+        e = Fausse(self.demandeur)
+        ap.soumettre(e, self.demandeur)
+        ap.approuver(e, self.cdg)
+        with self.assertRaisesMessage(ErreurMetier, 'approuvée'):
+            ap.abandonner(e, self.demandeur)
+        self.assertEqual(e.statut, 'SOUMISE')
+
+    def test_une_demande_qui_ne_se_reprend_pas(self):
+        d = Fausse(self.demandeur)
+        d.peut_etre_reprise = lambda: False
+        ap.soumettre(d, self.demandeur)
+        with self.assertRaisesMessage(ErreurMetier, 'ne se reprend pas'):
+            ap.reprendre(d, self.demandeur)
+        self.assertEqual(d.statut, 'SOUMISE')
+
+    def test_une_decision_sur_une_demande_perimee_est_refusee(self):
+        d = Fausse(self.demandeur)
+        ap.soumettre(d, self.demandeur)
+        d.perimee = True
+        for decider, data in ((ap.approuver, None), (ap.refuser, {'motif': 'Non'})):
+            with self.assertRaisesMessage(ErreurMetier, 'rechargez'):
+                decider(d, self.dg, data)
+        self.assertFalse(Approbation.objects.filter(objet_type='tests.fausse', objet_id=d.pk).exists())
+        self.assertEqual((d.statut, d.executee), ('SOUMISE', 0))

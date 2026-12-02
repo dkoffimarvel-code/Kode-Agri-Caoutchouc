@@ -60,6 +60,7 @@ def a_facturer(fournisseur):
 @transaction.atomic
 def creer_facture(fournisseur, reference, d, ligne_ids=(), charge_ids=(), user=None):
     """Prépare la facture à partir des réceptions cochées : quantités reçues et prix commandés sont proposés."""
+    _refuser_generique(fournisseur)
     lignes, charges = a_facturer(fournisseur)
     lignes = [l for l in lignes if str(l['lr'].pk) in set(map(str, ligne_ids))]
     charges = [c for c in charges if str(c.pk) in set(map(str, charge_ids))]
@@ -176,10 +177,17 @@ def _comptabiliser_facture(f):
 
 
 @transaction.atomic
+def _refuser_generique(fournisseur):
+    from achats.models import GENERIQUE, est_generique
+    if est_generique(fournisseur):
+        raise ErreurMetier(f'{GENERIQUE} ne reçoit pas de facture : elle se saisit au nom du fournisseur réel.')
+
+
 def valider_facture(f, user=None, data=None):
     """Rapprochement commande / réception / facture : au-delà de la tolérance, la facture attend un contrôle."""
     if f.statut != 'BROUILLON':
         raise ErreurMetier('Cette facture a déjà été soumise au rapprochement.')
+    _refuser_generique(f.fournisseur)
     lignes = list(f.lignes.all())
     if not lignes:
         raise ErreurMetier('La facture ne comporte aucune ligne.')

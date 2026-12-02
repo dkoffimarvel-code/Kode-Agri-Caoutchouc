@@ -89,3 +89,32 @@ class FournisseurDeDemande(Base):
         call_command('initialiser', verbosity=0)
         self.assertEqual(set(DemandeAchat.objects.values_list('fournisseur', flat=True)), {fournisseur_generique().pk})
         self.assertEqual(Tiers.objects.filter(nom='Fournisseur à désigner (demande d\'achat)').count(), 1)
+
+
+class Cloisonnement(Base):
+    def test_le_fournisseur_generique_ne_recoit_pas_de_facture(self):
+        from compta import services as cs
+        from compta.models import FactureFournisseur, LigneFacture
+        from core.ecrans import COMPTA
+        from core.models import CentreCout, Compte
+        g = fournisseur_generique()
+        self.client.force_login(utilisateur('comptable', COMPTA))
+        self.assertNotContains(self.client.get('/e/factures-fournisseurs/nouveau/'), 'Fournisseur à désigner')
+        f = FactureFournisseur.objects.create(fournisseur=g, reference='X-1', date=timezone.localdate())
+        LigneFacture.objects.create(facture=f, libelle='Divers', compte=Compte.objects.filter(numero__startswith='62').first(),
+                                    centre_cout=CentreCout.objects.first(), quantite=1, prix_unitaire=50000)
+        with self.assertRaisesMessage(ErreurMetier, 'générique'):
+            cs.valider_facture(f)
+        with self.assertRaisesMessage(ErreurMetier, 'générique'):
+            cs.creer_facture(g, 'X-2', timezone.localdate())
+
+    def test_les_fournisseurs_proposes_respectent_le_cloisonnement(self):
+        from core.models import CentreGestion
+        ici = CentreGestion.objects.create(code='ICI', libelle='Ici')
+        ailleurs = CentreGestion.objects.create(code='AILLEURS', libelle='Ailleurs')
+        Tiers.objects.create(type='FRAIS_GENERAUX', nom='Quincaillerie lointaine', centre_gestion=ailleurs)
+        ici.utilisateurs.add(self.acheteur)
+        self.client.force_login(self.acheteur)
+        page = self.client.get('/e/demandes-achat/nouveau/')
+        self.assertContains(page, 'CFAO Équipement')
+        self.assertNotContains(page, 'Quincaillerie lointaine')

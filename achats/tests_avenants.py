@@ -15,8 +15,9 @@ from achats import avenants as av
 from achats import services as s
 from achats.models import AvenantCommande, CommandeAchat, LigneAvenant, LigneCommande, Reception
 from core import approbations as ap
-from core.ecrans import ACHATS, CDG, DG, MAGASIN
-from core.models import Approbation, Article, CircuitApprobation, EtapeCircuit, Entrepot, ErreurMetier, Tiers
+from core.ecrans import ACHATS, ADMIN, CDG, COLLECTE, COMPTA, DG, LABO, MAGASIN
+from core.models import (Approbation, Article, CentreCout, CircuitApprobation, EtapeCircuit, Entrepot, ErreurMetier, Parametre,
+                         Tiers)
 
 
 def utilisateur(nom, *roles):
@@ -84,7 +85,7 @@ class Avenant(Base):
                          [(self.a, 15, 1000), (self.b, 3, 2600), (self.c, 2, 500)])
         attendus = {lr.ligne.article: (lr.quantite_attendue, lr.quantite_recue)
                     for lr in cmd.receptions.get(statut='A_RECEVOIR').lignes.select_related('ligne__article')}
-        self.assertEqual(attendus, {self.a: (15, 15), self.b: (3, 3), self.c: (2, 2)})
+        self.assertEqual(attendus, {self.a: (15, 10), self.b: (3, 3), self.c: (2, 2)})
         self.assertEqual(a.statut, 'APPROUVEE')
 
     def test_une_prestation_ajoutee_recoit_un_bon_de_reception_de_travaux(self):
@@ -291,3 +292,188 @@ class Ecrans(Base):
         cmd.refresh_from_db()
         self.assertEqual(cmd.statut, 'ANNULEE')
         self.assertEqual(ap.taches(self.direction)[0][1], avant - 1)
+
+
+class Relecture(Base):
+    """Défauts relevés par la relecture finale du lot 1 : chaque test reproduit l'un d'eux."""
+
+    def annulation(self, cmd, motif='Rupture'):
+        av.demander_annulation(cmd, self.acheteur, {'motif': motif})
+        return cmd.avenants.get(nature='ANNULATION', statut='SOUMISE')
+
+    def deux_etapes(self):
+        c = CircuitApprobation.objects.get(code='AVENANT_COMMANDE')
+        c.etapes.all().delete()
+        EtapeCircuit.objects.create(circuit=c, rang=1, role=Group.objects.get(name=CDG))
+        EtapeCircuit.objects.create(circuit=c, rang=2, role=Group.objects.get(name=DG))
+
+    def test_l_annulation_du_reste_tient_compte_des_receptions_validees_entre_temps(self):
+        cmd = self.commande()
+        a = self.annulation(cmd)
+        self.recevoir(cmd, {self.a: 6, self.b: 0})          # livraison partielle validée avant l'approbation
+        ap.approuver(a, self.direction)
+        cmd.refresh_from_db()
+        self.assertEqual(cmd.statut, 'SOLDEE')
+        self.assertEqual([(l.article, l.quantite) for l in cmd.lignes.order_by('id')], [(self.a, 6), (self.b, 0)])
+        self.assertEqual(a.lignes.get(article=self.a).quantite, 6)
+        self.assertFalse(cmd.receptions.filter(statut='A_RECEVOIR').exists())
+
+    def test_une_annulation_ne_se_reprend_pas_en_brouillon(self):
+        a = self.annulation(self.commande())
+        with self.assertRaisesMessage(ErreurMetier, 'ne se reprend pas'):
+            ap.reprendre(a, self.acheteur)
+        self.client.force_login(self.acheteur)
+        page = self.client.get(f'/e/avenants-commande/{a.pk}/')
+        self.assertNotContains(page, '/action/reprendre/')
+        self.assertContains(page, '/action/abandonner/')
+
+    def test_une_demande_abandonnee_libere_la_commande(self):
+        cmd = self.commande()
+        a = self.avenant(cmd)                                # préparé puis oublié
+        self.client.force_login(self.acheteur)
+        self.assertEqual(self.client.post(f'/e/avenants-commande/{a.pk}/action/abandonner/').status_code, 302)
+        a.refresh_from_db()
+        self.assertEqual(a.statut, 'ABANDONNEE')
+        b = self.annulation(cmd)                             # la commande accepte une nouvelle demande
+        ap.abandonner(b, self.acheteur)                      # soumise, elle s'abandonne tant que rien n'est approuvé
+        self.assertEqual(AvenantCommande.objects.get(pk=b.pk).statut, 'ABANDONNEE')
+        self.assertContains(self.client.get(f'/e/commandes-achat/{cmd.pk}/'), '/action/annuler/')
+
+    def test_retirer_une_ligne_de_l_avenant_ne_contourne_pas_le_controle_capex(self):
+        from gestion.models import BonCapex
+        bon = BonCapex.objects.get()
+        dispo = bon.disponible()
+        cmd = self.commande([(self.service, 1, (dispo / 2).quantize(D('1'))), (self.service, 1, (dispo / 4).quantize(D('1')))],
+                            bon_capex=bon)
+        a = self.avenant(cmd)
+        premiere, seconde = list(a.lignes.order_by('id'))
+        self.client.force_login(self.acheteur)
+        self.client.post(f'/e/avenants-commande/{a.pk}/lignes/lignes/{premiere.pk}/supprimer/')
+        self.assertFalse(LigneAvenant.objects.filter(pk=premiere.pk).exists())   # la première ligne reste inchangée
+        seconde.prix_unitaire = (dispo * D('0.6')).quantize(D('1'))
+        seconde.save()
+        with self.assertRaisesMessage(ErreurMetier, 'dépasse'):
+            ap.soumettre(a, self.acheteur)
+
+    def test_une_reduction_reste_possible_sur_un_bon_deja_depasse(self):
+        from gestion.models import BonCapex
+        bon = BonCapex.objects.get()
+        Parametre.objects.filter(cle='CAPEX_DEPASSEMENT').update(valeur='ALERTER')
+        self.commande([(self.service, 1, bon.disponible() + 50000)], bon_capex=bon)     # une autre commande dépasse le bon
+        cmd = self.commande([(self.service, 1, 10000)], bon_capex=bon)
+        Parametre.objects.filter(cle='CAPEX_DEPASSEMENT').update(valeur='BLOQUER')
+        ap.approuver(self.annulation(cmd, 'Réduire l\'engagement'), self.direction)
+        cmd.refresh_from_db()
+        self.assertEqual(cmd.statut, 'ANNULEE')
+
+    def test_une_decision_prise_sur_une_page_perimee_est_refusee(self):
+        cmd = self.commande()
+        pk = self.annulation(cmd).pk
+        vu_par_dg, vu_par_admin = AvenantCommande.objects.get(pk=pk), AvenantCommande.objects.get(pk=pk)
+        ap.approuver(vu_par_dg, self.direction)
+        with self.assertRaisesMessage(ErreurMetier, 'rechargez'):
+            ap.refuser(vu_par_admin, utilisateur('adm', ADMIN), {'motif': 'Non'})
+        a = AvenantCommande.objects.get(pk=pk)
+        self.assertEqual(a.statut, 'APPROUVEE')
+        self.assertFalse(a.decisions().filter(decision='REFUSEE').exists())
+
+    def test_une_approbation_perimee_ne_ramene_pas_la_demande_en_arriere(self):
+        self.deux_etapes()
+        cmd = self.commande()
+        a = self.avenant(cmd)
+        self.regler(a, self.a, quantite=12)
+        ap.soumettre(a, self.acheteur)
+        perimee = AvenantCommande.objects.get(pk=a.pk)          # page ouverte à l'étape 1
+        ap.approuver(a, utilisateur('cdg1', CDG))
+        ap.approuver(a, self.direction)
+        with self.assertRaisesMessage(ErreurMetier, 'rechargez'):
+            ap.approuver(perimee, utilisateur('cdg2', CDG))
+        a.refresh_from_db()
+        self.assertEqual(a.statut, 'APPROUVEE')
+        self.assertIsNotNone(a.date_decision)
+
+    def test_qui_soumet_n_approuve_pas(self):
+        cmd = self.commande()
+        a = self.avenant(cmd)                                # préparé par l'acheteuse
+        admin = utilisateur('adm2', ADMIN)
+        self.client.force_login(admin)
+        l = a.lignes.get(article=self.a)
+        self.client.post(f'/e/avenants-commande/{a.pk}/lignes/lignes/{l.pk}/modifier/',
+                         {'quantite': '40', 'prix_unitaire': '1000', 'centre_cout': l.centre_cout_id or ''})
+        self.client.post(f'/e/avenants-commande/{a.pk}/action/soumettre/')
+        a.refresh_from_db()
+        self.assertEqual((a.statut, a.soumis_par), ('SOUMISE', admin))
+        self.assertFalse(ap.peut_decider(a, admin))
+        self.assertEqual(self.client.post(f'/e/avenants-commande/{a.pk}/action/approuver/').status_code, 403)
+        self.assertEqual(cmd.lignes.get(article=self.a).quantite, 10)
+
+    def test_les_avenants_ne_se_lisent_que_par_les_roles_concernes(self):
+        a = self.avenant(self.commande())
+        url = f'/e/avenants-commande/{a.pk}/'
+        for role, statut in ((COLLECTE, 403), (COMPTA, 200), (MAGASIN, 200), (CDG, 200), (DG, 200)):
+            self.client.force_login(utilisateur(f'lecteur {role}', role))
+            self.assertEqual(self.client.get(url).status_code, statut, role)
+        self.client.force_login(utilisateur('laborantin', LABO))
+        self.assertEqual(self.client.get(url).status_code, 403)
+        c = CircuitApprobation.objects.get(code='AVENANT_COMMANDE')
+        etape = EtapeCircuit.objects.create(circuit=c, rang=2, role=Group.objects.get(name=LABO))
+        self.assertEqual(self.client.get(url).status_code, 200)          # approbateur d'un circuit des commandes
+        self.regler(a, self.a, quantite=12)
+        ap.soumettre(a, self.acheteur)
+        etape.delete()
+        self.assertEqual(self.client.get(url).status_code, 200)          # une demande en attente l'attend encore
+
+    def test_un_role_retire_des_circuits_garde_les_demandes_qui_l_attendent(self):
+        self.deux_etapes()
+        a = self.avenant(self.commande())
+        self.regler(a, self.a, quantite=12)
+        ap.soumettre(a, self.acheteur)
+        EtapeCircuit.objects.filter(role__name=CDG).delete()
+        self.assertEqual([(l, n) for l, n, _ in ap.taches(utilisateur('cdg9', CDG))], [('Demandes à approuver', 1)])
+
+    def test_le_centre_de_couts_d_une_ligne_de_la_commande_ne_se_change_pas(self):
+        cmd = self.commande([(self.service, 1, 1000)])
+        a = self.avenant(cmd)
+        l = a.lignes.get()
+        autre = CentreCout.objects.exclude(pk=l.centre_cout_id).first()
+        self.client.force_login(self.acheteur)
+        self.client.post(f'/e/avenants-commande/{a.pk}/lignes/lignes/{l.pk}/modifier/',
+                         {'quantite': '2', 'prix_unitaire': '1000', 'centre_cout': autre.pk})
+        l.refresh_from_db()
+        self.assertEqual((l.quantite, l.centre_cout_id), (2, cmd.lignes.get().centre_cout_id))
+
+    def test_un_avenant_ne_gonfle_jamais_une_quantite_de_reception_en_attente(self):
+        cmd = self.commande()
+        rec = cmd.receptions.get(statut='A_RECEVOIR')       # le magasinier a compté 10 roulements arrivés
+        a = self.avenant(cmd)
+        self.regler(a, self.a, quantite=15)
+        self.regler(a, self.b, quantite=3)
+        ap.soumettre(a, self.acheteur)
+        ap.approuver(a, self.direction)
+        quantites = {lr.ligne.article: (lr.quantite_attendue, lr.quantite_recue) for lr in rec.lignes.select_related('ligne')}
+        self.assertEqual(quantites, {self.a: (15, 10), self.b: (3, 3)})
+
+    def test_le_dossier_d_import_montre_les_frais_reellement_ventiles_apres_une_annulation(self):
+        from achats.models import FraisApproche
+        etranger = Tiers.objects.get(nom='Rubber Machinery Sdn Bhd')
+        imp = CommandeAchat.objects.create(fournisseur=etranger, date=timezone.localdate(), entrepot=self.magasin,
+                                           devise='USD', taux_change=D('605'))
+        LigneCommande.objects.create(commande=imp, article=self.c, quantite=10, prix_unitaire=D('100'))
+        s.soumettre_commande(imp)
+        s.valider_commande(imp, self.direction)
+        d = imp.dossier_import
+        d.transitaire, d.facture_transitaire = Tiers.objects.filter(type='TRANSITAIRE').first(), 'T-1'
+        d.save()
+        FraisApproche.objects.create(dossier=d, nature='TRANSPORT', montant=100000)
+        Parametre.objects.filter(cle='PIECES_IMPORT_OBLIGATOIRES').update(valeur='0')
+        s.valider_dossier(d)
+        lr = imp.receptions.get(statut='A_RECEVOIR').lignes.get()
+        lr.quantite_recue = 4
+        lr.save()
+        s.valider_reception(lr.reception, self.direction)
+        ap.approuver(self.annulation(imp), self.direction)
+        l = imp.lignes.get()
+        self.assertEqual((l.quantite, l.frais_ventiles), (4, 40000))
+        self.assertEqual(d.ventilation()[0][2], 40000)
+        self.client.force_login(self.acheteur)
+        self.assertContains(self.client.get(f'/e/dossiers-import/{d.pk}/'), 'la part des quantités annulées')
