@@ -1327,14 +1327,19 @@ class Command(BaseCommand):
         if not default_storage.exists(recu):
             default_storage.save(recu, ContentFile(_pdf('Justificatif de demonstration - ERP KODE')))
 
-        def note(collaborateur, objet, n, depenses, saisie_par=None, justifiee=True, **champs):
+        def note(collaborateur, objet, n, depenses, saisie_par=None, justifiee=True, par_ligne=False, **champs):
+            """Les reçus se joignent à la note, ou un à chaque dépense (`par_ligne`, § 5.6.2)."""
             note = NoteFrais.objects.create(collaborateur=collaborateur, date=jour(n), objet=objet,
                                             saisie_par=saisie_par or collaborateur.utilisateur, **champs)
             for i, (code, libelle, montant, *devise) in enumerate(depenses, start=1):     # devise : (code, cours)
-                DepenseFrais.objects.create(note=note, date=jour(n), categorie=CategorieFrais.objects.get(code=code),
-                                            libelle=libelle, montant_devise=montant, justificatif=f'Reçu n° {i}' if justifiee else '',
-                                            **(dict(zip(('devise', 'taux_change'), devise[0])) if devise else {}))
-            if justifiee:
+                depense = DepenseFrais.objects.create(
+                    note=note, date=jour(n), categorie=CategorieFrais.objects.get(code=code), libelle=libelle,
+                    montant_devise=montant, justificatif=f'Reçu n° {i}' if justifiee else '',
+                    **(dict(zip(('devise', 'taux_change'), devise[0])) if devise else {}))
+                if justifiee and par_ligne:
+                    PieceJointe.objects.create(objet_type=depense._meta.label, objet_id=depense.pk, fichier=recu,
+                                               libelle=f'Reçu n° {i}', auteur=note.saisie_par)
+            if justifiee and not par_ligne:
                 PieceJointe.objects.create(objet_type=note._meta.label, objet_id=note.pk, fichier=recu,
                                            libelle='Reçus de la note', auteur=note.saisie_par)
             return note
@@ -1351,16 +1356,28 @@ class Command(BaseCommand):
                                                      compte_tresorerie=CompteTresorerie.objects.get(code='MOMO'))
         fs.rattacher_notes(paiement)
         fs.valider_remboursement(paiement, admin)
-        # Comptabilisée, à rembourser : une mission au port, avec la TVA récupérable de l'hôtel, et l'envoi des
-        # documents au client payé en euros, converti au cours du jour (§ 5.6.1).
+        # Comptabilisée, remboursée en partie : une mission au port, un reçu par dépense, avec la TVA récupérable de
+        # l'hôtel, et l'envoi des documents au client payé en euros, converti au cours du jour (§ 5.6.1).
         mission = note(serge, 'Mission au port d\'Abidjan — embarquement', 6,
                        [('HEBERGEMENT', 'Hôtel — une nuit', 59000), ('RESTAURATION', 'Repas', 15000),
                         ('TRANSPORT', 'Taxis port — hôtel', 8000),
                         ('TRANSPORT', 'Envoi express des documents d\'embarquement au client', D('45.73'),
-                         ('EUR', cours_demo('EUR')))], centre_cout=centre('EXPORT'))
+                         ('EUR', cours_demo('EUR')))], par_ligne=True, centre_cout=centre('EXPORT'))
         fs.soumettre(mission, serge.utilisateur)
         fs.approuver(mission, directeur.utilisateur)
         fs.comptabiliser(mission, admin)
+        # Un premier virement paie la note sauf l'envoi express, dont le reste est en préparation (§ 5.6.3).
+        banque = CompteTresorerie.objects.filter(actif=True, devise=code_devise_societe(), mode_defaut='VIREMENT').first()
+        virement = RemboursementFrais.objects.create(collaborateur=serge, date=jour(8), mode='VIREMENT',
+                                                     reference='VIR-SERGE-1', compte_tresorerie=banque)
+        fs.rattacher_notes(virement)
+        ligne = virement.lignes.get()
+        ligne.montant = mission.total() - mission.depenses.get(libelle__startswith='Envoi express').montant
+        ligne.full_clean()
+        ligne.save()
+        fs.valider_remboursement(virement, admin)
+        fs.rattacher_notes(RemboursementFrais.objects.create(collaborateur=serge, date=jour(12), mode='VIREMENT',
+                                                             compte_tresorerie=banque))
         # Approuvée, à comptabiliser : saisie par le service RH pour un chauffeur, sur la charge indirecte du camion.
         plein = note(ibrahim, 'Carburant du camion de collecte VH0001', 9, [('CARBURANT', 'Plein de gasoil', 60000)],
                      saisie_par=rh, centre_cout=centre('VH0001'))

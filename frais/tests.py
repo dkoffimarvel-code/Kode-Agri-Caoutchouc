@@ -753,7 +753,7 @@ class DepensesEnDevises(Base):
 class Ecrans(TestCase):
     """Les écrans du module sur le jeu de démonstration : saisie, approbation, comptabilisation, remboursement, droits.
 
-    Le jeu contient six notes : celle d'Awa remboursée, celle de Serge comptabilisée, celle d'Ibrahim approuvée, une
+    Le jeu contient six notes : celle d'Awa remboursée, celle de Serge remboursée en partie, celle d'Ibrahim approuvée, une
     d'Awa soumise, un brouillon de Fatou et une note refusée de Serge.
     """
     @classmethod
@@ -815,27 +815,35 @@ class Ecrans(TestCase):
         self.client.post(f'/e/notes-frais/{n.pk}/action/comptabiliser/', {'date': ''})
         n.refresh_from_db()
         self.assertEqual((n.statut, n.ecriture.total()), ('COMPTABILISEE', 60000))
-        # Écran 6.4 : deux collaborateurs attendent leur remboursement ; celui de Serge se prépare et se valide.
-        attente = self.client.get('/frais/a-rembourser/').context['attente']
-        self.assertEqual(sorted(a['collaborateur'].nom for a in attente), ['Ibrahim Sanogo', 'Serge Aka'])
-        serge = Tiers.objects.get(nom='Serge Aka')
-        banque = CompteTresorerie.objects.get(code='BQ-XOF')
-        due = self.note('COMPTABILISEE', collaborateur=serge)
-        lien = f'/e/remboursements-frais/nouveau/?collaborateur={serge.pk}'
-        self.assertContains(self.client.get(f'/e/notes-frais/{due.pk}/'), lien)             # de la note à son remboursement
-        prepare = self.client.get(lien).context['form']                  # payé comme il le souhaite : par virement
-        self.assertEqual((prepare.initial['mode'], prepare.initial['compte_tresorerie']), ('VIREMENT', banque.pk))
-        self.client.post('/e/remboursements-frais/nouveau/', {
-            'collaborateur': serge.pk, 'date': f'{timezone.localdate():%Y-%m-%d}', 'compte_tresorerie': banque.pk,
-            'mode': 'VIREMENT', 'reference': 'VIR-SERGE'})
-        r = RemboursementFrais.objects.get(reference='VIR-SERGE')
-        self.assertEqual([l.note.collaborateur for l in r.lignes.all()], [serge])            # ses notes dues sont reprises
-        # Le collaborateur corrigé sur le brouillon, les notes reprises changent avec lui.
-        ibrahim, saisie = Tiers.objects.get(nom='Ibrahim Sanogo'), {
-            'date': f'{timezone.localdate():%Y-%m-%d}', 'compte_tresorerie': banque.pk, 'mode': 'VIREMENT', 'reference': 'VIR-SERGE'}
-        for collaborateur in (ibrahim, serge):
+        # Écran 6.4 : deux collaborateurs attendent leur remboursement ; le reste de Serge est déjà en préparation.
+        serge, ibrahim = Tiers.objects.get(nom='Serge Aka'), Tiers.objects.get(nom='Ibrahim Sanogo')
+        brouillon = RemboursementFrais.objects.get(collaborateur=serge, statut='BROUILLON')
+        page = self.client.get('/frais/a-rembourser/')
+        self.assertEqual(sorted(a['collaborateur'].nom for a in page.context['attente']), ['Ibrahim Sanogo', 'Serge Aka'])
+        self.assertContains(page, f'{brouillon.numero}</a> en préparation')
+        mission = self.note('COMPTABILISEE', collaborateur=serge)
+        self.assertNotContains(self.client.get(f'/e/notes-frais/{mission.pk}/'),
+                               f'/e/remboursements-frais/nouveau/?collaborateur={serge.pk}')   # déjà en préparation
+        self.client.post(f'/e/remboursements-frais/{brouillon.pk}/action/valider/')
+        mission.refresh_from_db()
+        self.assertEqual(mission.statut, 'REMBOURSEE')
+        lettrages = list(LigneEcriture.objects.filter(compte__numero='4286', tiers=serge).values_list('lettrage', flat=True))
+        self.assertEqual((len(lettrages), all(lettrages)), (3, True))                      # la dette et ses deux paiements
+        # Ibrahim est payé en caisse, comme il le souhaite : de sa note à son remboursement.
+        lien = f'/e/remboursements-frais/nouveau/?collaborateur={ibrahim.pk}'
+        self.assertContains(self.client.get(f'/e/notes-frais/{n.pk}/'), lien)
+        caisse = CompteTresorerie.objects.get(code='CAISSE')
+        prepare = self.client.get(lien).context['form']
+        self.assertEqual((prepare.initial['mode'], prepare.initial['compte_tresorerie']), ('CAISSE', caisse.pk))
+        saisie = {'date': f'{timezone.localdate():%Y-%m-%d}', 'compte_tresorerie': caisse.pk, 'mode': 'CAISSE',
+                  'reference': 'CAISSE-IBRAHIM'}
+        self.client.post('/e/remboursements-frais/nouveau/', {**saisie, 'collaborateur': ibrahim.pk})
+        r = RemboursementFrais.objects.get(reference='CAISSE-IBRAHIM')
+        self.assertEqual([l.note for l in r.lignes.all()], [n])                              # sa note due est reprise
+        # Le collaborateur corrigé sur le brouillon, les notes reprises changent avec lui : Serge n'a plus rien de dû.
+        for collaborateur, notes in ((serge, []), (ibrahim, [n])):
             self.client.post(f'/e/remboursements-frais/{r.pk}/modifier/', {**saisie, 'collaborateur': collaborateur.pk})
-            self.assertEqual([l.note.collaborateur for l in r.lignes.all()], [collaborateur])
+            self.assertEqual([l.note for l in r.lignes.all()], notes)
         self.client.post(f'/e/remboursements-frais/{r.pk}/action/valider/')
         r.refresh_from_db()
         self.assertEqual((r.statut, [l.note.statut for l in r.lignes.all()]), ('VALIDE', ['REMBOURSEE']))
@@ -861,14 +869,14 @@ class Ecrans(TestCase):
         self.assertEqual(self.client.get('/e/collaborateurs/').context['page_obj'].paginator.count, 10)   # dont la recrue du mois
         self.assertEqual(self.client.get('/e/notes-frais/').context['page_obj'].paginator.count, 7)
         # La fiche tient le compte du collaborateur (§ 8.5) : ce qui lui reste dû et ses écritures, lettrées une fois payées.
-        # Sur le compte des frais : la note de Serge reste due ; Awa a été remboursée de sa tournée, et les frais de sa
-        # mission ont été imputés sur son avance.
+        # Sur le compte des frais : la note de Serge, payée en partie, reste due pour l'envoi express ; Awa a été remboursée
+        # de sa tournée, et les frais de sa mission ont été imputés sur son avance.
         def frais(contexte):
             return [l for l in contexte['ecritures'] if l.compte.numero == '4286']
         fiches = {nom: self.client.get(f'/e/collaborateurs/{Tiers.objects.get(nom=nom).pk}/').context
                   for nom in ('Serge Aka', 'Awa Koné')}
         self.assertEqual({nom: (c['du'], len(frais(c)), all(l.lettrage for l in frais(c))) for nom, c in fiches.items()},
-                         {'Serge Aka': (111997, 1, False), 'Awa Koné': (0, 4, True)})
+                         {'Serge Aka': (29997, 2, False), 'Awa Koné': (0, 4, True)})
         # Le même compte réunit salaires, avances de mission et acomptes : celui d'Awa porte l'avance de sa tournée en cours.
         en_cours = [l for l in fiches['Awa Koné']['ecritures'] if not l.lettrage]
         self.assertEqual([(l.compte.numero, l.debit) for l in en_cours], [('4211', 80000)])
@@ -884,10 +892,18 @@ class Ecrans(TestCase):
         # Le brouillon d'un autre ne lui est pas visible, et il ne saisit pas de note sans fiche de salarié.
         self.assertEqual(self.client.get('/e/notes-frais/nouveau/').status_code, 403)
 
-    def test_la_demonstration_porte_une_depense_en_euros(self):
+    def test_la_note_de_mission_au_port_de_la_demonstration(self):
+        """La note de Serge : une dépense payée en euros, un reçu par dépense, remboursée en partie (§ 5.6)."""
         d = DepenseFrais.objects.select_related('note').get(devise='EUR')
-        self.assertEqual((d.note.objet, d.note.statut, d.montant_devise, d.taux_change, d.montant),
+        note = d.note
+        self.assertEqual((note.objet, note.statut, d.montant_devise, d.taux_change, d.montant),
                          ('Mission au port d\'Abidjan — embarquement', 'COMPTABILISEE', D('45.73'), D('655.957'), 29997))
+        self.assertFalse(PieceJointe.de(note).exists())                  # les reçus sont joints aux dépenses
+        self.assertEqual([[p.libelle for p in PieceJointe.de(depense)] for depense in note.depenses.all()],
+                         [['Reçu n° 1'], ['Reçu n° 2'], ['Reçu n° 3'], ['Reçu n° 4']])
+        self.assertEqual([(l.remboursement.statut, l.montant) for l in note.lignes_remboursement.order_by('id')],
+                         [('VALIDE', 82000), ('BROUILLON', 29997)])
+        self.assertEqual(note.reste(), 29997)
 
     def test_l_accueil_rappelle_a_chacun_ses_notes_a_traiter(self):
         def taches(nom):
