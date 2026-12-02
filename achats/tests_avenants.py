@@ -410,6 +410,21 @@ class Relecture(Base):
         with self.assertRaisesMessage(ErreurMetier, 'dépasse'):
             ap.soumettre(a, self.acheteur)
 
+    def test_une_hausse_dans_le_disponible_du_bon_capex_passe(self):
+        """L'avenant qui augmente l'engagement d'une commande d'investissement passe tant que la hausse tient dans le
+        disponible du bon (seul ce qui dépasse est refusé)."""
+        from gestion.models import BonCapex
+        bon = BonCapex.objects.get()
+        dispo = bon.disponible()
+        cmd = self.commande([(self.service, 1, (dispo / 2).quantize(D('1')))], bon_capex=bon)
+        a = self.avenant(cmd)
+        nouveau_prix = (dispo * D('0.9')).quantize(D('1'))
+        self.regler(a, self.service, prix_unitaire=nouveau_prix)
+        ap.soumettre(a, self.acheteur)
+        ap.approuver(a, self.direction)
+        self.assertEqual(cmd.lignes.get().prix_unitaire, nouveau_prix)
+        self.assertLess(bon.engage(), bon.dotation)
+
     def test_une_reduction_reste_possible_sur_un_bon_deja_depasse(self):
         from gestion.models import BonCapex
         bon = BonCapex.objects.get()
