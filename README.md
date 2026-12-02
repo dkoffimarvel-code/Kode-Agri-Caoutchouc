@@ -241,6 +241,9 @@ python manage.py test
   commande d'appel d'un contrat-cadre, réception à la clôture, écart signalé à l'acheteur, suivi), `indicateurs.py`
   (consommation, échéancier, coût de revient, planning, ordres de mission, tâches). Un véhicule est aussi un équipement
   du module 10 (niveau « véhicule ») : ses compteurs, ses plans d'entretien et ses ordres de travail y vivent.
+- `core/approbations.py` — demandes soumises à un circuit d'approbation paramétrable (avenants de commande…) :
+  soumission, décisions étape par étape, exécution à la dernière approbation ; `achats/avenants.py` — avenants et
+  annulations des commandes validées.
 - `core/taches.py` — le registre des tâches et des alertes de l'accueil : chaque module fournit les siennes
   (`<module>/taches.py`, ou ses indicateurs), filtrées selon le rôle ; l'accueil et les courriels s'en servent.
 - `core/notifications.py` — courriels : relevé périodique (commande `notifier`), file d'envoi journalisée avec reprise,
@@ -279,8 +282,26 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
 - **Frais logistiques** (voyage, transfert au port, franchise, transit, DUS, parafiscalité) : générés comme
   « réceptions de frais » à facturer, aux tarifs des Paramètres généraux, en attendant le module Achats.
 - **DUS** : le taux n'est pas donné dans le cahier ; il est paramétrable (1,5 % par défaut, à confirmer).
-- **Demande d'achat** : le besoin est saisi sans fournisseur ; le « fournisseur générique de demande d'achat » du cahier
-  n'est pas repris, les fournisseurs n'apparaissent qu'à l'appel d'offres.
+- **Demande d'achat** : elle porte un fournisseur, par défaut le « fournisseur générique de demande d'achat » du cahier,
+  désigné par le paramètre `FOURNISSEUR_DEMANDE_ACHAT` (l'initialisation crée « Fournisseur à désigner (demande
+  d'achat) ») : support du besoin en amont de l'appel d'offres, qui désigne ensuite le fournisseur retenu. Une demande qui
+  nomme un vrai fournisseur voit son offre préparée à l'approbation, prix à compléter. Le générique ne reçoit ni offre,
+  ni commande, ni facture.
+- **Avenants et annulation des commandes** : une commande validée ne se défait que par une demande approuvée.
+  - *Avenant* : nouvelles quantités, nouveaux prix, lignes nouvelles ; *annulation du reste* : chaque ligne ramenée à
+    la quantité déjà reçue (depuis la commande, ou « Demander l'annulation du reliquat » depuis une réception en
+    attente, qui remplace l'ancien « Abandonner ce reliquat »).
+  - La demande suit le circuit d'approbation de son type (Paramétrage → Circuits d'approbation : une étape par rôle, la
+    Direction seule par défaut), figé à la soumission. Rien ne change avant la dernière approbation ; le demandeur
+    n'approuve jamais sa demande, une même personne n'approuve qu'une étape, l'administration peut se substituer à tout
+    rôle. La tâche « Demandes à approuver » prévient chaque approbateur.
+  - Ce qui est reçu reste acquis : une quantité ne descend pas sous le reçu, le prix d'une ligne en partie reçue ne
+    change plus ; les réceptions en attente sont ajustées. Une commande annulée sans aucune réception passe « Annulée »
+    (elle sort de l'engagement d'un bon CAPEX), sinon « Soldée ».
+  - Le bon de commande s'imprime avec l'en-tête de l'entreprise et cite ses avenants appliqués.
+  - Les commandes nées de la maintenance ou du parc se gèrent depuis leur module. Sur une commande d'import dont le
+    dossier est validé, seule l'annulation du reste est possible ; les frais d'approche ventilés sur la partie annulée
+    ne sont pas reventilés : l'écart sur la facture du transitaire passe par le contrôle de facture.
 - **Import** : la réception d'une commande étrangère est bloquée tant que son dossier d'import n'est pas validé,
   puisque c'est lui qui fixe le coût complet d'entrée en stock.
 - **Mode d'inventaire** : paramètre général `MODE_INVENTAIRE` (PERMANENT ou INTERMITTENT) ; il ne concerne que les
@@ -786,7 +807,8 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
 - **Limites connues** : la main-d'œuvre est une valorisation de gestion, sans écriture (les salaires sont déjà
   comptabilisés par la paie) ; les compteurs se relèvent à la main ou à la clôture d'un OT, pas encore depuis les
   déclarations de production ; le disponible au magasin est calculé, sans réservation physique ; une commande de
-  prestation validée ne s'annule pas (le module 2 ne prévoit pas l'annulation d'une commande validée) ; un contrat a un
+  prestation validée ne s'annule pas (l'avenant et l'annulation du module 2 ne s'appliquent pas aux commandes nées d'un
+  ordre de travail) ; un contrat a un
   prestataire, un périmètre et un tarif, sans barème par nature d'intervention ; les visites d'un forfait se planifient
   par un plan préventif, et l'OT se confie alors au prestataire du forfait ; la facture d'un forfait se saisit pour un
   mois (pour un forfait trimestriel ou annuel, le premier mois de la période), rapprochée du montant du forfait.

@@ -186,8 +186,8 @@ Le circuit sert aux quatre types de demandes : `AVENANT_COMMANDE`, `ANNULATION_C
 - **Traçabilité** : un historique sur la commande (« Avenant AVC-… appliqué »).
 - **Comptabilité** : aucune écriture, les réceptions validées ne sont pas touchées.
 - **Statut ANNULEE** : il est exclu des engagements CAPEX, des quantités en commande et des tâches.
-- **Modules 10 et 11** : la maintenance et le parc traitent une commande ANNULEE comme une commande refusée,
-  là où ils vérifient l'état de la commande.
+- **Modules 10 et 11** : les commandes nées de la maintenance, du parc ou d'un événement logistique sont refusées par le
+  contrôle d'avenant ; ces modules n'ont donc rien à changer.
 
 **Le bouton « Abandonner ce reliquat »** (réception en attente) contourne aujourd'hui toute approbation. Il devient
 « Demander l'annulation du reliquat » : il crée un avenant d'ANNULATION pré-rempli, qui suit le circuit.

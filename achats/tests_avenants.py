@@ -178,7 +178,12 @@ class Avenant(Base):
             av.preparer_avenant(cmd, self.acheteur, {'motif': 'Révision'})
 
     def test_modification_interdite_apres_dossier_d_import_valide(self):
-        imp = CommandeAchat.objects.get(fournisseur__etranger=True, statut='VALIDEE')
+        etranger = Tiers.objects.get(nom='Rubber Machinery Sdn Bhd')
+        imp = CommandeAchat.objects.create(fournisseur=etranger, date=timezone.localdate(), entrepot=self.magasin,
+                                           devise='USD', taux_change=D('605'))
+        LigneCommande.objects.create(commande=imp, article=self.c, quantite=6, prix_unitaire=D('420'))
+        s.soumettre_commande(imp)
+        s.valider_commande(imp, self.direction)
         imp.dossier_import.statut = 'VALIDE'
         imp.dossier_import.save()
         with self.assertRaisesMessage(ErreurMetier, 'seule l\'annulation du reste est possible'):
@@ -281,7 +286,8 @@ class Ecrans(Base):
         self.assertEqual(self.client.post(f'/e/avenants-commande/{a.pk}/action/approuver/').status_code, 403)
         self.client.force_login(self.direction)
         self.assertContains(self.client.get(f'/e/avenants-commande/{a.pk}/'), '/action/approuver/')
+        avant = ap.taches(self.direction)[0][1]
         self.client.post(f'/e/avenants-commande/{a.pk}/action/approuver/')
         cmd.refresh_from_db()
         self.assertEqual(cmd.statut, 'ANNULEE')
-        self.assertEqual([t[1] for t in ap.taches(self.direction)], [0])
+        self.assertEqual(ap.taches(self.direction)[0][1], avant - 1)

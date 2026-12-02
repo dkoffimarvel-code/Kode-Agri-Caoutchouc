@@ -1750,6 +1750,17 @@ class Command(BaseCommand):
         partielle.quantite_recue = 12
         partielle.save()
         acs.valider_reception(rec, admin)
+        # Avenant approuvé (M2-1) : la révision des brûleurs, pas encore réalisée, est réévaluée après expertise.
+        from achats import avenants as acav
+        from core import approbations
+        acheteuse, direction = User.objects.get(username='achats'), User.objects.get(username='dg')
+        acav.preparer_avenant(cmd, acheteuse, {'motif': 'Devis révisé après l\'expertise des brûleurs'})
+        avenant = cmd.avenants.get()
+        ligne_revision = avenant.lignes.get(ligne__article=revision)
+        ligne_revision.prix_unitaire = D('480000')
+        ligne_revision.save()
+        approbations.soumettre(avenant, acheteuse)
+        approbations.approuver(avenant, direction)
         # Une seconde demande reste en appel d'offres.
         da2 = DemandeAchat.objects.create(date=auj - timedelta(days=1), objet='Film d\'emballage — trimestre', entrepot=magasin,
                                           demandeur=admin)
@@ -1768,6 +1779,8 @@ class Command(BaseCommand):
         for nature, lib, montant in (('TRANSPORT', 'Fret maritime Port Klang — Abidjan', 620000),
                                      ('DOUANE', 'Droits et taxes', 410000), ('ASSURANCE', 'Assurance transport', 45000)):
             FraisApproche.objects.create(dossier=dossier, nature=nature, libelle=lib, montant=montant)
+        # Le fournisseur étranger annonce une rupture : l'annulation du reste attend la décision de la direction.
+        acav.demander_annulation(imp, acheteuse, {'motif': 'Fournisseur en rupture de stock'})
 
     def demo_compta(self, admin, auj, exemples):
         from compta import services as cs
