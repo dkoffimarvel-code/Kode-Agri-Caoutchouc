@@ -542,6 +542,18 @@ class MiseAJour(Demo):
         page = self.client.get(tache[2])
         self.assertEqual(len(page.context['page_obj']), 1)
 
+    def test_le_lien_de_la_tache_ne_liste_que_les_commandes_logistiques(self):
+        ContratLogistique.objects.update(statut='CLOS')
+        [appel] = commander_frais(self.transporteur, self.j, [Frais('VOYAGE_SIMPLE', 1, '')], voyage=self.voyage)
+        autre = CommandeAchat.objects.create(fournisseur=Tiers.objects.get(nom='CFAO Équipement'), date=self.j,
+                                             entrepot=appel.entrepot)                          # brouillon hors logistique
+        [tache] = [t for t in achats_taches(self.achats) if t[0] == 'Commandes de frais logistiques à compléter']
+        self.client.force_login(self.achats)
+        self.assertEqual(list(self.client.get(tache[2]).context['page_obj']), [appel])
+        brouillons = list(self.client.get(reverse('liste', args=['commandes-achat']) + '?statut=BROUILLON').context['page_obj'])
+        self.assertIn(appel, brouillons)
+        self.assertIn(autre, brouillons)
+
     def test_une_commande_d_appel_refusee_reste_dans_les_taches(self):
         ContratLogistique.objects.update(statut='CLOS')
         [cmd] = commander_frais(self.transporteur, self.j, [Frais('VOYAGE_SIMPLE', 1, '')], voyage=self.voyage)
