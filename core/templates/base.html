@@ -1,23 +1,33 @@
-{% load static %}<!doctype html>
+{% load static interface %}<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block titre %}ERP KODE{% endblock %} — ERP KODE</title><link rel="stylesheet" href="{% static 'kode.css' %}"></head>
-<body><div class="cadre">
-<nav class="menu">
+<title>{% block titre %}ERP KODE{% endblock %} — ERP KODE</title>
+<link rel="stylesheet" href="{% static 'kode.css' %}"><link rel="stylesheet" href="{% static 'icones.css' %}"></head>
+<body{% if request.COOKIES.kode_menu == 'replie' %} class="menu-replie"{% endif %}>
+<header class="haut">
+  <button type="button" class="bascule" aria-label="Replier ou déployer le menu" aria-controls="menu"><i class="ic ic-menu" aria-hidden="true"></i></button>
   <a class="marque" href="{% url 'accueil' %}">ERP KODE<small>Caoutchouc naturel — fond de tasse</small></a>
+  <span class="ressort"></span>
+  <details class="deroulant compte">
+    <summary><i class="ic ic-compte" aria-hidden="true"></i><span>{{ request.user.get_full_name|default:request.user.username }}</span><i class="ic ic-chevron-bas" aria-hidden="true"></i></summary>
+    <div class="volet">
+      <a href="{% url 'mes-notifications' %}">Mes notifications</a>
+      {% if request.user.is_staff %}<a href="/admin/">Utilisateurs et profils</a>{% endif %}
+      <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button><i class="ic ic-sortie" aria-hidden="true"></i>Déconnexion</button></form>
+    </div>
+  </details>
+</header>
+<div class="cadre">
+<nav class="menu" id="menu" aria-label="Menu des modules">
+  <input type="search" class="cherche-menu" placeholder="Rechercher un écran…" aria-label="Rechercher un écran" autocomplete="off">
   {% for groupe, items in menu %}
-  <details {% for nom, url in items %}{% if chemin == url %}open{% endif %}{% endfor %}>
-    <summary>{{ groupe }}</summary>
-    {% for nom, url in items %}<a class="item {% if chemin == url %}actif{% endif %}" href="{{ url }}">{{ nom }}</a>{% endfor %}
-    <div style="height:8px"></div>
+  <details class="groupe"{% for nom, url in items %}{% if url == actif %} open{% endif %}{% endfor %}>
+    <summary><i class="ic ic-{{ groupe|icone_groupe }}" aria-hidden="true"></i><span>{{ groupe }}</span></summary>
+    {% for nom, url in items %}<a class="item{% if url == actif %} actif{% endif %}" href="{{ url }}"{% if url == actif %} aria-current="page"{% endif %}>{{ nom }}</a>
+    {% endfor %}
   </details>
   {% endfor %}
 </nav>
 <main>
-  <div class="barre"><span><a href="{% url 'accueil' %}">Tableau de bord</a></span>
-    <span>{{ request.user.get_full_name|default:request.user.username }}
-      · <a href="{% url 'mes-notifications' %}">Mes notifications</a>
-      {% if request.user.is_staff %} · <a href="/admin/">Utilisateurs et profils</a>{% endif %}
-      · <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="btn petit">Déconnexion</button></form></span></div>
   {% if messages %}<ul class="messages">{% for m in messages %}<li class="{{ m.tags }}">{{ m }}</li>{% endfor %}</ul>{% endif %}
-  {% block contenu %}{% endblock %}
+  <div class="page">{% block contenu %}{% endblock %}</div>
 </main></div></body></html>

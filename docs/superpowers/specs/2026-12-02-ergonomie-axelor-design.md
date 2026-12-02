@@ -266,3 +266,12 @@ fusion après la livraison des corrections 2 à 6 ; poussée sur `erp-kode-djang
 
 Le détail des couleurs et des espacements, le choix de chaque icône, la mise en page des cartes, le découpage des
 gabarits en fragments, les noms internes des fonctions tant qu'ils restent en français.
+
+## 9. Décisions prises pendant la réalisation
+
+- **Deux feuilles de style** (§ 5.6) : l'ancienne feuille est conservée telle quelle sous le nom `papier.css` ; elle
+  habille les documents imprimés et la borne de pointage, dont l'aspect reste ainsi identique au pixel. `kode.css` est
+  la feuille de l'interface. Cela remplace « l'ancienne palette redéclarée localement ».
+- **Police** (§ 5.6) : Source Sans 3 (licence OFL, fichiers joints dans `core/static/polices/`), corps à 15 px ; sa
+  hauteur d'x, plus petite que celle d'une police système, donne à 15 px la densité visée par les « 14 px ».
+- **Barre d'outils d'une vue** : la classe est `.barre-outils` ; `.outils` reste la barre des pages imprimables.

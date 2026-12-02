@@ -1,127 +1,236 @@
-:root{--encre:#16241f;--foret:#1f3a31;--foret-2:#2a4d41;--latex:#f6f3ec;--papier:#fffdf8;--trait:#e2dccd;--texte:#22302b;
---doux:#6b766f;--accent:#b4572a;--ok:#2f7a4f;--ok-f:#e3f1e7;--att:#9a6b12;--att-f:#fbf0d3;--ko:#a63a2e;--ko-f:#f8e2de;--neutre-f:#ebe7dc}
+/* ERP KODE — feuille de l'interface. Les documents imprimés et la borne de pointage gardent papier.css. */
+@font-face{font-family:"Source Sans 3";font-style:normal;font-weight:200 900;font-display:swap;
+  src:url(polices/source-sans-3-latin.woff2) format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,
+  U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Source Sans 3";font-style:normal;font-weight:200 900;font-display:swap;
+  src:url(polices/source-sans-3-latin-ext.woff2) format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,
+  U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+
+/* Jetons. Changer --accent (et ses deux nuances) suffit à reteinter l'ERP. */
+:root{--fond:#f2f4f7;--papier:#fff;--creux:#f6f7fa;--trait:#dde2ea;--trait-2:#c9d0db;--texte:#1d2633;--encre:#111a27;
+  --doux:#5a6577;--accent:#3447c4;--accent-2:#27369b;--accent-f:#e8ebfb;
+  --ok:#1b7a4b;--ok-f:#e1f3e8;--att:#8a5a06;--att-f:#fbedc9;--ko:#b3372b;--ko-f:#fae2de;--neutre-f:#e9edf2;
+  --foret:var(--accent);--foret-2:var(--accent-2);--latex:var(--fond);
+  --haut:48px;--menu:252px;--rail:52px;--rayon:4px;--ombre:0 8px 28px #111a2726,0 1px 3px #111a271a}
+
 *{box-sizing:border-box}
-body{margin:0;font:14px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif;color:var(--texte);background:var(--latex)}
-a{color:var(--foret-2);text-decoration:none}a:hover{text-decoration:underline}
-.cadre{display:grid;grid-template-columns:250px 1fr;min-height:100vh}
-nav.menu{background:var(--foret);color:#dfe8e2;padding:0 0 30px;position:sticky;top:0;height:100vh;overflow-y:auto}
-nav.menu .marque{display:block;padding:18px 20px 14px;font-weight:700;font-size:18px;letter-spacing:.06em;color:#fff;border-bottom:1px solid #ffffff1c}
-nav.menu .marque small{display:block;font-weight:400;font-size:11px;letter-spacing:.02em;color:#a9bdb2;margin-top:2px}
-nav.menu details{border-bottom:1px solid #ffffff12}
-nav.menu summary{cursor:pointer;padding:11px 20px;font-size:11.5px;text-transform:uppercase;letter-spacing:.09em;color:#a9bdb2;list-style:none}
-nav.menu summary::-webkit-details-marker{display:none}
-nav.menu details[open] summary{color:#fff}
-nav.menu a.item{display:block;padding:6px 20px 6px 28px;color:#dfe8e2;font-size:13.5px;border-left:3px solid transparent}
-nav.menu a.item:hover{background:#ffffff10;text-decoration:none}
-nav.menu a.item.actif{background:#ffffff18;border-left-color:#e2a26f;color:#fff}
-main{padding:0 28px 60px;min-width:0}
-.barre{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-bottom:1px solid var(--trait);margin-bottom:22px;color:var(--doux);font-size:13px}
-.barre form{display:inline}
-h1{font-size:22px;margin:0 0 4px;font-weight:650;color:var(--encre)}
-h2{font-size:15px;margin:26px 0 10px;color:var(--encre)}
-.sous-titre{color:var(--doux);margin:0 0 18px}
-.entete{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:14px}
-.btn{display:inline-block;padding:7px 13px;border:1px solid var(--trait);border-radius:5px;background:var(--papier);color:var(--texte);font:inherit;cursor:pointer;line-height:1.3}
-.btn:hover{border-color:#b9b19c;text-decoration:none}
-.btn.primaire{background:var(--foret);border-color:var(--foret);color:#fff}.btn.primaire:hover{background:var(--foret-2)}
-.btn.danger{color:var(--ko);border-color:#e0b9b3}
-.btn.petit{padding:3px 8px;font-size:12.5px}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;font:15px/1.45 "Source Sans 3",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--texte);
+  background:var(--fond)}
+a{color:var(--accent-2);text-decoration:none}
+a:hover{text-decoration:underline}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+h1{font-size:21px;line-height:1.25;margin:0 0 4px;font-weight:650;color:var(--encre)}
+h2{font-size:16px;line-height:1.3;margin:26px 0 10px;font-weight:650;color:var(--encre)}
+
+/* Le cadre : barre du haut */
+.haut{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:4px;height:var(--haut);padding:0 12px 0 9px;
+  background:var(--papier);border-bottom:1px solid var(--trait)}
+.haut .bascule{display:none;width:34px;height:34px;align-items:center;justify-content:center;border:0;
+  border-radius:var(--rayon);background:none;color:var(--doux);font-size:19px;cursor:pointer}
+.js .haut .bascule{display:inline-flex}
+.haut .bascule:hover{background:var(--neutre-f);color:var(--encre)}
+.haut .marque{display:flex;align-items:baseline;gap:10px;padding:0 8px;font-weight:700;font-size:17px;
+  letter-spacing:.01em;color:var(--encre);white-space:nowrap}
+.haut .marque:hover{text-decoration:none}
+.haut .marque small{font-weight:400;font-size:13.5px;letter-spacing:0;color:var(--doux)}
+.ressort{flex:1}
+
+/* Menus déroulants (<details>) : celui du compte, et la saisie qui accompagne une action */
+details.deroulant,details.saisie{position:relative}
+details.deroulant>summary,details.saisie>summary{list-style:none;cursor:pointer}
+details.deroulant>summary::-webkit-details-marker,details.saisie>summary::-webkit-details-marker{display:none}
+details.deroulant>summary{display:flex;align-items:center;gap:7px;height:34px;padding:0 9px;border-radius:var(--rayon);
+  color:var(--texte);white-space:nowrap}
+details.deroulant>summary:hover,details.deroulant[open]>summary{background:var(--neutre-f)}
+details.deroulant>summary .ic{color:var(--doux)}
+details.deroulant>summary .ic-chevron-bas{font-size:11px}
+details.deroulant>.volet,details.saisie>.volet{position:absolute;z-index:40;right:0;top:calc(100% + 4px);
+  background:var(--papier);border:1px solid var(--trait-2);border-radius:6px;box-shadow:var(--ombre)}
+details.deroulant>.volet{min-width:230px;padding:6px}
+details.deroulant>.volet a,details.deroulant>.volet button{display:flex;align-items:center;gap:8px;width:100%;
+  padding:7px 10px;border:0;border-radius:var(--rayon);background:none;font:inherit;color:var(--texte);text-align:left;
+  cursor:pointer}
+details.deroulant>.volet a:hover,details.deroulant>.volet button:hover{background:var(--neutre-f);text-decoration:none}
+details.deroulant>.volet form{margin:6px 0 0;padding-top:6px;border-top:1px solid var(--trait)}
+details.deroulant>.volet .ic{color:var(--doux)}
+details.saisie>.volet{min-width:290px;padding:14px}
+details.saisie .volet label{display:block;font-size:13.5px;color:var(--doux);margin-bottom:3px}
+details.saisie .volet input,details.saisie .volet select{width:100%;margin-bottom:10px}
+
+/* Le cadre : menu latéral */
+.cadre{display:grid;grid-template-columns:var(--menu) minmax(0,1fr);align-items:start}
+nav.menu{position:sticky;top:var(--haut);z-index:20;width:var(--menu);height:calc(100vh - var(--haut));
+  overflow:hidden auto;padding:10px 0 28px;background:var(--papier);border-right:1px solid var(--trait);
+  scrollbar-width:thin}
+.cherche-menu{display:none;width:calc(100% - 20px);margin:0 10px 8px}
+.js .cherche-menu{display:block}
+details.groupe>summary{display:flex;align-items:center;gap:11px;min-height:34px;padding:5px 14px 5px 17px;
+  list-style:none;cursor:pointer;color:var(--texte);font-weight:600;font-size:14.5px}
+details.groupe>summary::-webkit-details-marker{display:none}
+details.groupe>summary .ic{font-size:17px;color:var(--doux)}
+details.groupe>summary span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+details.groupe>summary::after{content:"";flex:none;width:6px;height:6px;border:solid var(--doux);
+  border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);transition:transform .12s}
+details.groupe[open]>summary::after{transform:rotate(45deg)}
+details.groupe>summary:hover{background:var(--creux)}
+details.groupe[open]{padding-bottom:6px}
+details.groupe[open]>summary{color:var(--encre)}
+details.groupe[open]>summary .ic{color:var(--accent)}
+nav.menu a.item{display:block;padding:5px 14px 5px 45px;color:var(--texte);font-size:14.5px;line-height:1.35}
+nav.menu a.item:hover{background:var(--creux);text-decoration:none}
+nav.menu a.item.actif{background:var(--accent-f);color:var(--accent-2);font-weight:600;
+  box-shadow:inset 3px 0 var(--accent)}
+main{min-width:0;padding-bottom:56px}
+.page{padding:18px 24px 0}
+
+/* Menu replié en colonne d'icônes : il se déploie au survol ou au clavier, par-dessus la page */
+@media(min-width:901px){
+body.menu-replie .cadre{grid-template-columns:var(--rail) minmax(0,1fr)}
+body.menu-replie nav.menu{width:var(--rail);overflow:hidden;transition:width .14s ease .12s}
+body.menu-replie nav.menu:hover,body.menu-replie nav.menu:focus-within{width:var(--menu);overflow:hidden auto;
+  box-shadow:var(--ombre)}
+body.menu-replie nav.menu:not(:hover):not(:focus-within) .cherche-menu,
+body.menu-replie nav.menu:not(:hover):not(:focus-within) a.item,
+body.menu-replie nav.menu:not(:hover):not(:focus-within) summary span,
+body.menu-replie nav.menu:not(:hover):not(:focus-within) summary::after{display:none}
+body.menu-replie nav.menu:not(:hover):not(:focus-within) details.groupe[open]{padding-bottom:0}
+body.menu-replie nav.menu:not(:hover):not(:focus-within) details.groupe[open]>summary{background:var(--accent-f)}
+}
+
+/* Boutons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:5px 12px;
+  border:1px solid var(--trait-2);border-radius:var(--rayon);background:var(--papier);color:var(--texte);font:inherit;
+  font-weight:500;line-height:1.3;text-align:center;cursor:pointer}
+.btn:hover{background:var(--creux);border-color:#aeb7c6;text-decoration:none}
+.btn.primaire{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primaire:hover{background:var(--accent-2);border-color:var(--accent-2)}
+.btn.danger{color:var(--ko);border-color:#e5b9b3}
+.btn.danger:hover{background:var(--ko-f);border-color:#d99a92}
+.btn.petit{min-height:26px;padding:2px 8px;font-size:13.5px}
+.btn.icone{padding:5px 8px}
+.btn[disabled],.btn.inactif{opacity:.45;cursor:not-allowed}
 .actions{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start}
 .actions form{margin:0}
-.carte{background:var(--papier);border:1px solid var(--trait);border-radius:7px;padding:16px 18px;margin-bottom:16px}
+
+/* En-tête de page, cartes, notes */
+.entete{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:14px}
+.sous-titre{color:var(--doux);margin:0 0 16px}
+.carte{background:var(--papier);border:1px solid var(--trait);border-radius:6px;padding:16px 18px;margin-bottom:14px}
 .carte>h2:first-child{margin-top:0}
+.deux{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px}
+.note{color:var(--doux);font-size:14px}
+.chaine{border-left:3px solid var(--accent);padding-left:16px;margin-left:6px}
+
+/* Tableaux */
 table{border-collapse:collapse;width:100%;background:var(--papier)}
-.tableau{border:1px solid var(--trait);border-radius:7px;overflow-x:auto;background:var(--papier)}
-th{font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--doux);text-align:left;padding:9px 12px;border-bottom:1px solid var(--trait);white-space:nowrap;font-weight:600}
-td{padding:8px 12px;border-bottom:1px solid #efeadd;vertical-align:top}
+.tableau{border:1px solid var(--trait);border-radius:6px;overflow-x:auto;background:var(--papier)}
+th{font-size:13.5px;font-weight:600;color:var(--doux);text-align:left;padding:8px 12px;
+  border-bottom:1px solid var(--trait-2);white-space:nowrap}
+.tableau th{background:var(--creux)}
+td{padding:7px 12px;border-bottom:1px solid #edf0f4;vertical-align:top}
 tr:last-child td{border-bottom:0}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-tfoot td{font-weight:650;border-top:1px solid var(--trait)}
+tfoot td{font-weight:650;border-top:1px solid var(--trait-2)}
 .vide{padding:22px;text-align:center;color:var(--doux)}
-.badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;white-space:nowrap;background:var(--neutre-f);color:#55605a}
-.badge.ok{background:var(--ok-f);color:var(--ok)}.badge.attente{background:var(--att-f);color:var(--att)}.badge.ko{background:var(--ko-f);color:var(--ko)}
-.filtres{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
-input,select,textarea{font:inherit;color:inherit;padding:6px 9px;border:1px solid #cfc8b6;border-radius:5px;background:#fff;max-width:100%}
-input:focus,select:focus,textarea:focus{outline:2px solid #2a4d4140;border-color:var(--foret-2)}
-input[type=checkbox]{width:auto}
+.pagination{display:flex;gap:10px;align-items:center;margin-top:12px;color:var(--doux)}
+.ajout{padding:12px 14px;border-top:1px solid var(--trait);background:var(--creux)}
+.ajout summary{cursor:pointer;color:var(--accent-2);font-weight:600}
+tr.total td,tr.groupe td{font-weight:650;background:#eef1f5}
+tr.fort td{font-weight:650}
+td.favorable{color:var(--ok)}
+td.defavorable{color:var(--ko)}
+td.prevu,th.prevu{background:#f9fafc}
+table.serre td,table.serre th{padding:6px 8px;font-size:13.5px}
+table.serre td:first-child,table.serre th:first-child{position:sticky;left:0;z-index:1;background:var(--papier)}
+.tableau table.serre th:first-child{background:var(--creux)}
+table.serre tr.total td:first-child,table.serre tr.groupe td:first-child{background:#eef1f5}
+
+/* Pastilles de statut */
+.badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:13px;font-weight:600;white-space:nowrap;
+  background:var(--neutre-f);color:#465163}
+.badge.ok{background:var(--ok-f);color:var(--ok)}
+.badge.attente{background:var(--att-f);color:var(--att)}
+.badge.ko{background:var(--ko-f);color:var(--ko)}
+
+/* Champs, filtres, fiches et formulaires */
+input,select,textarea{font:inherit;color:inherit;min-height:32px;padding:5px 9px;border:1px solid var(--trait-2);
+  border-radius:var(--rayon);background:#fff;max-width:100%}
+input:focus,select:focus,textarea:focus{outline:2px solid #3447c438;outline-offset:0;border-color:var(--accent)}
+input[type=checkbox],input[type=radio]{width:auto;min-height:0;accent-color:var(--accent)}
+input[type=file]{padding:4px}
+.filtres{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.filtres label.plage{display:flex;align-items:center;gap:6px;color:var(--doux);font-size:14px}
 .fiche{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px 22px;margin:0}
-.fiche dt{font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--doux)}
+.fiche dt{font-size:13.5px;color:var(--doux)}
 .fiche dd{margin:1px 0 0;font-weight:500;overflow-wrap:anywhere;white-space:pre-line}
 .formulaire{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px 22px}
-.formulaire label{display:block;font-size:12.5px;color:var(--doux);margin-bottom:3px}
-.formulaire input:not([type=checkbox]),.formulaire select,.formulaire textarea{width:100%}
-.formulaire .aide{font-size:12px;color:var(--doux);margin-top:2px}
-.erreur,.errorlist{color:var(--ko);font-size:12.5px;margin:3px 0 0;padding:0;list-style:none}
-.messages{list-style:none;padding:0;margin:0 0 16px}
-.messages li{padding:9px 13px;border-radius:6px;margin-bottom:6px;background:var(--ok-f);color:#1f5a39;border:1px solid #c5e0cd}
+.formulaire label{display:block;font-size:13.5px;color:var(--doux);margin-bottom:3px}
+.formulaire input:not([type=checkbox]):not([type=radio]),.formulaire select,.formulaire textarea{width:100%}
+.formulaire .aide{font-size:13px;color:var(--doux);margin-top:2px}
+.erreur,.errorlist{color:var(--ko);font-size:13.5px;margin:3px 0 0;padding:0;list-style:none}
+
+/* Messages */
+.messages{list-style:none;margin:14px 24px 0;padding:0}
+.messages li{padding:9px 13px;border-radius:5px;margin-bottom:6px;background:var(--ok-f);color:#14573a;
+  border:1px solid #bfe0cc}
 .messages li.error{background:var(--ko-f);color:#7d2a21;border-color:#ecc4be}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:20px}
-.kpi{background:var(--papier);border:1px solid var(--trait);border-radius:7px;padding:14px 16px}
-.kpi .v{font-size:24px;font-weight:650;color:var(--encre);font-variant-numeric:tabular-nums}
-.kpi .l{font-size:12px;color:var(--doux);text-transform:uppercase;letter-spacing:.05em}
-.deux{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px}
-details.saisie{position:relative}
-details.saisie>summary{list-style:none}details.saisie>summary::-webkit-details-marker{display:none}
-details.saisie>.volet{position:absolute;z-index:5;right:0;top:36px;background:var(--papier);border:1px solid #cfc8b6;border-radius:7px;padding:14px;min-width:290px;box-shadow:0 8px 24px #0000001f}
-details.saisie .volet label{display:block;font-size:12.5px;color:var(--doux);margin-bottom:3px}
-details.saisie .volet input,details.saisie .volet select{width:100%;margin-bottom:10px}
-.ajout{padding:12px 14px;border-top:1px solid var(--trait);background:#fbf8f0}
-.ajout summary{cursor:pointer;color:var(--foret-2);font-weight:600}
-.pagination{display:flex;gap:10px;align-items:center;margin-top:12px;color:var(--doux)}
-.chaine{border-left:3px solid var(--foret-2);padding-left:16px;margin-left:6px}
-.note{color:var(--doux);font-size:13px}
-.connexion{max-width:360px;margin:12vh auto;background:var(--papier);border:1px solid var(--trait);border-radius:9px;padding:28px}
-.connexion input{width:100%;margin-bottom:12px}
-@media(max-width:800px){.cadre{grid-template-columns:1fr}nav.menu{position:static;height:auto}main{padding:0 14px 40px}}
-/* Documents imprimables */
-.feuille{max-width:820px;margin:24px auto;background:#fff;border:1px solid var(--trait);padding:36px 42px}
-.feuille h1{font-size:19px;text-transform:uppercase;letter-spacing:.04em}
-.feuille .tete{display:flex;justify-content:space-between;border-bottom:2px solid var(--encre);padding-bottom:12px;margin-bottom:18px}
-.feuille table{margin:10px 0 16px}.feuille td,.feuille th{border:1px solid #d8d2c2}
-.feuille .emetteur{display:flex;gap:14px;align-items:flex-start}.feuille .emetteur .logo{max-height:64px;max-width:150px}
-.feuille .identifiants{font-size:11.5px;color:var(--doux)}
-.feuille .fne{display:flex;gap:16px;align-items:center;margin-top:16px;padding:10px;border:1px solid #d8d2c2}
-.feuille .fne .fne-visuel{max-height:48px;display:block;margin-bottom:4px}
-.feuille .fne-non-certifie{margin-top:16px;padding:10px;border:2px dashed #b3261e;color:#b3261e;font-weight:600;text-align:center}
-.feuille .pied-feuille{margin-top:28px;padding-top:8px;border-top:1px solid #d8d2c2;font-size:11px;color:var(--doux);text-align:center}
-.feuille .mentions{font-size:12.5px;margin-top:6px}
-.feuille .signatures{display:flex;justify-content:space-between;margin-top:50px;color:var(--doux)}
-.outils{max-width:820px;margin:16px auto 0;display:flex;gap:8px}
-@media print{.outils{display:none}.feuille{border:0;margin:0;padding:0}body{background:#fff}}
-/* Contrôle de gestion */
-.filtres label.plage{display:flex;align-items:center;gap:6px;color:var(--doux);font-size:13px}
-tr.total td{font-weight:650;background:#f3efe4}
-tr.fort td{font-weight:650}
-tr.groupe td{background:#f3efe4;font-weight:650}
-td.favorable{color:var(--ok)}td.defavorable{color:var(--ko)}
-td.prevu,th.prevu{background:#fbf9f3}
-.kpi .d{font-size:12.5px;color:var(--doux);margin-top:6px;line-height:1.5}
-.kpi.alerte{border-color:#e0b9b3;background:var(--ko-f)}
-.btn[disabled],.btn.inactif{opacity:.45;cursor:not-allowed}
-table.serre td,table.serre th{padding:6px 8px;font-size:12.5px}
-table.serre td:first-child,table.serre th:first-child{position:sticky;left:0;background:var(--papier);z-index:1}
-table.serre tr.total td:first-child,table.serre tr.groupe td:first-child{background:#f3efe4}
+.messages li.warning{background:var(--att-f);color:#6b4605;border-color:#ecd9a3}
+.messages li.info{background:var(--accent-f);color:var(--accent-2);border-color:#c9d0f5}
+
+/* Indicateurs */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:18px}
+.kpi{background:var(--papier);border:1px solid var(--trait);border-radius:6px;padding:13px 16px}
+.kpi .v{font-size:24px;line-height:1.25;font-weight:650;color:var(--encre);font-variant-numeric:tabular-nums}
+.kpi .l{font-size:13.5px;color:var(--doux)}
+.kpi .d{font-size:13.5px;color:var(--doux);margin-top:6px;line-height:1.5}
+.kpi.alerte{border-color:#e5b9b3;background:var(--ko-f)}
+
 /* Calendrier de présence (module 7) */
-table.calendrier th,table.calendrier td{padding:5px 3px;text-align:center;font-size:12px;border-left:1px solid #efeadd;min-width:26px}
-table.calendrier th:first-child,table.calendrier td.nom,table.calendrier tfoot td:first-child{text-align:left;padding:5px 12px;white-space:nowrap;font-size:13px}
-table.calendrier td.repos,.pastille.repos{background:#efeadd}
+table.calendrier th,table.calendrier td{padding:5px 3px;text-align:center;font-size:13px;
+  border-left:1px solid #edf0f4;min-width:26px}
+table.calendrier th:first-child,table.calendrier td.nom,table.calendrier tfoot td:first-child{text-align:left;
+  padding:5px 12px;white-space:nowrap;font-size:14px}
+table.calendrier td.repos,.pastille.repos{background:#eceff3}
 table.calendrier td.ferie,.pastille.ferie{background:#dfe6ef;color:#4a5a70}
 table.calendrier td.absence,.pastille.absence{background:var(--ko-f)}
 table.calendrier td.demande,.pastille.demande{background:var(--att-f)}
-table.calendrier td.absence a{color:var(--ko);font-weight:600}table.calendrier td.demande a{color:var(--att);font-weight:600}
-table.calendrier td.hors{color:#b9b19c}
+table.calendrier td.absence a{color:var(--ko);font-weight:600}
+table.calendrier td.demande a{color:var(--att);font-weight:600}
+table.calendrier td.hors{color:var(--doux)}
 table.calendrier tfoot td.chevauchement{background:var(--ko-f);color:var(--ko)}
-.pastille{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;border:1px solid var(--trait)}
-/* Borne de pointage en mode kiosque */
-body.borne{background:var(--foret);display:flex;min-height:100vh;align-items:center;justify-content:center}
-body.borne main{background:var(--papier);border-radius:12px;padding:30px 36px 22px;width:min(440px,92vw);text-align:center}
-body.borne .marque{margin:0;color:var(--doux);font-size:12px;letter-spacing:.09em;text-transform:uppercase}
-body.borne .horloge{font-size:64px;font-weight:650;margin:6px 0 0;color:var(--encre);font-variant-numeric:tabular-nums;line-height:1.1}
-body.borne .date{margin:0 0 16px;color:var(--doux)}
-body.borne form:not(.fermer){text-align:left}
-body.borne label{display:block;font-size:13px;color:var(--doux);margin:10px 0 3px}
-body.borne input{width:100%;font-size:22px;padding:10px 12px}
-body.borne button.primaire{width:100%;margin-top:16px;font-size:18px;padding:12px}
-body.borne .retour{padding:12px 14px;border-radius:7px;font-size:16px;font-weight:600;background:var(--ok-f);color:#1f5a39;margin:0 0 6px}
-body.borne .retour.error{background:var(--ko-f);color:#7d2a21}
-body.borne .fermer{margin-top:14px}
+.pastille{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;
+  border:1px solid var(--trait)}
+
+/* Page de connexion */
+.connexion{max-width:372px;margin:12vh auto;background:var(--papier);border:1px solid var(--trait);border-radius:8px;
+  padding:30px 30px 28px}
+.connexion h1{font-size:23px;letter-spacing:.01em}
+.connexion label{display:block;font-size:13.5px;color:var(--doux);margin:12px 0 3px}
+.connexion input{width:100%}
+.connexion .btn{width:100%;margin-top:20px}
+
+/* Petits écrans : sans script le menu passe au-dessus de la page ; avec script c'est un tiroir fermé par défaut */
+@media(max-width:900px){
+.cadre{display:block}
+nav.menu{position:static;width:auto;height:auto;border-right:0;border-bottom:1px solid var(--trait)}
+.js nav.menu{position:fixed;top:var(--haut);bottom:0;left:0;z-index:35;width:min(86vw,300px);
+  border-right:1px solid var(--trait);border-bottom:0;visibility:hidden;transform:translateX(-102%);
+  transition:transform .16s ease,visibility 0s .16s}
+.js body.menu-ouvert nav.menu{visibility:visible;transform:none;box-shadow:var(--ombre);transition:transform .16s ease}
+.js body.menu-ouvert .cadre::before{content:"";position:fixed;inset:var(--haut) 0 0;z-index:34;background:#111a2766}
+.haut .marque small{display:none}
+.page{padding:14px 14px 0}
+.messages{margin:12px 14px 0}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+/* À l'impression d'une page de l'ERP, le cadre disparaît */
+@media print{
+.haut,nav.menu{display:none}
+.cadre{display:block}
+body{background:#fff}
+main,.page{padding:0}
+.tableau{overflow:visible}
+}

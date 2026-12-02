@@ -1,5 +1,5 @@
 {% load static %}<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>{% block titre %}{% endblock %}</title>
-<link rel="stylesheet" href="{% static 'kode.css' %}"></head><body>
+<link rel="stylesheet" href="{% static 'papier.css' %}"></head><body>
 <div class="outils"><button class="btn primaire" onclick="print()">Imprimer</button><a class="btn" href="javascript:history.back()">Retour</a></div>
 <div class="feuille"><div class="tete"><div class="emetteur">{% if societe.logo %}<img class="logo" src="{{ societe.logo_data_uri }}" alt="">{% endif %}
 <div><b>{{ societe.nom }}</b>{% if societe.sigle %} ({{ societe.sigle }}){% endif %}{% if societe.activite %}<br><span class="note">{{ societe.activite }}</span>{% endif %}

@@ -212,7 +212,15 @@ def contexte_menu(request):
     for groupe, titre, nom_url, roles in PAGES:
         if roles(request.user) if callable(roles) else a_role(request.user, roles):
             menu[groupe].append((titre, reverse(nom_url)))
-    return {'menu': [(g, items) for g, items in menu.items() if items], 'chemin': request.path}
+    menu = [(g, items) for g, items in menu.items() if items]
+    return {'menu': menu, 'chemin': request.path, 'actif': entree_active(menu, request.path)}
+
+
+def entree_active(menu, chemin):
+    """L'adresse de l'entrée du menu à marquer : le plus long préfixe du chemin courant — la fiche et la saisie d'un
+    écran marquent son entrée. L'accueil n'en marque aucune."""
+    return max((url for _groupe, entrees in menu for _titre, url in entrees if url != '/' and chemin.startswith(url)),
+               key=len, default=None)
 
 
 # ---------------------------------------------------------------- Lecture des valeurs
