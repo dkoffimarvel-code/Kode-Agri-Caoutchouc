@@ -555,9 +555,10 @@ class UnitesDOeuvre(Base):
         self.assertIn('Suivi des unités d\'œuvre', page)
 
     def test_une_dotation_due_sur_les_releves_est_signalee_au_controle_de_gestion(self):
-        """Janvier et février relevés mais pas dotés : 1 320 000 F manquent au coût de revient le 15 mars."""
+        """Janvier et février relevés mais pas dotés : 1 320 000 F manquent au coût de revient le 15 mars. Le relevé du
+        10 mars n'y compte pas : mars, mois en cours, n'est pas en retard."""
         from gestion import services as gs
-        self.en_marche()
+        self.relever(self.en_marche(), '2026-03-10', 2400)
         alerte = lambda: next((a['message'] for a in gs.alertes(date(2026, 3, 15)) if a['code'] == 'DOTATIONS'), '')  # noqa: E731
         self.assertEqual(alerte(), '1\u202f320\u202f000 FCFA de dotations aux amortissements des mois \u00e9coul\u00e9s ne sont pas '
                                    'comptabilis\u00e9s : ils manquent au co\u00fbt de revient.')
