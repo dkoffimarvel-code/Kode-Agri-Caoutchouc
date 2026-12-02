@@ -1446,13 +1446,24 @@ def ecrire(journal, d, libelle, lignes, piece='', origine=''):
         raise ErreurMetier(f'Écriture déséquilibrée : {libelle}.')
     if not isinstance(journal, Journal):
         journal = Journal.objects.get(code=journal)
-    # Le libellé tient dans son champ : un détail calculé (celui d'un DUS, par exemple) peut le dépasser, et PostgreSQL
-    # refuserait l'écriture ; la pièce d'origine garde le détail complet.
-    e = Ecriture.objects.create(journal=journal, date=d, libelle=libelle[:Ecriture._meta.get_field('libelle').max_length],
+    # Le libellé tient dans son champ : un libellé calculé peut le dépasser, et PostgreSQL refuserait l'écriture ; la
+    # pièce d'origine garde le détail complet.
+    e = Ecriture.objects.create(journal=journal, date=d, libelle=tenir(libelle, Ecriture._meta.get_field('libelle').max_length),
                                 piece=piece)
     for c, t, db, cr, axes in lignes:
         imputer(LigneEcriture.objects.create(ecriture=e, compte=c, tiers=t, debit=db, credit=cr), axes, origine)
     return e
+
+
+def tenir(texte, longueur):
+    """Le texte tel quel s'il tient en `longueur` caractères ; sinon coupé au dernier espace qui laisse la place de « … »,
+    pour ne couper ni un mot ni un montant (ses milliers sont séparés par une espace fine insécable), et signalé par
+    « … »."""
+    if len(texte) <= longueur:
+        return texte
+    debut = texte[:longueur - 1]
+    espace = debut.rfind(' ')
+    return (debut[:espace] if espace > 0 else texte[:longueur - 2]).rstrip() + ' …'
 
 
 def regle(evenement):

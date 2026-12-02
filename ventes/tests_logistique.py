@@ -20,7 +20,7 @@ from compta.services import a_facturer, creer_facture
 from core.crud import REGISTRE
 from core.ecrans import DG, LOG
 from core.models import (PARAMS_DEFAUT, Ecriture, EcritureAnalytique, ErreurMetier, Historique, LigneEcriture, Parametre,
-                         Tiers, param, vider_cache_parametres)
+                         Tiers, montant_affiche, param, vider_cache_parametres)
 from production.models import Colis
 from ventes import services as vs
 from ventes.contrats import ANCIENS_TARIFS, clore_contrat, reprendre_anciens_tarifs, signer_contrat, tarif
@@ -396,14 +396,20 @@ class DusParafiscalite(Demo):
         dus = self.sc.charges.get(type='DUS')
         self.assertEqual((dus.montant, dus.tiers, dus.declaration), (attendu, self.transitaire, 'D-TEST-1'))
 
-    def test_l_ecriture_du_dus_tient_dans_son_libelle(self):
-        """Le détail du calcul du DUS dépasse les 150 caractères du libellé d'une écriture : l'écriture le porte coupé
-        (PostgreSQL refuse un libellé trop long), la réception garde le détail."""
+    def test_l_ecriture_du_dus_porte_ses_montants_entiers(self):
+        """Le libellé d'une écriture tient en 150 caractères (PostgreSQL refuse plus) : celle du DUS porte la déclaration
+        et ses quatre montants, entiers, même pour un numéro de déclaration de 40 caractères et des droits de plusieurs
+        millions ; la réception garde le détail du calcul (taux × prix CAF × poids)."""
+        SousContrat.objects.filter(pk=self.sc.pk).update(numero_declaration='D' * 40, poids_declare=1000000)
+        self.sc.refresh_from_db()
         generer_dus(self.sc, self.logistique)
         dus = self.sc.charges.get(type='DUS')
-        complet = f'{dus.get_type_display()} — {dus.libelle}'
-        self.assertGreater(len(complet), 150)                          # le cas qui échouait sous PostgreSQL
-        self.assertEqual(Ecriture.objects.get(piece=dus.numero).libelle, complet[:150])
+        droits = D('1.5') * 1000 * 1000000 / 100
+        agios, gestion = droits * param('TAUX_AGIOS_TRESOR') / 100, droits * param('TAUX_GESTION_CREDIT') / 100
+        self.assertEqual(Ecriture.objects.get(piece=dus.numero).libelle,
+                         f'DUS {"D" * 40} : droits {montant_affiche(droits)} + TS {montant_affiche(param("TS_DOUANE"))} + '
+                         f'agios {montant_affiche(agios)} + gestion {montant_affiche(gestion)}')
+        self.assertIn(f'droits {montant_affiche(droits)} (1,5 % × {montant_affiche(1000)}/kg', dus.libelle)
 
     def test_dus_refuse_sans_prix_caf(self):
         PrixReferenceCAF.objects.all().delete()
