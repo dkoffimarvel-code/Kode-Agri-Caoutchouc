@@ -552,6 +552,9 @@ class MiseAJour(Demo):
         self.assertFalse(Parametre.objects.filter(cle__in=ANCIENS_TARIFS).exists())
         self.assertEqual(reprendre_anciens_tarifs(), [])                    # rejouable
         self.assertFalse(set(ANCIENS_TARIFS) & set(PARAMS_DEFAUT))
+        ContratLogistique.objects.all().delete()        # sans ancien tarif ni contrat : rien n'est repris
+        self.assertEqual(reprendre_anciens_tarifs(), [])
+        self.assertFalse(ContratLogistique.objects.exists())
 
     def test_le_contrat_repris_court_un_an_jusqu_a_la_veille_du_meme_jour(self):
         from ventes.contrats import _veille_du_meme_jour_l_an_prochain as fin
