@@ -1025,6 +1025,16 @@ class Inventaires(Base):
         self.client.force_login(self.compta)
         self.assertEqual(self.client.get(self.url('creer')).context['form'].fields['responsable'].initial, self.compta.pk)
 
+    def test_le_site_se_choisit_tant_que_l_inventaire_est_en_brouillon(self):
+        """À la création et en brouillon, le site se choisit ; une fois les biens chargés, il ne change plus."""
+        self.parc_u01()
+        brouillon, prepare = self.inventaire(), self.inventaire()
+        s.preparer_inventaire(prepare, self.compta)
+        self.client.force_login(self.compta)
+        for url, propose in ((self.url('modifier', brouillon.pk), True), (self.url('modifier', prepare.pk), False),
+                             (self.url('creer'), True)):
+            self.assertEqual('usine' in self.client.get(url).context['form'].fields, propose, url)
+
     def test_droits(self):
         """CDG et DG consultent (200) mais ne préparent ni ne clôturent (403)."""
         self.parc_u01()
