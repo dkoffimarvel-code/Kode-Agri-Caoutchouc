@@ -3,11 +3,11 @@ from django.urls import reverse
 
 from core import fne
 from core.crud import Action, Lignes, Ressource, enregistrer
-from core.ecrans import ADMIN, COMPTA, DG, LABO, LOG, MAG, SPECS, RessourceTiers
-from . import services as s
+from core.ecrans import ACHATS, ADMIN, COMPTA, DG, LABO, LOG, MAG, SPECS, RessourceTiers
+from . import contrats, services as s
 from production.models import EUDR_COLIS
-from .models import (Armateur, ChargeLogistique, ContratVente, Conteneur, EquivalentConteneur, FactureVente,
-                     OrdreVoyage, SousContrat)
+from .models import (Armateur, ChargeLogistique, ContratLogistique, ContratVente, Conteneur, EquivalentConteneur,
+                     FactureVente, OrdreVoyage, SousContrat)
 
 G = 'Logistique et vente'
 EXPORT = [LOG, ADMIN]
@@ -273,6 +273,38 @@ class Charges(Ressource):
     sections = [('', ['numero', 'date', 'type', 'tiers', 'sous_contrat', 'voyage', 'libelle', 'montant', 'statut'])]
     roles = [COMPTA]
     lecteurs = [LOG]
+
+
+@enregistrer
+class ContratsLogistiques(Ressource):
+    """Contrats des transporteurs et transitaires (M5-1) : la signature de la DG vaut approbation des commandes d'appel."""
+    modele = ContratLogistique
+    slug = 'contrats-logistiques'
+    groupe = G
+    titre = 'Contrats logistiques'
+    colonnes = ('numero', 'prestataire', 'objet', 'date_debut', 'date_fin', 'statut')
+    recherche = ('numero', 'prestataire__nom', 'objet')
+    filtres = ('statut',)
+    champs = ['prestataire', 'objet', 'date_debut', 'date_fin']
+    sections = [('', ['numero', 'prestataire', 'objet', 'date_debut', 'date_fin', 'statut', 'signe_par', 'date_signature'])]
+    lignes = [
+        Lignes('Tarifs', 'tarifs', ('prestation', 'prix_unitaire'), champs=['prestation', 'prix_unitaire'],
+               editable=lambda c: c.statut == 'BROUILLON'),
+    ]
+    actions = [
+        Action('signer', 'Signer', contrats.signer_contrat, lambda c: c.statut == 'BROUILLON', style='primaire',
+               roles=contrats.SIGNATAIRES),
+        Action('clore', 'Clore', contrats.clore_contrat, lambda c: c.statut == 'SIGNE', roles=[LOG, ACHATS, ADMIN, DG],
+               confirmer='Clore ce contrat ? Ses tarifs ne valideront plus d\'office les commandes d\'appel.'),
+    ]
+    roles = [LOG, ACHATS, ADMIN]
+    lecteurs = [COMPTA]
+
+    def modifiable(self, obj):
+        return obj.statut == 'BROUILLON'
+
+    def formulaire(self, form, request, obj):
+        form.fields['prestataire'].queryset = form.fields['prestataire'].queryset.filter(actif=True)
 
 
 def _etablir_avoir(facture, user=None, data=None):

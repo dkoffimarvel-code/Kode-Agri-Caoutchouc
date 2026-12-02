@@ -35,6 +35,7 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('VOY', 'Ordre de voyage', 'VOY-', 'AAAA', 4, 'ANNUELLE'),
     ('EQC', 'Équivalent conteneur / expédition', 'EXP-', 'AAAA', 4, 'ANNUELLE'),
     ('RCL', 'Réception de frais logistiques', 'RCL-', 'AAAA', 4, 'ANNUELLE'),
+    ('CTL', 'Contrat logistique', 'CTL-', 'AAAA', 4, 'ANNUELLE'),
     ('FEX', 'Facture export', 'FEX-', 'AAAA', 4, 'ANNUELLE'),
     ('FF', 'Facture fournisseur', 'FF-', 'AAAA', 4, 'ANNUELLE'), ('FC', 'Facture client', 'FC-', 'AAAA', 4, 'ANNUELLE'), ('RGL', 'Règlement / encaissement', 'RGL-', 'AAAA', 5, 'ANNUELLE'),
     ('REG', 'Régularisation d\'arrêté', 'REG-', 'AAAA', 4, 'ANNUELLE'), ('PRV', 'Provision', 'PRV-', 'AAAA', 4, 'ANNUELLE'),

@@ -3,6 +3,7 @@ import math
 from datetime import timedelta
 from decimal import Decimal
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Sum
@@ -426,6 +427,66 @@ class ChargeLogistique(Document):
         verbose_name = 'Réception de frais logistiques'
         verbose_name_plural = 'Réceptions de frais logistiques'
         ordering = ['-id']
+
+
+class ContratLogistique(Document):
+    """Contrat d'un transporteur ou d'un transitaire (M5-1) : sa grille de tarifs, signée par la direction, vaut
+    approbation des commandes d'appel passées à chaque événement logistique."""
+    SOUCHE = 'CTL'
+    STATUTS = [('BROUILLON', 'En préparation'), ('SIGNE', 'Signé — en vigueur'), ('CLOS', 'Clos')]
+    prestataire = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='contrats_logistiques',
+                                    limit_choices_to={'type': 'TRANSITAIRE'}, verbose_name='Prestataire')
+    objet = models.CharField('Objet', max_length=200)
+    date_debut = models.DateField('Début')
+    date_fin = models.DateField('Fin')
+    statut = models.CharField('Statut', max_length=9, choices=STATUTS, default='BROUILLON', editable=False)
+    signe_par = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+',
+                                  editable=False, verbose_name='Signé par')
+    date_signature = models.DateField('Signé le', null=True, editable=False)
+
+    class Meta:
+        verbose_name = 'Contrat logistique'
+        verbose_name_plural = 'Contrats logistiques'
+        ordering = ['-date_debut', '-id']
+
+    def __str__(self):
+        return f'{self.numero} — {self.prestataire.nom}' if self.prestataire_id else self.numero
+
+    def date_numerotation(self):
+        return self.date_debut
+
+    def clean(self):
+        if self.date_debut and self.date_fin and self.date_fin < self.date_debut:
+            raise ValidationError({'date_fin': 'La fin du contrat précède son début.'})
+
+    def en_vigueur(self, jour):
+        return self.statut == 'SIGNE' and self.date_debut <= jour <= self.date_fin
+
+
+class TarifLogistique(models.Model):
+    """Un prix unitaire du contrat, en FCFA hors taxes, par prestation."""
+    PRESTATIONS = [('VOYAGE_SIMPLE', 'Voyage simple plateau (par voyage)'),
+                   ('VOYAGE_BITRAIN', 'Voyage bi-train (par voyage)'),
+                   ('TRANSFERT_PORT', 'Transfert terre-plein → port (par conteneur)'),
+                   ('FRANCHISE', 'Forfait franchise terre-plein (par conteneur)'),
+                   ('HORS_FRANCHISE', 'Stockage hors franchise (par conteneur et par jour)'),
+                   ('TRANSIT', 'Transit (par conteneur)')]
+    contrat = models.ForeignKey(ContratLogistique, on_delete=models.CASCADE, related_name='tarifs')
+    prestation = models.CharField('Prestation', max_length=15, choices=PRESTATIONS)
+    prix_unitaire = models.DecimalField('Prix unitaire (FCFA HT)', max_digits=14, decimal_places=2)
+
+    class Meta:
+        verbose_name = 'Tarif logistique'
+        verbose_name_plural = 'Tarifs logistiques'
+        ordering = ['id']
+        unique_together = [('contrat', 'prestation')]
+
+    def __str__(self):
+        return f'{self.get_prestation_display()} : {self.prix_unitaire}'
+
+    def clean(self):
+        if self.prix_unitaire is not None and self.prix_unitaire <= 0:
+            raise ValidationError({'prix_unitaire': 'Le prix d\'un tarif est positif.'})
 
 
 class FactureVente(Document, CertifiableFNE):
