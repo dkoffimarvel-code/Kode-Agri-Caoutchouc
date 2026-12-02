@@ -14,12 +14,15 @@ from django.utils import timezone
 from core.ecrans import CDG, COMPTA
 from django.db.models import Sum
 
-from core.models import CentreCout, Ecriture, EcritureAnalytique, ErreurMetier, LigneEcriture, Parametre, Tiers, Usine
+from compta import services as cs
+from compta.models import FactureFournisseur, LigneFacture
+from core.models import (CentreCout, Compte, Ecriture, EcritureAnalytique, ErreurMetier, LigneEcriture, Parametre, Tiers,
+                         Usine)
 from immobilisations import services as s
 from immobilisations.models import (CategorieImmobilisation, DepreciationImmobilisation, Immobilisation,
                                     ReevaluationImmobilisation,
                                     SortieImmobilisation)
-from immobilisations.tests import Base
+from immobilisations.tests import AidesFacture, Base, solde
 from maintenance.models import Compteur, Equipement, Releve
 from parc.models import Vehicule
 
@@ -97,6 +100,12 @@ class Valeurs(Base):
         avant = requetes()
         for n in range(4):
             self.en_service(designation=f'Presse {n}', valeur=6000000)
+        fournisseur = Tiers.objects.create(type='FRAIS_GENERAUX', nom='Constructeur')
+        f = FactureFournisseur.objects.create(fournisseur=fournisseur, date=date(2026, 2, 10), reference='F-OPTIONS')
+        for i in Immobilisation.objects.filter(designation__startswith='Presse '):
+            LigneFacture.objects.create(facture=f, libelle=f'Option — {i.designation}', quantite=1, prix_unitaire=500000,
+                                        categorie_immobilisation=self.materiel, immobilisation=i)
+        cs.valider_facture(f)                                         # un complément de valeur sur chacune (§ 5.3.5)
         s.comptabiliser_dotations(date(2026, 3, 1))
         self.assertEqual(requetes(), avant)
 
@@ -510,3 +519,201 @@ class UnitesDOeuvre(Base):
         self.assertIn('les prochaines dotations suivront les relevés du compteur', s.valider_depreciation(d))
         d.refresh_from_db()
         self.assertEqual(d.statut, 'VALIDEE')
+
+
+class FacturesMultiples(AidesFacture):
+    """§ 5.3.5 — plusieurs lignes, de plusieurs factures, pour une fiche : sa valeur augmente tant qu'elle est à mettre en
+    service ; en service, c'est un complément de valeur, et le plan est recalculé à partir de la date de la facture."""
+
+    def batiments(self):
+        return CategorieImmobilisation.objects.get(code='BATIMENTS')            # en cours 239, en service 231, 20 ans
+
+    def test_deux_factures_sur_une_fiche_a_mettre_en_service(self):
+        f1 = self.facture(self.presse())                                       # 8 000 000
+        cs.valider_facture(f1)
+        i = Immobilisation.objects.get()
+        f2 = self.facture(self.presse(libelle='Installation de la presse', prix_unitaire=4000000, immobilisation=i))
+        cs.valider_facture(f2)
+        i.refresh_from_db()
+        self.assertEqual((Immobilisation.objects.count(), i.valeur), (1, 12000000))
+        self.assertEqual(sorted(i.lignes_facture.values_list('valeur_immobilisee', flat=True)), [4000000, 8000000])
+        self.assertEqual((i.facture(), solde('2411'), i.complements.count()), (f1, 12000000, 0))
+        s.mettre_en_service(i, None, {'date': '2026-04-01'})
+        self.assertEqual(set(i.echeances.values_list('montant', flat=True)), {100000})    # 12 000 000 F sur 10 ans
+
+    def test_la_mise_en_service_vire_ce_que_les_factures_ont_porte_a_l_en_cours(self):
+        """Fiche saisie à la main pour 6 000 000 F, puis une facture de travaux reçus au 2411 (3 000 000 F) et d'une
+        toiture (2 000 000 F), toutes deux rattachées : elles vont au 239, l'en-cours de la fiche, et sa valeur passe à
+        11 000 000 F, qui ne se modifie plus à la main ; la mise en service vire au 231 les seuls 5 000 000 F du 239."""
+        i = self.immobilisation(designation='Magasin', categorie=self.batiments(), valeur=6000000)
+        f = self.facturer(self.commande(3000000, self.bon()))
+        f.lignes.update(categorie_immobilisation=self.batiments(), immobilisation=i)
+        LigneFacture.objects.create(facture=f, libelle='Toiture du magasin', quantite=1, prix_unitaire=2000000,
+                                    categorie_immobilisation=self.batiments(), immobilisation=i)
+        cs.valider_facture(f)
+        i.refresh_from_db()
+        self.assertEqual((i.valeur, i.compte_acquisition.numero, solde('2411'), solde('239')), (11000000, '239', 0, 5000000))
+        i.valeur = 12000000
+        with self.assertRaises(ErreurMetier):
+            i.save()
+        i.refresh_from_db()
+        s.mettre_en_service(i, None, {'date': '2026-04-01'})
+        self.assertEqual((solde('239'), solde('231')), (0, 5000000))
+
+    def test_complement_sur_une_fiche_en_service(self):
+        """Bâtiment de 24 000 000 F (en cours 239), en service au 01/01/2026, dotations de janvier à mars passées ; une
+        facture du 10/04/2026 de 2 370 000 F rattachée débite le 231 (pas le 239), crée un complément daté du 10/04 et
+        recalcule le plan dès avril : 237 échéances de 110 000 F. Mis au rebut fin avril, le bien solde le 231,
+        complément compris."""
+        cs.valider_facture(self.facture({'libelle': 'Hangar', 'categorie_immobilisation': self.batiments(),
+                                         'prix_unitaire': 24000000}, jour=date(2025, 12, 15)))
+        i = Immobilisation.objects.get()
+        s.mettre_en_service(i, None, {'date': '2026-01-01'})
+        s.comptabiliser_dotations(date(2026, 3, 1))
+        f = self.facture({'libelle': 'Extension du hangar', 'categorie_immobilisation': self.batiments(),
+                          'prix_unitaire': 2370000, 'immobilisation': i}, jour=date(2026, 4, 10))
+        cs.valider_facture(f)
+        self.assertEqual(lignes(Ecriture.objects.get(piece=f.numero)),
+                         [('231', 2370000, 0), ('4451', 426600, 0), ('481', 0, 2796600)])
+        complement = i.complements.get()
+        self.assertEqual((complement.date, complement.montant, complement.ligne_facture),
+                         (date(2026, 4, 10), 2370000, f.lignes.get()))
+        i.refresh_from_db()
+        self.assertEqual((i.valeur, i.valeur_brute(), i.vnc()), (24000000, 26370000, 26070000))
+        d = DepreciationImmobilisation.objects.create(immobilisation=i, date=date(2026, 4, 5), sens='DOTATION',
+                                                      montant=100000, motif='Fissures')
+        with self.assertRaisesMessage(ErreurMetier, f'précéder le complément de valeur de la facture {f.numero}'):
+            s.valider_depreciation(d)                                  # les valeurs du bien sont celles d'après le complément
+        d.delete()
+        prevues = i.echeances.filter(statut='PREVUE')
+        self.assertEqual((prevues.count(), set(prevues.values_list('montant', flat=True)), prevues.first().date,
+                          prevues.last().date), (237, {110000}, date(2026, 4, 30), date(2045, 12, 31)))
+        sortie = SortieImmobilisation.objects.create(immobilisation=i, date=date(2026, 4, 30), type='REBUT',
+                                                     motif='Effondrement de la charpente')
+        s.valider_sortie(sortie)
+        sortie.refresh_from_db()
+        self.assertEqual((sortie.amortissements, sortie.vnc), (410000, 25960000))
+        self.assertEqual((solde('239'), solde('231'), solde('2831')), (0, 0, 0))
+
+    def test_une_reception_rattachee_a_une_fiche_a_mettre_en_service_rejoint_son_en_cours(self):
+        """Hangar facturé au 239 (en cours), puis travaux reçus au 2411 et rattachés au hangar : la même écriture les vire au
+        239, où attend la valeur de la fiche ; la mise en service vire le tout au 231."""
+        cs.valider_facture(self.facture({'libelle': 'Hangar', 'categorie_immobilisation': self.batiments(),
+                                         'prix_unitaire': 24000000}))
+        i = Immobilisation.objects.get()
+        f = self.facturer(self.commande(3000000, self.bon()))
+        ligne = f.lignes.get()
+        ligne.categorie_immobilisation, ligne.immobilisation = self.batiments(), i
+        ligne.save()
+        cs.valider_facture(f)
+        i.refresh_from_db()
+        self.assertEqual((i.valeur, solde('2411'), solde('239')), (27000000, 0, 27000000))
+        s.mettre_en_service(i, None, {'date': '2026-04-01'})
+        self.assertEqual((solde('239'), solde('231')), (0, 27000000))
+
+    def test_une_reception_rattachee_a_une_fiche_en_service_est_viree_a_son_compte(self):
+        """Travaux reçus au 2411 sur une commande d'investissement, facturés pour un bâtiment en service (231) : la même
+        écriture vire leur valeur du 2411 au 231, et le complément la porte."""
+        i = self.en_service(designation='Hangar', categorie=self.batiments(), valeur=24000000)
+        f = self.facturer(self.commande(3000000, self.bon()))
+        ligne = f.lignes.get()
+        ligne.categorie_immobilisation, ligne.immobilisation = self.batiments(), i
+        ligne.save()
+        cs.valider_facture(f)
+        self.assertEqual((solde('2411'), solde('231'), i.complements.get().montant, Immobilisation.objects.count()),
+                         (0, 3000000, 3000000, 1))
+
+    def test_pas_de_complement_sur_un_bien_dont_le_plan_est_termine(self):
+        """Presse en service depuis 2016, amortie sur dix ans jusqu'au 31/12/2025 : un complément facturé en 2026 ne s'y
+        amortirait plus ; le rattachement est refusé, sans rien comptabiliser."""
+        i = self.en_service('2016-01-01', designation='Presse de 2016', date_acquisition=date(2016, 1, 1))
+        f = self.facture(self.presse(libelle='Moteur neuf', prix_unitaire=3000000, immobilisation=i))
+        with self.assertRaises(ValidationError) as e:
+            f.lignes.get().full_clean()
+        self.assertIn('immobilisation', e.exception.message_dict)
+        with self.assertRaisesMessage(ErreurMetier, 'plus de dotation à courir'):
+            cs.valider_facture(f)
+        self.assertEqual((f.statut, Ecriture.objects.filter(piece=f.numero).exists(), i.complements.count()),
+                         ('BROUILLON', False, 0))
+
+    def test_la_validation_d_une_facture_est_d_un_seul_tenant(self):
+        """Un échec après l'écriture de la facture — simulé ici à l'immobilisation de sa ligne — n'en laisse rien :
+        ni écriture, ni fiche, et la facture reste à valider."""
+        from unittest import mock
+        f = self.facture(self.presse())
+        with mock.patch('immobilisations.services.immobiliser_ligne', side_effect=ErreurMetier('Panne simulée')):
+            with self.assertRaises(ErreurMetier):
+                cs.valider_facture(f)
+        f.refresh_from_db()
+        self.assertEqual((f.statut, Ecriture.objects.filter(piece=f.numero).exists()), ('BROUILLON', False))
+
+    def test_rattachement_controle(self):
+        """Une fiche d'une autre catégorie, une fiche sortie du parc, ou une ligne rattachée sans catégorie : la ligne est
+        refusée à la saisie, et la validation de la facture aussi. Le formulaire ne propose pas les fiches sorties."""
+        hangar = self.immobilisation(designation='Hangar', categorie=self.batiments())
+        f = self.facture(self.presse(immobilisation=hangar))
+        ligne = f.lignes.get()
+        with self.assertRaises(ValidationError) as e:
+            ligne.full_clean()
+        self.assertIn('immobilisation', e.exception.message_dict)
+        with self.assertRaisesMessage(ErreurMetier, 'BATIMENTS'):
+            cs.valider_facture(f)
+        reformee = self.en_service(designation='Presse réformée')
+        s.valider_sortie(SortieImmobilisation.objects.create(immobilisation=reformee, date=date(2026, 1, 31), type='REBUT',
+                                                             motif='Casse'))
+        ligne.immobilisation = reformee
+        ligne.save()
+        with self.assertRaisesMessage(ErreurMetier, 'mise au rebut'):
+            cs.valider_facture(f)
+        ligne.categorie_immobilisation, ligne.compte = None, Compte.objects.get(numero='625')
+        ligne.immobilisation = self.immobilisation(designation='Presse neuve')
+        ligne.save()
+        with self.assertRaises(ValidationError) as e:
+            ligne.full_clean()
+        self.assertIn('categorie_immobilisation', e.exception.message_dict)
+        with self.assertRaisesMessage(ErreurMetier, 'catégorie'):
+            cs.valider_facture(f)
+        f.refresh_from_db()
+        self.assertEqual((f.statut, Ecriture.objects.filter(piece=f.numero).exists()), ('BROUILLON', False))
+        self.client.force_login(utilisateur('compta', COMPTA))
+        reponse = self.client.get(reverse('detail', args=['factures-fournisseurs', f.pk]))
+        form = next(t['form'] for t in reponse.context['tableaux'] if t['l'].attr == 'lignes')
+        self.assertNotIn(reformee, form.fields['immobilisation'].queryset)
+        self.assertIn(hangar, form.fields['immobilisation'].queryset)
+
+    def test_la_fiche_liste_ses_factures_d_origine(self):
+        """La fiche montre ses factures — facture, fournisseur, ligne et valeur — et, en service, ses compléments."""
+        f1 = self.facture(self.presse())
+        cs.valider_facture(f1)
+        i = Immobilisation.objects.get()
+        f2 = self.facture(self.presse(libelle='Installation de la presse', prix_unitaire=4000000, immobilisation=i))
+        cs.valider_facture(f2)
+        i.refresh_from_db()
+        s.mettre_en_service(i, None, {'date': '2026-04-01'})
+        f3 = self.facture(self.presse(libelle='Capot insonorisant', prix_unitaire=600000, immobilisation=i),
+                          jour=date(2026, 5, 6))
+        cs.valider_facture(f3)
+        self.client.force_login(utilisateur('compta', COMPTA))
+        reponse = self.client.get(reverse('detail', args=['immobilisations', i.pk]))
+        tableaux = {t['l'].titre: [o for o, _ in t['objets']] for t in reponse.context['tableaux']}
+        self.assertEqual([(l.facture, l.facture.fournisseur, l.libelle, l.valeur_immobilisee)
+                          for l in tableaux['Factures d\'origine']],
+                         [(f1, self.constructeur, 'Presse à balles', 8000000),
+                          (f2, self.constructeur, 'Installation de la presse', 4000000),
+                          (f3, self.constructeur, 'Capot insonorisant', 600000)])
+        self.assertEqual([(c.date, c.montant, c.ligne_facture.facture) for c in tableaux['Compléments de valeur']],
+                         [(date(2026, 5, 6), 600000, f3)])
+        page = reponse.content.decode()
+        for texte in (f1.numero, f2.numero, f3.numero, 'Constructeur', 'Installation de la presse', '4\u202f000\u202f000'):
+            self.assertIn(texte, page)
+
+    def test_une_base_existante_garde_ses_liens(self):
+        """Mise à jour : le lien d'une ligne vers la fiche née d'elle survit au passage en clé étrangère, et la migration
+        lui donne la valeur que la ligne a portée à la fiche."""
+        from importlib import import_module
+        from django.apps import apps
+        cs.valider_facture(self.facture(self.presse()))
+        LigneFacture.objects.update(valeur_immobilisee=None)             # comme avant la migration
+        import_module('compta.migrations.0009_plusieurs_factures_par_fiche').renseigner_valeur_immobilisee(apps, None)
+        self.assertEqual(list(LigneFacture.objects.values_list('immobilisation__designation', 'valeur_immobilisee')),
+                         [('Presse à balles', 8000000)])

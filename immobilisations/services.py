@@ -5,7 +5,7 @@ from django.db import transaction
 from datetime import date, timedelta
 from decimal import Decimal
 
-from django.db.models import Q, Sum
+from django.db.models import F, Q, Sum
 
 from core.models import ZERO, ErreurMetier, compte_regle, date_saisie, ecrire, journal_regle, journaliser, param_texte
 from .models import DepreciationImmobilisation, EcheanceAmortissement, Immobilisation, fcfa
@@ -22,25 +22,62 @@ def _valider(objet):
         raise ErreurMetier(' '.join(e.messages))
 
 
-def creer_depuis_facture(ligne, compte_acquisition, valeur):
-    """Écran 3.1b — la ligne immobilisable d'une facture validée génère sa fiche, rattachée à sa catégorie.
+def compte_de_la_ligne(ligne, actif):
+    """§ 5.3.5 — compte d'actif où une ligne immobilisable porte sa valeur : sans fiche rattachée, `actif` (celui de sa
+    catégorie, ou celui de sa réception) ; rattachée à une fiche en service, le compte d'immobilisation de la fiche ; à
+    une fiche à mettre en service, le compte où attendent déjà les valeurs de ses factures, à défaut son compte d'en-cours
+    ou d'immobilisation — le même pour toutes ses lignes, que la mise en service virera en une fois."""
+    immo = ligne.immobilisation
+    if immo is None:
+        return actif
+    if immo.statut == 'EN_SERVICE':
+        return immo.compte_immobilisation
+    return immo.compte_acquisition or immo.compte_en_cours or immo.compte_immobilisation
 
-    La fiche garde le lien vers la facture et, pour une commande d'investissement, vers son bon à budgétiser. Si la
-    catégorie n'active pas la création automatique, la ligne entre à l'actif sans fiche.
+
+def immobiliser_ligne(ligne, actif, valeur):
+    """Écran 3.1b et § 5.3.5 — porte à sa fiche la valeur qu'une ligne immobilisable d'une facture validée a mise à
+    l'actif, au compte `actif`.
+
+    Sans rattachement, la ligne crée sa fiche, rattachée à sa catégorie, avec le lien vers la facture et, pour une
+    commande d'investissement, vers son bon à budgétiser ; si la catégorie n'active pas la création automatique, la ligne
+    entre à l'actif sans fiche. Rattachée à une fiche à mettre en service, elle en augmente la valeur ; à une fiche en
+    service, elle lui apporte un complément de valeur daté de la facture, et le plan est recalculé à partir de cette date.
+    Renvoie la fiche, ou None.
     """
-    categorie, facture = ligne.categorie_immobilisation, ligne.facture
-    if not categorie.creation_automatique:
-        return None
-    commande = ligne.ligne_reception.reception.commande if ligne.ligne_reception_id else None
-    bon = commande.bon_capex if commande else None
-    immo = Immobilisation.objects.create(
-        designation=ligne.libelle[:150], categorie=categorie, valeur=valeur, date_acquisition=facture.date,
-        fournisseur=facture.fournisseur, compte_acquisition=compte_acquisition, bon_capex=bon,
-        usine=(bon.usine if bon else None) or (commande.entrepot.usine if commande else None))
-    ligne.immobilisation = immo
-    ligne.save()
-    journaliser(None, immo, 'Création depuis la facture fournisseur', f'{facture.numero} — {facture.reference}')
+    from .models import ComplementValeur
+    facture, immo = ligne.facture, ligne.immobilisation
+    piece = f'{facture.numero} — {facture.reference}'
+    if immo is None:
+        categorie = ligne.categorie_immobilisation
+        if not categorie.creation_automatique:
+            return None
+        commande = ligne.ligne_reception.reception.commande if ligne.ligne_reception_id else None
+        bon = commande.bon_capex if commande else None
+        immo = Immobilisation.objects.create(
+            designation=ligne.libelle[:150], categorie=categorie, valeur=valeur, date_acquisition=facture.date,
+            fournisseur=facture.fournisseur, compte_acquisition=actif, bon_capex=bon,
+            usine=(bon.usine if bon else None) or (commande.entrepot.usine if commande else None))
+        journaliser(None, immo, 'Création depuis la facture fournisseur', piece)
+    elif immo.statut == 'BROUILLON':
+        # La valeur d'une fiche issue de factures ne se modifie pas à la main (`Immobilisation.save`) : mise à jour directe.
+        Immobilisation.objects.filter(pk=immo.pk).update(valeur=F('valeur') + valeur,
+                                                         compte_acquisition_id=immo.compte_acquisition_id or actif.pk)
+        journaliser(None, immo, 'Facture rattachée', f'{piece} — {fcfa(valeur)} FCFA ajoutés à la valeur d\'acquisition')
+    else:
+        ComplementValeur.objects.create(immobilisation=immo, date=facture.date, montant=valeur, ligne_facture=ligne)
+        suite = _suite_du_plan(immo, replanifier(immo, facture.date))
+        journaliser(None, immo, 'Complément de valeur', f'{piece} du {facture.date:%d/%m/%Y} — {fcfa(valeur)} FCFA ; {suite}')
+    ligne.immobilisation, ligne.valeur_immobilisee = immo, valeur
+    ligne.save(update_fields=['immobilisation', 'valeur_immobilisee'])
     return immo
+
+
+def valeur_a_virer(immo):
+    """Ce que les factures ont porté au compte d'acquisition de la fiche, et que sa mise en service vire au compte
+    d'immobilisation : la valeur portée par ses lignes de facture ; à défaut de lignes qui la suivent, sa valeur."""
+    porte = immo.lignes_facture.aggregate(t=Sum('valeur_immobilisee'))['t']
+    return immo.valeur if porte is None else porte
 
 
 def generer_tableau(immo):
@@ -94,8 +131,9 @@ def mettre_en_service(immo, user=None, data=None):
     if immo.methode == 'UNITES':
         _releve_de_depart(immo, user)
     if immo.compte_acquisition_id and immo.compte_acquisition_id != immo.compte_immobilisation_id:
+        a_virer = valeur_a_virer(immo)
         ecrire(journal_regle('MISE_EN_SERVICE'), immo.date_mise_en_service, f'Mise en service — {immo.designation}',
-               [(immo.compte_immobilisation, None, immo.valeur, 0), (immo.compte_acquisition, None, 0, immo.valeur)],
+               [(immo.compte_immobilisation, None, a_virer, 0), (immo.compte_acquisition, None, 0, a_virer)],
                immo.numero, 'MISE_EN_SERVICE')
     immo.statut = 'EN_SERVICE'
     immo.save()

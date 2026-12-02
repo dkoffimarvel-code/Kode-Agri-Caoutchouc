@@ -98,16 +98,24 @@ class LigneFacture(models.Model):
         'immobilisations.CategorieImmobilisation', null=True, blank=True, on_delete=models.PROTECT, related_name='+',
         limit_choices_to={'actif': True}, verbose_name='Immobilisable — catégorie',
         help_text='Marque la ligne comme immobilisable : elle entre à l\'actif et crée sa fiche à la validation.')
-    immobilisation = models.OneToOneField('immobilisations.Immobilisation', null=True, blank=True, on_delete=models.PROTECT,
-                                          related_name='ligne_facture', editable=False, verbose_name='Immobilisation créée')
+    immobilisation = models.ForeignKey('immobilisations.Immobilisation', null=True, blank=True, on_delete=models.PROTECT,
+                                       related_name='lignes_facture', verbose_name='Rattacher à l\'immobilisation',
+                                       help_text='Vide : une fiche est créée à la validation.')
+    valeur_immobilisee = models.DecimalField('Valeur portée à la fiche', max_digits=18, decimal_places=2, null=True,
+                                             blank=True, editable=False)
 
     class Meta:
         ordering = ['id']
 
     def controler_immobilisable(self):
         """Une ligne immobilisable est une ligne libre, ou la réception d'un investissement déjà portée à l'actif — et
-        celle-ci doit porter sa catégorie, sans quoi le bien resterait à l'actif sans fiche."""
+        celle-ci doit porter sa catégorie, sans quoi le bien resterait à l'actif sans fiche. Rattachée à une fiche
+        (§ 5.3.5), elle en a la catégorie, et la fiche n'est ni cédée ni au rebut."""
         if not self.categorie_immobilisation_id:
+            if self.immobilisation_id:
+                raise ValidationError({'categorie_immobilisation': (
+                    f'« {self.libelle} » est rattachée à {self.immobilisation.numero} : indiquez sa catégorie '
+                    f'd\'immobilisations, celle de la fiche (« {self.immobilisation.categorie} »).')})
             if self.ligne_reception_id and self.ligne_reception.immobilisable():
                 raise ValidationError({'categorie_immobilisation': (
                     f'« {self.libelle} » a été reçu à l\'actif, au compte {self.ligne_reception.compte_debit.numero} : '
@@ -119,6 +127,26 @@ class LigneFacture(models.Model):
             raise ValidationError({'categorie_immobilisation': (
                 f'« {self.libelle} » a été reçu en charge ou en stock, pas à l\'actif : pour l\'immobiliser, rattachez la '
                 'commande à un bon à budgétiser (CAPEX) avant sa réception, ou saisissez l\'acquisition en ligne libre.')})
+        immo = self.immobilisation
+        if immo is None:
+            return
+        if immo.statut in ('CEDEE', 'REBUT'):
+            raise ValidationError({'immobilisation': f'{immo.numero} est {immo.get_statut_display().lower()} : une facture ne '
+                                                     's\'y rattache plus.'})
+        if immo.categorie_id != self.categorie_immobilisation_id:
+            raise ValidationError({'immobilisation': (
+                f'{immo.numero} est de la catégorie « {immo.categorie} », la ligne de la catégorie '
+                f'« {self.categorie_immobilisation} » : rattachez-la à une fiche de sa catégorie, ou changez sa catégorie.')})
+        # En service, un complément s'amortit sur le reste du plan, dont la date de fin ne bouge pas (§ 5.3.1) : il faut
+        # qu'il en reste. Les unités d'œuvre n'ont pas de plan : les relevés suivants amortiront le complément.
+        mois = self.facture.date.replace(day=1)
+        if immo.statut == 'EN_SERVICE' and immo.methode != 'UNITES' \
+                and not immo.echeances.filter(statut='PREVUE', date__gte=mois).exists():
+            fin = immo.fin_amortissement()
+            raise ValidationError({'immobilisation': (
+                f'{immo.numero} n\'a plus de dotation à courir à partir du {mois:%d/%m/%Y}'
+                + (f' (fin d\'amortissement le {fin:%d/%m/%Y})' if fin else '') + ' : un complément de valeur ne s\'y '
+                'amortirait plus. Laissez la ligne sans rattachement : elle créera sa propre fiche.')})
 
     def clean(self):
         if not (self.ligne_reception_id or self.charge_id or self.compte_id or self.categorie_immobilisation_id):

@@ -366,15 +366,15 @@ def solde(numero, **filtres):
     return sum(l.debit - l.credit for l in lignes)
 
 
-class DepuisFacture(Base):
-    """Écran 3.1b — une ligne de facture marquée immobilisable entre à l'actif et crée sa fiche (§ 3.1, § 8.4.1)."""
+class AidesFacture(Base):
+    """Factures, commandes et bon à budgétiser des tests d'acquisition depuis une facture fournisseur."""
     @classmethod
     def setUpTestData(cls):
         super().setUpTestData()
         cls.constructeur = Tiers.objects.create(type='FRAIS_GENERAUX', nom='Constructeur')        # local : TVA à 18 %
 
-    def facture(self, *lignes):
-        f = FactureFournisseur.objects.create(fournisseur=self.constructeur, date=J,
+    def facture(self, *lignes, jour=J):
+        f = FactureFournisseur.objects.create(fournisseur=self.constructeur, date=jour,
                                               reference=f'F-{FactureFournisseur.objects.count() + 1}')
         for ligne in lignes:
             LigneFacture.objects.create(facture=f, **{'quantite': 1, **ligne})
@@ -413,6 +413,10 @@ class DepuisFacture(Base):
         bon = BonCapex.objects.get()
         gs.approuver_capex(bon)
         return bon
+
+
+class DepuisFacture(AidesFacture):
+    """Écran 3.1b — une ligne de facture marquée immobilisable entre à l'actif et crée sa fiche (§ 3.1, § 8.4.1)."""
 
     def test_une_ligne_libre_immobilisable_entre_a_l_actif_et_cree_la_fiche(self):
         f = self.facture(self.presse())

@@ -103,14 +103,18 @@ def _comptabiliser_facture(f):
     """Solde le compte d'attente ligne à ligne, constate l'écart, la TVA déductible et la dette.
 
     Une ligne immobilisable entre à l'actif (§ 8.4.1) : son écart de prix fait partie du coût d'acquisition, sa TVA va au
-    compte de TVA récupérable sur immobilisations, et la fiche est créée une fois la facture comptabilisée.
+    compte de TVA récupérable sur immobilisations, et sa fiche est créée une fois la facture comptabilisée. Rattachée à une
+    fiche (§ 5.3.5), elle porte sa valeur au compte de celle-ci — d'immobilisation si elle est en service —, une réception
+    reçue sur un autre compte d'actif y étant virée dans la même écriture.
     """
-    from immobilisations.services import creer_depuis_facture
+    from immobilisations.services import compte_de_la_ligne, immobiliser_ligne
     t, tiers = f.taux_change, f.fournisseur
     attentes = comptes_attente()
     lignes, ht, ht_immobilise, immobilisees = [], ZERO, ZERO, []
-    toutes = list(f.lignes.select_related('compte', 'charge', 'categorie_immobilisation',
-                                          'ligne_reception__reception__commande', 'ligne_reception__compte_debit'))
+    toutes = list(f.lignes.select_related('compte', 'charge', 'categorie_immobilisation', 'immobilisation__categorie',
+                                          'immobilisation__compte_immobilisation', 'immobilisation__compte_acquisition',
+                                          'immobilisation__compte_en_cours', 'ligne_reception__reception__commande',
+                                          'ligne_reception__compte_debit'))
     for l in toutes:
         try:
             l.controler_immobilisable()
@@ -123,7 +127,7 @@ def _comptabiliser_facture(f):
         if categorie is not None:
             ht_immobilise += montant
         if categorie is not None and l.quantite_attendue is None:           # acquisition en ligne libre
-            actif = categorie.compte_en_cours or categorie.compte_immobilisation
+            actif = compte_de_la_ligne(l, categorie.compte_en_cours or categorie.compte_immobilisation)
             lignes.append((actif, None, montant, 0))
             immobilisees.append((l, actif, montant))
             continue
@@ -150,7 +154,11 @@ def _comptabiliser_facture(f):
         if categorie is not None:                             # investissement reçu : l'écart fait partie du coût d'acquisition
             actif, recu = l.ligne_reception.compte_debit, l.ligne_reception.ligne
             lignes.append((actif, None, max(ecart, ZERO), max(-ecart, ZERO)))
-            immobilisees.append((l, actif, montant + (recu.frais_ventiles * l.quantite / recu.quantite).quantize(CENT)))
+            valeur = montant + (recu.frais_ventiles * l.quantite / recu.quantite).quantize(CENT)
+            cible = compte_de_la_ligne(l, actif)
+            if cible != actif:                                # au compte de la fiche rattachée (§ 5.3.5)
+                lignes += [(cible, None, valeur, 0), (actif, None, 0, valeur)]
+            immobilisees.append((l, cible, valeur))
             continue
         # Analytique : l'écart suit l'imputation de la réception (centre, activité), sauf achat resté en stock.
         if ecart > 0:
@@ -169,7 +177,7 @@ def _comptabiliser_facture(f):
     ecrire(journal_regle('FACTURE_FOURNISSEUR'), f.date, f'Facture {f.reference} — {tiers.nom}', lignes, f.numero,
            'FACTURE_FOURNISSEUR')
     for l, actif, valeur in immobilisees:
-        creer_depuis_facture(l, actif, valeur)
+        immobiliser_ligne(l, actif, valeur)
     for l in f.lignes.filter(charge__isnull=False).select_related('charge'):
         l.charge.statut = 'FACTUREE'
         l.charge.save()
@@ -177,15 +185,16 @@ def _comptabiliser_facture(f):
     f.save()
 
 
-@transaction.atomic
 def _refuser_generique(fournisseur):
     from achats.models import GENERIQUE, est_generique
     if est_generique(fournisseur):
         raise ErreurMetier(f'{GENERIQUE} ne reçoit pas de facture : elle se saisit au nom du fournisseur réel.')
 
 
+@transaction.atomic
 def valider_facture(f, user=None, data=None):
-    """Rapprochement commande / réception / facture : au-delà de la tolérance, la facture attend un contrôle."""
+    """Rapprochement commande / réception / facture : au-delà de la tolérance, la facture attend un contrôle. D'un seul
+    tenant : un échec après l'écriture (fiche d'immobilisation, complément de valeur…) n'en laisse rien."""
     if f.statut != 'BROUILLON':
         raise ErreurMetier('Cette facture a déjà été soumise au rapprochement.')
     _refuser_generique(f.fournisseur)

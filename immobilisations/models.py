@@ -29,7 +29,8 @@ def somme_de(modele, champ='montant', **filtres):
 
 def sommes_des_evenements():
     """Les sommes dont découlent les valeurs d'une fiche (§ 5.3.1), par nom d'annotation."""
-    return {'somme_dotations': somme_de(EcheanceAmortissement, statut='COMPTABILISEE'),
+    return {'somme_complements': somme_de(ComplementValeur),
+            'somme_dotations': somme_de(EcheanceAmortissement, statut='COMPTABILISEE'),
             'somme_depreciations': somme_de(DepreciationImmobilisation, statut='VALIDEE', sens='DOTATION'),
             'somme_reprises': somme_de(DepreciationImmobilisation, statut='VALIDEE', sens='REPRISE'),
             'somme_ecarts': somme_de(ReevaluationImmobilisation, 'ecart', statut='VALIDEE'),
@@ -244,7 +245,7 @@ class Immobilisation(Regles, Document):
     def valeur_brute(self, sommes=None):
         """Valeur d'acquisition, compléments de valeur et réévaluations (écart moins amortissements éliminés)."""
         sommes = sommes or self.sommes()
-        return self.valeur + sommes['somme_ecarts'] - sommes['somme_elimines']
+        return self.valeur + sommes['somme_complements'] + sommes['somme_ecarts'] - sommes['somme_elimines']
     valeur_brute.short_description = 'Valeur brute'
 
     def depreciation(self, sommes=None):
@@ -317,6 +318,9 @@ class Immobilisation(Regles, Document):
         r = self.reevaluations.filter(statut='VALIDEE').order_by('-date', '-id').first()
         if r:
             operations.append((r.date, f'la réévaluation {r.numero}'))
+        c = self.complements.select_related('ligne_facture__facture').order_by('-date', '-id').first()
+        if c:
+            operations.append((c.date, f'le complément de valeur de la facture {c.ligne_facture.facture.numero}'))
         return max(operations, key=lambda o: o[0]) if operations else None
 
     def dotations_jusqu_au(self, jour):
@@ -393,10 +397,29 @@ class Immobilisation(Regles, Document):
     fin_amortissement.short_description = 'Fin d\'amortissement'
 
     def facture(self):
-        """Facture fournisseur d'origine, quand la fiche en est issue (écran 3.1b)."""
-        ligne = getattr(self, 'ligne_facture', None)
+        """Facture fournisseur d'origine, quand la fiche en est issue (écran 3.1b) : celle de sa première ligne de facture."""
+        ligne = self.lignes_facture.select_related('facture').order_by('id').first()
         return ligne.facture if ligne else None
     facture.short_description = 'Facture d\'origine'
+
+
+class ComplementValeur(models.Model):
+    """§ 5.3.5 — complément de valeur : une ligne de facture rattachée à la fiche une fois celle-ci en service. Il entre dans
+    la valeur brute, et le plan est recalculé à partir de la date de la facture."""
+    immobilisation = models.ForeignKey(Immobilisation, on_delete=models.PROTECT, related_name='complements',
+                                       verbose_name='Immobilisation')
+    date = models.DateField('Date')
+    montant = models.DecimalField('Montant', max_digits=18, decimal_places=2)
+    ligne_facture = models.OneToOneField('compta.LigneFacture', on_delete=models.PROTECT, related_name='complement',
+                                         verbose_name='Ligne de facture')
+
+    class Meta:
+        verbose_name = 'Complément de valeur'
+        verbose_name_plural = 'Compléments de valeur'
+        ordering = ['date', 'id']
+
+    def __str__(self):
+        return f'{self.immobilisation.numero} — complément du {self.date:%d/%m/%Y}'
 
 
 class EcheanceAmortissement(models.Model):

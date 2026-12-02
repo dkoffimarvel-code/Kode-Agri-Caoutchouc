@@ -59,7 +59,11 @@ class Parc(Ressource):
                 ('Unités d\'œuvre', ['compteur', 'releve_depart', 'unites_prevues']),
                 ('Comptes et rattachement analytique', ['compte_immobilisation', 'compte_en_cours', 'compte_amortissement',
                                                         'compte_dotation', 'compte_depreciation', 'centre_cout'])]
-    lignes = [Lignes('Dépréciations', 'depreciations', ('numero', 'date', 'sens', 'montant', 'motif', 'statut')),
+    lignes = [Lignes('Factures d\'origine', 'lignes_facture', ('facture', 'facture__fournisseur', 'libelle',
+                                                              'valeur_immobilisee')),
+              Lignes('Compléments de valeur', 'complements', ('date', 'montant', 'ligne_facture__facture',
+                                                               'ligne_facture__libelle')),
+              Lignes('Dépréciations', 'depreciations', ('numero', 'date', 'sens', 'montant', 'motif', 'statut')),
               Lignes('Réévaluations', 'reevaluations', ('numero', 'date', 'valeur_reevaluee', 'reference',
                                                          'amortissements_elimines', 'ecart', 'statut')),
               Lignes('Sorties', 'sorties', ('numero', 'date', 'type', 'prix_cession', 'vnc', 'resultat', 'statut'))]
