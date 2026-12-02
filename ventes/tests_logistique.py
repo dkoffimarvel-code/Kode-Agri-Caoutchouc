@@ -1,5 +1,5 @@
 """Frais logistiques (corrections M5-1 à M5-3) : contrats logistiques, commandes d'appel, DUS et parafiscalité."""
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal as D
 
 from django.contrib.auth.models import Group, User
@@ -502,6 +502,15 @@ class DusParafiscalite(Demo):
     def test_ecran_des_prix_caf(self):
         self.client.force_login(self.logistique)
         self.assertEqual(self.client.get('/e/prix-reference-caf/').status_code, 200)
+
+    def test_le_prix_caf_se_ramene_au_premier_du_mois_et_reste_unique_dans_le_mois(self):
+        prix = PrixReferenceCAF(mois=date(2030, 5, 15), prix=1200)
+        prix.full_clean()
+        prix.save()
+        self.assertEqual(prix.mois, date(2030, 5, 1))
+        with self.assertRaises(ValidationError) as e:
+            PrixReferenceCAF(mois=date(2030, 5, 20), prix=1300).full_clean()
+        self.assertIn('mois', e.exception.message_dict)
 
 
 class MiseAJour(Demo):
