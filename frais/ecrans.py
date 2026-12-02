@@ -31,14 +31,14 @@ class Notes(Ressource):
     sections = [('Note de frais', ['numero', 'collaborateur', 'date', 'objet', 'mission', 'statut', 'motif_refus']),
                 ('Imputation analytique par défaut', ['centre_cout', 'zone', 'campagne']),
                 ('Montants', ['total', 'tva', 'charge']),
-                ('Suivi', ['saisie_par', 'approbateur', 'date_comptable', 'ecriture', 'remboursement'])]
+                ('Suivi', ['saisie_par', 'approbateur', 'date_comptable', 'ecriture'])]
     lignes = [Lignes(
         'Dépenses', 'depenses',
         ('date', 'categorie', 'libelle', 'justificatif', 'montant_devise', 'devise', 'taux_change', 'montant', 'tva_deductible',
          'charge', 'affectation'),
         champs=['date', 'categorie', 'libelle', 'devise', 'montant_devise', 'taux_change', 'tva', 'justificatif', 'centre_cout',
                 'zone', 'campagne'],
-        editable=lambda n: n.statut == 'BROUILLON',
+        editable=lambda n: n.statut == 'BROUILLON', pieces=True,
         actions=[
             Action('requalifier', 'Catégorie et TVA', s.requalifier_depense, lambda d: d.note.statut == 'APPROUVEE',
                    roles=COMPTABLES, champs=[('categorie', 'Catégorie', _choix(CategorieFrais, actif=True), False),
@@ -48,7 +48,9 @@ class Notes(Ressource):
                    champs=[('centre_cout', 'Compte analytique', _choix(CentreCout, actif=True, type__in=('PRINCIPAL', 'INDIRECT')),
                             False),
                            ('zone', 'Zone de collecte', _choix(ZoneCollecte, actif=True), False),
-                           ('campagne', 'Campagne', _choix(Campagne), False)])])]
+                           ('campagne', 'Campagne', _choix(Campagne), False)])]),
+              Lignes('Remboursements', 'lignes_remboursement',
+                     ('remboursement', 'remboursement__date', 'remboursement__statut', 'montant'))]
     actions = [
         Action('soumettre', 'Soumettre', s.soumettre, lambda n: n.statut == 'BROUILLON', style='primaire'),
         Action('reprendre', 'Reprendre en brouillon', s.reprendre, lambda n: n.statut in ('SOUMISE', 'REFUSEE')),
@@ -74,6 +76,14 @@ class Notes(Ressource):
 
     def modifiable(self, obj):
         return obj.statut == 'BROUILLON'
+
+    def sections_pour(self, obj):
+        """Une note due ou remboursée montre ce qui a été payé et ce qui reste dû (§ 5.6.3) ; pas celle d'une mission,
+        réglée à son décompte."""
+        if obj.statut not in ('COMPTABILISEE', 'REMBOURSEE') or obj.mission_id:
+            return self.sections
+        rang = next(i for i, (titre, _champs) in enumerate(self.sections) if titre == 'Montants') + 1
+        return self.sections[:rang] + [('Remboursement', ['rembourse', 'reste'])] + self.sections[rang:]
 
     def autorise(self, action, obj, user):
         if action.code in ('soumettre', 'reprendre'):
@@ -111,7 +121,7 @@ class Notes(Ressource):
 
     def liens(self, obj):
         liens = []
-        if obj.statut == 'COMPTABILISEE' and obj.remboursement_id is None:
+        if obj.statut == 'COMPTABILISEE' and obj.mission_id is None and obj.en_preparation() is None:
             liens.append(('Rembourser', reverse('creer', args=['remboursements-frais']) + f'?collaborateur={obj.collaborateur_id}'))
         return liens
 
@@ -132,9 +142,10 @@ class Remboursements(Ressource):
     periode = 'date'
     champs = ['collaborateur', 'date', 'compte_tresorerie', 'mode', 'reference']
     sections = [('Remboursement', ['numero', 'collaborateur', 'date', 'compte_tresorerie', 'mode', 'reference', 'total', 'statut'])]
-    lignes = [Lignes('Notes remboursées', 'notes', ('numero', 'date', 'objet', 'total', 'statut'),
-                     actions=[Action('retirer', 'Retirer', s.retirer_note,
-                                     lambda n: n.remboursement is not None and n.remboursement.statut == 'BROUILLON')])]
+    # Le comptable baisse le montant d'une note ou la retire ; « Reprendre les notes dues » la rend (§ 5.6.3).
+    lignes = [Lignes('Notes remboursées', 'lignes', ('note', 'note__date', 'note__objet', 'note__total', 'montant'),
+                     champs=['montant'], editable=lambda r: r.statut == 'BROUILLON', ajout=False,
+                     prefetch=('note__depenses',))]
     actions = [
         Action('reprendre', 'Reprendre les notes dues', s.rattacher_notes, lambda r: r.statut == 'BROUILLON'),
         Action('valider', 'Valider le paiement', s.valider_remboursement, lambda r: r.statut == 'BROUILLON', style='primaire',
@@ -170,7 +181,7 @@ class Remboursements(Ressource):
 
     def apres_enregistrement(self, obj, request):
         s.liberer_notes_etrangeres(obj)             # si le collaborateur vient d'être changé
-        if not obj.notes.exists():
+        if not obj.lignes.exists():
             s.rattacher_notes(obj)
 
 

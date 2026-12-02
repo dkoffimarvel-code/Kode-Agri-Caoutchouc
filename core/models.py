@@ -80,6 +80,7 @@ PARAMS_DEFAUT = {
                              '68,69,73'),
     'CAPEX_DEPASSEMENT': ('CAPEX — commande dépassant la dotation du bon (BLOQUER ou ALERTER)', 'BLOQUER'),
     'NDF_PIECES_OBLIGATOIRES': ('Justificatifs exigés pour soumettre une note de frais', '1'),
+    'NDF_JUSTIFICATIF_PAR_LIGNE': ('Notes de frais — un justificatif exigé par dépense (OUI ou NON)', 'NON'),
     'POINTAGE_TOLERANCE_MINUTES': ('Pointage — tolérance de retard ou de départ anticipé (minutes)', '5'),
     'POINTAGE_DOUBLON_MINUTES': ('Pointage — deux pointages de même sens en moins de N minutes font un doublon', '5'),
     'POINTAGE_MARGE_HEURES': ('Pointage — avance maximale d\'une entrée sur l\'horaire théorique (heures)', '2'),

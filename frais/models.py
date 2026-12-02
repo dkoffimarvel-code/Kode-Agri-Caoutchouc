@@ -65,8 +65,6 @@ class NoteFrais(Document):
     date_comptable = models.DateField('Date comptable', null=True, editable=False)
     ecriture = models.ForeignKey(Ecriture, null=True, on_delete=models.PROTECT, related_name='+', editable=False,
                                  verbose_name='Pièce comptable')
-    remboursement = models.ForeignKey('RemboursementFrais', null=True, on_delete=models.SET_NULL, related_name='notes',
-                                      editable=False, verbose_name='Remboursement')
     mission = models.ForeignKey('rh.OrdreMission', null=True, blank=True, on_delete=models.PROTECT, related_name='notes_frais',
                                 verbose_name='Ordre de mission',
                                 help_text='Frais réels d\'une mission : ils sont repris à son décompte et imputés sur son '
@@ -88,6 +86,22 @@ class NoteFrais(Document):
         """Montant payé par le collaborateur, toutes taxes comprises : c'est ce qui lui est dû."""
         return sum((d.montant for d in self.depenses.all()), ZERO)
     total.short_description = 'Total à rembourser'
+
+    def rembourse(self):
+        """Ce que les remboursements payés ont déjà versé pour la note (§ 5.6.3)."""
+        return sum((l.montant for l in self.lignes_remboursement.all() if l.remboursement.statut == 'VALIDE'), ZERO)
+    rembourse.short_description = 'Déjà remboursé'
+
+    def reste(self):
+        """Ce que la note doit encore au collaborateur : rien une fois remboursée, y compris la note d'une mission
+        soldée à son décompte."""
+        return ZERO if self.statut == 'REMBOURSEE' else self.total() - self.rembourse()
+    reste.short_description = 'Reste à rembourser'
+
+    def en_preparation(self):
+        """Le remboursement en préparation qui porte la note, s'il y en a un."""
+        return next((l.remboursement for l in self.lignes_remboursement.all() if l.remboursement.statut == 'BROUILLON'),
+                    None)
 
     def tva(self):
         return sum((d.tva_deductible() for d in self.depenses.select_related('categorie')), ZERO)
@@ -113,8 +127,8 @@ class DepenseFrais(models.Model):
     tva = models.DecimalField('TVA récupérable', max_digits=14, decimal_places=2, null=True, blank=True,
                               help_text='Vide : calculée au taux de TVA sur les achats quand la catégorie la rend '
                                         'récupérable. Sinon, le montant lu sur le justificatif.')
-    justificatif = models.CharField('Justificatif', max_length=60, blank=True,
-                                    help_text='N° du reçu, du ticket ou de la facture joint à la note.')
+    justificatif = models.CharField('N° du justificatif', max_length=60, blank=True,
+                                    help_text='N° du reçu, du ticket ou de la facture.')
     centre_cout = models.ForeignKey(CentreCout, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
                                     limit_choices_to=IMPUTABLES, verbose_name='Compte analytique',
                                     help_text='Vide : celui de la note.')
@@ -224,5 +238,33 @@ class RemboursementFrais(Document):
         ordering = ['-date', '-id']
 
     def total(self):
-        return sum((n.total() for n in self.notes.all()), ZERO)
+        return sum((l.montant for l in self.lignes.all()), ZERO)
     total.short_description = 'Montant payé'
+
+
+class LigneRemboursement(models.Model):
+    """Une note payée par le remboursement, en tout ou en partie : jamais au-delà de ce qu'elle doit encore (§ 5.6.3)."""
+    remboursement = models.ForeignKey(RemboursementFrais, on_delete=models.CASCADE, related_name='lignes')
+    note = models.ForeignKey(NoteFrais, on_delete=models.PROTECT, related_name='lignes_remboursement',
+                             verbose_name='Note de frais')
+    montant = models.DecimalField('Montant remboursé', max_digits=14, decimal_places=2)
+
+    class Meta:
+        verbose_name = 'Note remboursée'
+        verbose_name_plural = 'Notes remboursées'
+        ordering = ['id']
+        constraints = [models.UniqueConstraint(fields=['remboursement', 'note'], name='une_ligne_par_note_et_remboursement')]
+
+    def __str__(self):
+        return f'{self.remboursement.numero} — {self.note.numero}'
+
+    def clean(self):
+        if self.montant is None or not self.note_id:
+            return
+        self.montant = arrondi(self.montant)                # aux décimales de la devise de tenue, comme la dette
+        if self.montant <= 0:
+            raise ValidationError({'montant': 'Le montant remboursé doit être positif.'})
+        reste = self.note.reste()
+        if self.montant > reste:
+            raise ValidationError({'montant': 'Le montant ne dépasse pas le reste à rembourser de la note : '
+                                              f'{montant_affiche(reste)}.'})

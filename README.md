@@ -11,7 +11,7 @@ planteur au conteneur embarqué et à sa traduction comptable :
 | Module 3 — Immobilisations | Catégories portant les règles par défaut (méthode, durée, comptes, compte analytique), fiche créée à la main ou par une ligne de facture fournisseur marquée immobilisable, immobilisations en cours, tableau d'amortissement linéaire ou dégressif sur toute la durée d'utilité, reprise d'un parc existant, comptabilisation mensuelle des dotations avec leur rattachement analytique, cession et mise au rebut (valeur nette comptable, plus ou moins-value, facture de cession), dépréciation et réévaluation, amortissement par unités d'œuvre sur le compteur d'une machine, fiche regroupant plusieurs factures, inventaire physique avec état des écarts, import en masse du parc existant, annulation d'une mise en service ou de dotations par demande approuvée, vue d'ensemble du parc et indicateurs |
 | Module 4 — Production et qualité | OF de mélange, de production et d'essai, paniers, colis sérialisés de 1 260 kg, consommation au DRC de référence et magasin « Écart DRC », laboratoire et classement TSR10 / TSR20 / OFFSPECS, déclassement, reconditionnement, clôture et coût de revient, contrôles qualité |
 | Module 5 — Logistique et vente | Contrats Spot / Long terme, sous-contrats, ordres de voyage et conteneurs, empotage, contrôle à libération, bon d'expédition, transfert au port, départ navire, contrats logistiques signés par la direction et commandes d'appel aux transporteurs et aux transitaires, DUS sur le prix de référence CAF du mois et parafiscalité au compte du transitaire, facture export, clôture documentaire |
-| Module 6 — Notes de frais | Fiches des collaborateurs avec leur hiérarchie, catégories de dépenses rattachées à un compte de charge, saisie de la note et de ses justificatifs, soumission, approbation par le responsable hiérarchique, refus motivé, comptabilisation de la charge, de la TVA récupérable et de la dette envers le salarié, imputation analytique par centre de coûts, zone ou campagne, correction d'imputation propagée, remboursement groupé par collaborateur, confidentialité des données RH |
+| Module 6 — Notes de frais | Fiches des collaborateurs avec leur hiérarchie, catégories de dépenses rattachées à un compte de charge, saisie de la note et de ses justificatifs, joints à la note ou à chaque dépense, soumission, approbation par le responsable hiérarchique, refus motivé, comptabilisation de la charge, de la TVA récupérable et de la dette envers le salarié, imputation analytique par centre de coûts, zone ou campagne, correction d'imputation propagée, remboursement groupé par collaborateur, en une ou plusieurs fois, confidentialité des données RH |
 | Module 7 — Ressources humaines | Fiche employé et contrats de travail avec avenants (poste, site, compte analytique, horaire théorique, rémunération, période d'essai), pointage dans KODE, à une borne en mode kiosque ou reçu d'un logiciel de pointage par une interface (API), feuilles de pointage rapprochées de l'horaire théorique (retards, départs anticipés, heures supplémentaires, oublis), arbitrage des anomalies, contrôle puis validation avant la paie, types de congé, de permission et d'absence paramétrables, acquisition mensuelle et soldes de congés, demandes avec leur circuit de validation (responsable hiérarchique puis service RH), barème de maintien du salaire en maladie, calendrier des jours fériés, calendrier de présence, registre des absences, espace personnel du collaborateur ; **paie** : rubriques de gain, de retenue et de charge patronale dont le calcul (montant fixe, pourcentage d'une base plafonnée, formule) vit dans des versions datées, structures de paie au mois et à l'heure, cotisations CNPS et barème de l'ITS paramétrables, éléments individuels et acomptes, paie du mois calculée par le service RH, soumise puis validée par la direction, comptabilisée avec son imputation analytique et payée, bulletin imprimable, journal de paie, déclarations sociales et fiscale, masse salariale ; **missions** : ordre de mission, barème des indemnités, approbation hiérarchique, avance, décompte au retour avec les notes de frais rattachées, régularisation par la trésorerie ou par la paie, suivi des avances et coût des missions ; **recrutement** : demande de personnel et son circuit d'approbation, ouverture du poste, pipeline des candidatures par étapes paramétrables avec évaluations partagées, proposition et décision d'embauche bornée par la période d'essai de la catégorie, création de la fiche employé et du contrat sans ressaisie, suivi de la prise de fonction (déclaration CNPS, visite médicale, certificat d'aptitude) ; **formation et carrière** : plan de formation, sessions, séances et présences, résultats et mise à jour des compétences, référentiel et matrice des compétences, entretiens de carrière et leur calendrier, contributions et financements du FDFP |
 | Module 8 — Comptabilité et finance | Écritures automatiques dont le journal et les comptes se paramètrent tous (règles de comptabilisation, positions fiscales, compte de tiers par fiche), compte d'attente « biens reçus non facturés », facture fournisseur sur réception avec rapprochement à trois niveaux, factures clients de vente locale avec TVA collectée, factures d'avoir sur les ventes locales et export (retour de colis, réclamation, annulation, remboursement ou imputation), facture normalisée électronique (FNE) certifiée par la plateforme de la DGI, règlements et encaissements avec écarts de change, comptes de caisse et de banque, rapprochement bancaire avec un format de relevé par banque, planning de trésorerie mensuel et hebdomadaire, position de change, régularisations avec extourne automatique, abonnements, charges à répartir, provisions, verrou de période, balance générale, grand livre, balance âgée clients |
 | Module 9 — Contrôle de gestion | Journal analytique alimenté par tous les modules (activité, grade, campagne, site, zone de collecte), routine d'import et réconciliation avec la comptabilité générale, correction des affectations, unités d'œuvre et répartition mensuelle des charges indirectes par compte général, cascade du coût de revient FOB et du coût complet, compte de résultat de gestion (mois, cumul, budget, exercice précédent), reporting des coûts par grade, site et zone, coûts standards et écarts, budget en deux couches (maquette depuis les réalisés, import Excel, validation en deux temps, verrouillage, révisions), suivi budget / réalisé avec écarts sur quantité et sur prix, bons à budgétiser CAPEX, indicateurs clés et alertes, tableau de trésorerie glissant sur treize semaines, business plan et scénarios |
@@ -58,8 +58,9 @@ valider.
 
 Pour les notes de frais, cinq collaborateurs sont rattachés à leur responsable (la direction, `collecte`, `logistique`
 et `compta` ont une fiche ; un chauffeur n'a pas de compte et le service RH, `rh`, saisit pour lui), avec six notes : une
-remboursée, une comptabilisée à rembourser, une approuvée à comptabiliser, une soumise à approuver par la direction, un
-brouillon et une note refusée à corriger.
+remboursée ; une comptabilisée, remboursée en partie, dont le reste est en préparation et dont chaque dépense porte son
+reçu ; une approuvée à comptabiliser ; une soumise à approuver par la direction ; un brouillon et une note refusée à
+corriger.
 
 Pour les ressources humaines, le jeu compte neuf salariés avec leur contrat et leur responsable. `production` est le
 chef d'atelier, Koffi Brou ; ses deux opérateurs n'ont pas de compte et pointent à la borne (connectez-vous avec
@@ -318,6 +319,11 @@ référentiel des devises est chargé, et complété des codes déjà employés 
 documents), avec leur code pour libellé et symbole et deux décimales : à compléter dans Paramétrage → Devises. Les
 dépenses des notes de frais déjà saisies sont reprises en XOF au cours 1, leur montant payé égal à leur montant.
 
+À l'arrivée des justificatifs par ligne et du remboursement en plusieurs fois (correction du module 6), chaque note
+déjà portée par un remboursement en devient une ligne, pour son total : rien ne change pour les remboursements passés
+ou en préparation. `initialiser` crée le paramètre `NDF_JUSTIFICATIF_PAR_LIGNE` à NON : les justificatifs joints à la
+note suffisent, comme avant.
+
 ```bash
 python manage.py test
 ```
@@ -503,7 +509,7 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   Les lignes sans date ou sans montant (soldes, sous-totaux) sont ignorées et comptées.
 - **Planning de trésorerie** : décomptes fond de tasse, factures fournisseurs, réceptions non facturées, factures
   export et sous-contrats non facturés sont projetés automatiquement, de même que les investissements reçus ou
-  facturés et les cessions à encaisser (module 3) et les notes de frais dues au personnel (module 6) ; emprunts,
+  facturés et les cessions à encaisser (module 3) et le reste dû des notes de frais (module 6) ; emprunts,
   crédits spots, impôts et investissements seulement projetés se saisissent en échéances.
 - **Ventes locales** (non décrites par le cahier, qui ne détaille que l'export) : une facture client dans la devise de
   tenue porte des colis vendus entiers à un prix au kilogramme et des lignes libres sur un compte de produit ; la TVA
@@ -646,9 +652,13 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   sont jamais proposés comme tiers dans les autres écrans. La dette envers chaque salarié reste nominative en
   comptabilité (grand livre auxiliaire, § 8.5).
 - **Saisie** : la note regroupe des dépenses ; chacune a une catégorie, qui donne son compte de charge, un montant payé
-  toutes taxes comprises, sa devise et la référence de son justificatif. Le collaborateur saisit ses propres notes ;
-  le service RH, l'administration et la comptabilité saisissent pour un collaborateur sans accès à l'ERP. Les
-  justificatifs se joignent à la note (au moins un pour la soumettre ; le nombre exigé est un paramètre général).
+  toutes taxes comprises, sa devise et le numéro de son justificatif. Le collaborateur saisit ses propres notes ;
+  le service RH, l'administration et la comptabilité saisissent pour un collaborateur sans accès à l'ERP.
+- **Justificatifs** (§ 5.6.2) : ils se joignent à la note, ou à chaque dépense en même temps que sa saisie ou sa
+  modification, aux formats et à la taille admis pour les pièces jointes. Ceux d'une dépense s'affichent sur sa ligne
+  et ne se téléchargent qu'avec le droit de voir la note ; retirer la dépense les retire. Il en faut au moins un, sur
+  la note ou ses dépenses, pour la soumettre (le nombre exigé est un paramètre général) ; le paramètre
+  `NDF_JUSTIFICATIF_PAR_LIGNE` à OUI exige en plus un justificatif par dépense.
 - **Dépenses en devises** (§ 5.6.1) : une dépense se saisit dans la devise payée, par défaut la devise de tenue. Hors de
   celle-ci, le cours est obligatoire (unités de la devise de tenue pour une unité de la devise de la dépense, jusqu'à
   huit décimales) et le montant converti est arrondi dans la devise de tenue : au franc en XOF, au centime en euros. Le
@@ -671,16 +681,20 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   collaborateur. Avant de comptabiliser, la comptabilité peut requalifier une dépense (catégorie, TVA).
 - **Correction d'imputation** (§ 9.1.3) : sur la dépense, dès l'approbation ; si la note est comptabilisée, la
   correction se propage au journal analytique. Le compte de charge, lui, ne change plus après la comptabilisation.
-- **Remboursement** : un paiement par collaborateur, pour une ou plusieurs de ses notes comptabilisées, par caisse,
-  banque ou mobile money dans la devise de tenue. Il solde et lettre la dette de chaque note, et ne crée qu'un
-  mouvement de trésorerie, comme sur le relevé bancaire. Les notes dues figurent au planning de trésorerie, à la nature
-  « Personnel ». La fiche du collaborateur tient son compte : ce qui lui reste dû et ses écritures, lettrées une fois
-  payées (§ 8.5).
-- **Limites connues** : l'avance et l'ordre de mission relèvent du module 7, qui reprend
-  les notes rattachées à une mission dans son décompte ; pas de
-  plafond par catégorie ni d'indemnité kilométrique ; les justificatifs sont joints à la note, pas à chaque ligne ; une
-  note se rembourse en entier ; une
-  note comptabilisée ne s'annule pas depuis le module.
+- **Remboursement** (§ 5.6.3) : un paiement par collaborateur, pour une ou plusieurs de ses notes comptabilisées, par
+  caisse, banque ou mobile money dans la devise de tenue. Il reprend chaque note due pour ce qu'elle doit encore ; le
+  comptable peut baisser le montant d'une ligne, jamais au-delà de ce reste, ou la retirer (« Reprendre les notes
+  dues » la rend). Une note n'est en préparation que sur un remboursement à la fois. À la validation, le reste de
+  chaque note est relu : la note payée en entier passe « Remboursée » et sa dette est lettrée ; une note payée en
+  partie reste due pour la différence, que le message rappelle, et se reprend sur un paiement suivant. Le paiement ne
+  crée qu'un mouvement de trésorerie, comme sur le relevé bancaire. La fiche de la note montre ce qui a déjà été
+  remboursé, ce qui reste dû et ses remboursements. Le planning de trésorerie (nature « Personnel »), la tâche « Notes
+  de frais à rembourser », la page « Remboursements à effectuer » et la fiche du collaborateur comptent ce reste ; la
+  fiche tient le compte du collaborateur : ce qui lui reste dû et ses écritures, lettrées une fois la note soldée
+  (§ 8.5).
+- **Limites connues** : l'avance et l'ordre de mission relèvent du module 7, qui reprend les notes rattachées à une
+  mission dans son décompte ; pas de plafond par catégorie ni d'indemnité kilométrique ; une note comptabilisée ne
+  s'annule pas depuis le module, ni un remboursement validé.
 
 ### Module 7 — Ressources humaines (première livraison : personnel, temps, congés et absences)
 

@@ -9,13 +9,13 @@ from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from core.crud import cloisonner, fabrique
+from core.crud import cloisonner, fabrique, nombre
 from compta import services as cs
 from core.models import (Campagne, CentreCout, CentreGestion, CompteTresorerie, Ecriture, EcritureAnalytique, ErreurMetier,
                          Historique, LigneEcriture, MouvementTresorerie, Parametre, PieceJointe, PositionFiscale, Tiers,
-                         ZoneCollecte, acces_rh)
+                         ZoneCollecte, acces_rh, montant_affiche)
 from frais import services as s
-from frais.models import CategorieFrais, DepenseFrais, NoteFrais, RemboursementFrais
+from frais.models import CategorieFrais, DepenseFrais, LigneRemboursement, NoteFrais, RemboursementFrais
 
 J = date(2026, 3, 10)
 
@@ -460,7 +460,8 @@ class Comptabilisation(Base):
 
 
 class Remboursement(Base):
-    """Écran 6.4 — le remboursement solde la dette envers le collaborateur (§ 8.5.2) : un paiement pour ses notes."""
+    """Écran 6.4 — le remboursement solde la dette envers le collaborateur (§ 8.5.2) : un paiement pour ses notes, en
+    tout ou en partie (§ 5.6.3)."""
     @classmethod
     def setUpTestData(cls):
         super().setUpTestData()
@@ -472,14 +473,29 @@ class Remboursement(Base):
         s.rattacher_notes(r)
         return r
 
+    @staticmethod
+    def lignes(r):
+        return [(l.note, l.montant) for l in r.lignes.order_by('id')]
+
+    def partiel(self, note, montant):
+        """Un remboursement de la note ramené à `montant`, puis validé : (remboursement, message)."""
+        r = self.remboursement()
+        ligne = r.lignes.get(note=note)
+        ligne.montant = D(montant)
+        ligne.full_clean()
+        ligne.save()
+        return r, s.valider_remboursement(r)
+
     def test_un_seul_paiement_solde_les_notes_du_collaborateur(self):
         plein = self.comptabilisee()                                     # 30 000 F
         sejour = self.comptabilisee({'categorie': self.hebergement, 'montant': 118000})
         r = self.remboursement(reference='VIR-0320')
-        self.assertEqual((r.numero, list(r.notes.order_by('id')), r.total()), ('RBF-2026-0001', [plein, sejour], 148000))
+        self.assertEqual((r.numero, self.lignes(r), r.total()),
+                         ('RBF-2026-0001', [(plein, 30000), (sejour, 118000)], 148000))
         s.valider_remboursement(r)
         r.refresh_from_db()
-        self.assertEqual((r.statut, [n.statut for n in r.notes.all()]), ('VALIDE', ['REMBOURSEE', 'REMBOURSEE']))
+        self.assertEqual((r.statut, [n.statut for n in NoteFrais.objects.order_by('id')]),
+                         ('VALIDE', ['REMBOURSEE', 'REMBOURSEE']))
         # La dette de chaque note est soldée et lettrée ; la banque ne montre qu'un virement.
         self.assertEqual((solde('4286', tiers=self.koffi), solde('521')), (0, -148000))
         self.assertEqual(sorted((e.piece, e.journal.code, e.date, e.total()) for e in Ecriture.objects.filter(
@@ -498,20 +514,17 @@ class Remboursement(Base):
         s.comptabiliser(du_chef)
         a_payer = self.comptabilisee()
         premier, second = self.remboursement(), self.remboursement()
-        self.assertEqual((list(premier.notes.all()), list(second.notes.all())), ([a_payer], []))    # jamais deux fois
+        self.assertEqual((self.lignes(premier), self.lignes(second)), ([(a_payer, 30000)], []))    # jamais deux fois
         with self.assertRaisesMessage(ErreurMetier, 'aucune note'):
             s.valider_remboursement(second)
 
     def test_une_note_se_retire_d_un_remboursement_en_preparation(self):
         gardee, retiree = self.comptabilisee(), self.comptabilisee()
         r = self.remboursement()
-        s.retirer_note(NoteFrais.objects.get(pk=retiree.pk))            # relue : elle porte désormais le remboursement
+        r.lignes.get(note=retiree).delete()                              # le bouton « Retirer » de sa ligne
         s.valider_remboursement(r)
-        self.assertEqual([(n.statut, n.remboursement) for n in NoteFrais.objects.order_by('id')],
-                         [('REMBOURSEE', r), ('COMPTABILISEE', None)])
+        self.assertEqual([n.statut for n in NoteFrais.objects.order_by('id')], ['REMBOURSEE', 'COMPTABILISEE'])
         self.assertEqual(solde('4286', tiers=self.koffi), -30000)       # la note retirée reste due
-        with self.assertRaises(ErreurMetier):
-            s.retirer_note(NoteFrais.objects.get(pk=gardee.pk))          # déjà remboursée
 
     def test_controles_du_remboursement(self):
         self.comptabilisee()
@@ -536,7 +549,7 @@ class Remboursement(Base):
         s.rattacher_notes(r)                                             # la note de Koffi est libérée, le chef n'en a pas
         with self.assertRaisesMessage(ErreurMetier, 'aucune note'):
             s.valider_remboursement(r)
-        self.assertEqual((NoteFrais.objects.get().remboursement, MouvementTresorerie.objects.count()), (None, 0))
+        self.assertEqual((LigneRemboursement.objects.count(), MouvementTresorerie.objects.count()), (0, 0))
 
     def test_le_remboursement_par_mobile_money_credite_son_compte(self):
         self.comptabilisee()
@@ -561,6 +574,120 @@ class Remboursement(Base):
                          [('CHARGES', 'Personnel', 118000)])
         s.valider_remboursement(self.remboursement())
         self.assertEqual(cs.flux_prevus(date(2026, 3, 21)), [])
+
+    # ---------------------------------------------------------------- En plusieurs fois (§ 5.6.3)
+
+    def test_un_remboursement_partiel_laisse_le_reste_du(self):
+        note = self.comptabilisee()                                      # 30 000 F
+        _, message = self.partiel(note, 10000)
+        self.assertEqual(message, f'{montant_affiche(10000)} remboursés à Koffi Yao pour 1 note(s). '
+                                  f'Restent dus : {note.numero} ({montant_affiche(20000)}).')
+        note.refresh_from_db()
+        self.assertEqual((note.statut, note.rembourse(), note.reste()), ('COMPTABILISEE', 10000, 20000))
+        self.assertEqual(solde('4286', tiers=self.koffi), -20000)
+        self.assertFalse(LigneEcriture.objects.filter(compte__numero='4286').exclude(lettrage='').exists())
+        self.assertEqual([m.montant for m in MouvementTresorerie.objects.all()], [-10000])
+        second = self.remboursement()
+        self.assertEqual(self.lignes(second), [(note, 20000)])            # le reste, et lui seul
+        self.assertEqual(s.valider_remboursement(second), f'{montant_affiche(20000)} remboursés à Koffi Yao pour 1 note(s).')
+        note.refresh_from_db()
+        self.assertEqual((note.statut, note.reste(), solde('4286', tiers=self.koffi)), ('REMBOURSEE', 0, 0))
+        dette = LigneEcriture.objects.filter(compte__numero='4286')
+        self.assertEqual((dette.count(), dette.filter(lettrage='').count()), (3, 0))      # la dette et ses deux paiements
+        self.assertEqual(Ecriture.objects.filter(piece=note.numero, lignes__compte__numero='521').distinct().count(), 2)
+
+    def test_un_montant_ne_depasse_jamais_le_reste(self):
+        note = self.comptabilisee()
+        self.partiel(note, 10000)
+        ligne = self.remboursement().lignes.get()
+        for montant, message in ((D('20001'), 'Le montant ne dépasse pas le reste à rembourser de la note : '
+                                              f'{montant_affiche(20000)}.'),
+                                 (D('0'), 'Le montant remboursé doit être positif.')):
+            ligne.montant = montant
+            with self.assertRaises(ValidationError) as erreur:
+                ligne.full_clean()
+            self.assertEqual(erreur.exception.message_dict['montant'], [message])
+        ligne.montant = D('10000.4')
+        ligne.full_clean()
+        self.assertEqual(ligne.montant, 10000)                           # au franc près, comme la dette
+
+    def test_la_validation_relit_le_reste_de_chaque_note(self):
+        note = self.comptabilisee()
+        premier = self.remboursement()
+        second = RemboursementFrais.objects.create(collaborateur=self.koffi, date=date(2026, 3, 21), compte_tresorerie=self.banque)
+        LigneRemboursement.objects.create(remboursement=second, note=note, montant=30000)   # préparé pour la même note
+        s.valider_remboursement(premier)
+        with self.assertRaisesMessage(ErreurMetier, f'La note {note.numero} est déjà entièrement remboursée : retirez-la de '
+                                                    'ce remboursement.'):
+            s.valider_remboursement(second)
+        self.assertEqual(MouvementTresorerie.objects.count(), 1)
+        autre = self.comptabilisee()
+        self.partiel(autre, 10000)
+        troisieme = RemboursementFrais.objects.create(collaborateur=self.koffi, date=date(2026, 3, 22), compte_tresorerie=self.banque)
+        LigneRemboursement.objects.create(remboursement=troisieme, note=autre, montant=30000)
+        with self.assertRaises(ErreurMetier) as e:
+            s.valider_remboursement(troisieme)
+        self.assertEqual(e.exception.messages, [f'La note {autre.numero} ne doit plus que {montant_affiche(20000)} au '
+                                                'collaborateur : ramenez sa ligne à ce montant.'])
+
+    def test_un_remboursement_ne_se_valide_qu_une_fois(self):
+        """Deux validations du même remboursement, chacune sur une copie chargée avant l'autre (deux onglets, un double
+        clic) : la seconde relit le remboursement et s'arrête ; le paiement partiel n'est enregistré qu'une fois."""
+        note = self.comptabilisee()                                      # 30 000 F, payée 10 000
+        r = self.remboursement()
+        ligne = r.lignes.get()
+        ligne.montant = D(10000)
+        ligne.save()
+        copie = RemboursementFrais.objects.get(pk=r.pk)                  # chargée avant la première validation
+        s.valider_remboursement(r)
+        with self.assertRaisesMessage(ErreurMetier, 'Ce remboursement est déjà validé.'):
+            s.valider_remboursement(copie)
+        self.assertEqual((MouvementTresorerie.objects.count(), solde('4286', tiers=self.koffi), note.reste()),
+                         (1, -20000, 20000))
+
+    def test_le_reste_du_remplace_le_total_partout(self):
+        note = self.comptabilisee()                                      # 30 000 F, payée 10 000
+        self.partiel(note, 10000)
+        self.comptabilisee({'categorie': self.hebergement, 'montant': 118000})
+        attente, = s.a_rembourser()
+        self.assertEqual((attente['collaborateur'], len(attente['notes']), attente['total']), (self.koffi, 2, 138000))
+        self.assertEqual(s.compte_collaborateur(self.koffi)['du'], 138000)
+        self.assertEqual(sorted(flux[3] for flux in cs.flux_prevus(date(2026, 3, 21))), [20000, 118000])
+        taches = {t[0]: t[1] for t in s.taches(utilisateur('fatou', 'Comptabilité'))}
+        self.assertEqual(taches['Notes de frais à rembourser'], 2)
+
+
+class EcranDuRemboursement(Base):
+    """Écran 6.4 — le comptable baisse le montant d'une note ou la retire, puis valide le paiement (§ 5.6.3)."""
+    def setUp(self):
+        self.client.force_login(utilisateur('fatou', 'Comptabilité'))
+
+    def test_le_comptable_baisse_un_montant_ou_retire_une_note(self):
+        plein = self.comptabilisee()
+        sejour = self.comptabilisee({'categorie': self.hebergement, 'montant': 118000})
+        self.client.post('/e/remboursements-frais/nouveau/', {
+            'collaborateur': self.koffi.pk, 'date': '2026-03-20', 'compte_tresorerie': CompteTresorerie.objects.get(code='BQ-XOF').pk,
+            'mode': 'VIREMENT', 'reference': 'VIR-1'})
+        r = RemboursementFrais.objects.get(reference='VIR-1')
+        self.assertEqual([(l.note, l.montant) for l in r.lignes.order_by('id')], [(plein, 30000), (sejour, 118000)])
+        fiche = f'/e/remboursements-frais/{r.pk}/'
+        tableau, = self.client.get(fiche).context['tableaux']
+        self.assertEqual((bool(tableau['editable']), tableau['form']), (True, None))     # des lignes à ajuster, pas à ajouter
+        ligne = r.lignes.get(note=sejour)
+        modifier = f'{fiche}lignes/lignes/{ligne.pk}/modifier/'
+        self.assertContains(self.client.post(modifier, {'montant': '118001'}), 'reste à rembourser de la note')
+        ligne.refresh_from_db()
+        self.assertEqual(ligne.montant, 118000)
+        self.assertRedirects(self.client.post(modifier, {'montant': '50000'}), fiche, fetch_redirect_response=False)
+        self.client.post(f'{fiche}lignes/lignes/{r.lignes.get(note=plein).pk}/supprimer/')
+        self.client.post(f'{fiche}action/valider/')
+        r.refresh_from_db()
+        sejour.refresh_from_db()
+        self.assertEqual((r.statut, r.total(), sejour.statut, sejour.reste()), ('VALIDE', 50000, 'COMPTABILISEE', 68000))
+        page = self.client.get(f'/e/notes-frais/{sejour.pk}/')
+        for texte in ('Reste à rembourser', nombre(D(68000)), r.numero, f'?collaborateur={self.koffi.pk}'):
+            self.assertContains(page, texte)
+        self.assertEqual(self.client.post(f'{fiche}lignes/lignes/{r.lignes.get().pk}/supprimer/').status_code, 403)
 
 
 @override_settings(MEDIA_ROOT='/tmp/kode-test-media')
@@ -641,7 +768,7 @@ class DepensesEnDevises(Base):
 class Ecrans(TestCase):
     """Les écrans du module sur le jeu de démonstration : saisie, approbation, comptabilisation, remboursement, droits.
 
-    Le jeu contient six notes : celle d'Awa remboursée, celle de Serge comptabilisée, celle d'Ibrahim approuvée, une
+    Le jeu contient six notes : celle d'Awa remboursée, celle de Serge remboursée en partie, celle d'Ibrahim approuvée, une
     d'Awa soumise, un brouillon de Fatou et une note refusée de Serge.
     """
     @classmethod
@@ -703,30 +830,38 @@ class Ecrans(TestCase):
         self.client.post(f'/e/notes-frais/{n.pk}/action/comptabiliser/', {'date': ''})
         n.refresh_from_db()
         self.assertEqual((n.statut, n.ecriture.total()), ('COMPTABILISEE', 60000))
-        # Écran 6.4 : deux collaborateurs attendent leur remboursement ; celui de Serge se prépare et se valide.
-        attente = self.client.get('/frais/a-rembourser/').context['attente']
-        self.assertEqual(sorted(a['collaborateur'].nom for a in attente), ['Ibrahim Sanogo', 'Serge Aka'])
-        serge = Tiers.objects.get(nom='Serge Aka')
-        banque = CompteTresorerie.objects.get(code='BQ-XOF')
-        due = self.note('COMPTABILISEE', collaborateur=serge)
-        lien = f'/e/remboursements-frais/nouveau/?collaborateur={serge.pk}'
-        self.assertContains(self.client.get(f'/e/notes-frais/{due.pk}/'), lien)             # de la note à son remboursement
-        prepare = self.client.get(lien).context['form']                  # payé comme il le souhaite : par virement
-        self.assertEqual((prepare.initial['mode'], prepare.initial['compte_tresorerie']), ('VIREMENT', banque.pk))
-        self.client.post('/e/remboursements-frais/nouveau/', {
-            'collaborateur': serge.pk, 'date': f'{timezone.localdate():%Y-%m-%d}', 'compte_tresorerie': banque.pk,
-            'mode': 'VIREMENT', 'reference': 'VIR-SERGE'})
-        r = RemboursementFrais.objects.get(reference='VIR-SERGE')
-        self.assertEqual([x.collaborateur for x in r.notes.all()], [serge])                  # ses notes dues sont reprises
-        # Le collaborateur corrigé sur le brouillon, les notes reprises changent avec lui.
-        ibrahim, saisie = Tiers.objects.get(nom='Ibrahim Sanogo'), {
-            'date': f'{timezone.localdate():%Y-%m-%d}', 'compte_tresorerie': banque.pk, 'mode': 'VIREMENT', 'reference': 'VIR-SERGE'}
-        for collaborateur in (ibrahim, serge):
+        # Écran 6.4 : deux collaborateurs attendent leur remboursement ; le reste de Serge est déjà en préparation.
+        serge, ibrahim = Tiers.objects.get(nom='Serge Aka'), Tiers.objects.get(nom='Ibrahim Sanogo')
+        brouillon = RemboursementFrais.objects.get(collaborateur=serge, statut='BROUILLON')
+        page = self.client.get('/frais/a-rembourser/')
+        self.assertEqual(sorted(a['collaborateur'].nom for a in page.context['attente']), ['Ibrahim Sanogo', 'Serge Aka'])
+        self.assertContains(page, f'{brouillon.numero}</a> en préparation')
+        mission = self.note('COMPTABILISEE', collaborateur=serge)
+        self.assertNotContains(self.client.get(f'/e/notes-frais/{mission.pk}/'),
+                               f'/e/remboursements-frais/nouveau/?collaborateur={serge.pk}')   # déjà en préparation
+        self.client.post(f'/e/remboursements-frais/{brouillon.pk}/action/valider/')
+        mission.refresh_from_db()
+        self.assertEqual(mission.statut, 'REMBOURSEE')
+        lettrages = list(LigneEcriture.objects.filter(compte__numero='4286', tiers=serge).values_list('lettrage', flat=True))
+        self.assertEqual((len(lettrages), all(lettrages)), (3, True))                      # la dette et ses deux paiements
+        # Ibrahim est payé en caisse, comme il le souhaite : de sa note à son remboursement.
+        lien = f'/e/remboursements-frais/nouveau/?collaborateur={ibrahim.pk}'
+        self.assertContains(self.client.get(f'/e/notes-frais/{n.pk}/'), lien)
+        caisse = CompteTresorerie.objects.get(code='CAISSE')
+        prepare = self.client.get(lien).context['form']
+        self.assertEqual((prepare.initial['mode'], prepare.initial['compte_tresorerie']), ('CAISSE', caisse.pk))
+        saisie = {'date': f'{timezone.localdate():%Y-%m-%d}', 'compte_tresorerie': caisse.pk, 'mode': 'CAISSE',
+                  'reference': 'CAISSE-IBRAHIM'}
+        self.client.post('/e/remboursements-frais/nouveau/', {**saisie, 'collaborateur': ibrahim.pk})
+        r = RemboursementFrais.objects.get(reference='CAISSE-IBRAHIM')
+        self.assertEqual([l.note for l in r.lignes.all()], [n])                              # sa note due est reprise
+        # Le collaborateur corrigé sur le brouillon, les notes reprises changent avec lui : Serge n'a plus rien de dû.
+        for collaborateur, notes in ((serge, []), (ibrahim, [n])):
             self.client.post(f'/e/remboursements-frais/{r.pk}/modifier/', {**saisie, 'collaborateur': collaborateur.pk})
-            self.assertEqual([x.collaborateur for x in r.notes.all()], [collaborateur])
+            self.assertEqual([l.note for l in r.lignes.all()], notes)
         self.client.post(f'/e/remboursements-frais/{r.pk}/action/valider/')
         r.refresh_from_db()
-        self.assertEqual((r.statut, [x.statut for x in r.notes.all()]), ('VALIDE', ['REMBOURSEE']))
+        self.assertEqual((r.statut, [l.note.statut for l in r.lignes.all()]), ('VALIDE', ['REMBOURSEE']))
 
     def test_les_notes_et_les_fiches_sont_confidentielles(self):
         soumise, brouillon = self.note('SOUMISE'), self.note('BROUILLON')            # Awa ; Fatou
@@ -749,14 +884,14 @@ class Ecrans(TestCase):
         self.assertEqual(self.client.get('/e/collaborateurs/').context['page_obj'].paginator.count, 10)   # dont la recrue du mois
         self.assertEqual(self.client.get('/e/notes-frais/').context['page_obj'].paginator.count, 7)
         # La fiche tient le compte du collaborateur (§ 8.5) : ce qui lui reste dû et ses écritures, lettrées une fois payées.
-        # Sur le compte des frais : la note de Serge reste due ; Awa a été remboursée de sa tournée, et les frais de sa
-        # mission ont été imputés sur son avance.
+        # Sur le compte des frais : la note de Serge, payée en partie, reste due pour l'envoi express ; Awa a été remboursée
+        # de sa tournée, et les frais de sa mission ont été imputés sur son avance.
         def frais(contexte):
             return [l for l in contexte['ecritures'] if l.compte.numero == '4286']
         fiches = {nom: self.client.get(f'/e/collaborateurs/{Tiers.objects.get(nom=nom).pk}/').context
                   for nom in ('Serge Aka', 'Awa Koné')}
         self.assertEqual({nom: (c['du'], len(frais(c)), all(l.lettrage for l in frais(c))) for nom, c in fiches.items()},
-                         {'Serge Aka': (111997, 1, False), 'Awa Koné': (0, 4, True)})
+                         {'Serge Aka': (29997, 2, False), 'Awa Koné': (0, 4, True)})
         # Le même compte réunit salaires, avances de mission et acomptes : celui d'Awa porte l'avance de sa tournée en cours.
         en_cours = [l for l in fiches['Awa Koné']['ecritures'] if not l.lettrage]
         self.assertEqual([(l.compte.numero, l.debit) for l in en_cours], [('4211', 80000)])
@@ -772,10 +907,18 @@ class Ecrans(TestCase):
         # Le brouillon d'un autre ne lui est pas visible, et il ne saisit pas de note sans fiche de salarié.
         self.assertEqual(self.client.get('/e/notes-frais/nouveau/').status_code, 403)
 
-    def test_la_demonstration_porte_une_depense_en_euros(self):
+    def test_la_note_de_mission_au_port_de_la_demonstration(self):
+        """La note de Serge : une dépense payée en euros, un reçu par dépense, remboursée en partie (§ 5.6)."""
         d = DepenseFrais.objects.select_related('note').get(devise='EUR')
-        self.assertEqual((d.note.objet, d.note.statut, d.montant_devise, d.taux_change, d.montant),
+        note = d.note
+        self.assertEqual((note.objet, note.statut, d.montant_devise, d.taux_change, d.montant),
                          ('Mission au port d\'Abidjan — embarquement', 'COMPTABILISEE', D('45.73'), D('655.957'), 29997))
+        self.assertFalse(PieceJointe.de(note).exists())                  # les reçus sont joints aux dépenses
+        self.assertEqual([[p.libelle for p in PieceJointe.de(depense)] for depense in note.depenses.all()],
+                         [['Reçu n° 1'], ['Reçu n° 2'], ['Reçu n° 3'], ['Reçu n° 4']])
+        self.assertEqual([(l.remboursement.statut, l.montant) for l in note.lignes_remboursement.order_by('id')],
+                         [('VALIDE', 82000), ('BROUILLON', 29997)])
+        self.assertEqual(note.reste(), 29997)
 
     def test_l_accueil_rappelle_a_chacun_ses_notes_a_traiter(self):
         def taches(nom):

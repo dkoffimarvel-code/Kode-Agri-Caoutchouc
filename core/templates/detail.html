@@ -11,8 +11,9 @@
 <dl class="fiche">{% for libelle, c in champs %}<div><dt>{{ libelle }}</dt><dd>{% valeur objet c %}</dd></div>{% endfor %}</dl></div>{% endif %}{% endfor %}
 {% if r.gabarit %}{% include r.gabarit %}{% endif %}
 {% for t in tableaux %}{% if t.objets or t.form %}
-<h2>{{ t.l.titre }}</h2><div class="tableau"><table><thead><tr>{% for e in t.entetes %}<th>{{ e }}</th>{% endfor %}{% if t.editable or t.l.actions %}<th></th>{% endif %}</tr></thead><tbody>
+<h2>{{ t.l.titre }}</h2><div class="tableau"><table><thead><tr>{% for e in t.entetes %}<th>{{ e }}</th>{% endfor %}{% if t.pieces is not None %}<th>Justificatifs</th>{% endif %}{% if t.editable or t.l.actions %}<th></th>{% endif %}</tr></thead><tbody>
 {% for o, actions_ligne in t.objets %}<tr>{% for c in t.l.colonnes %}{% cellule o c forloop.first %}{% endfor %}
+{% if t.pieces is not None %}<td>{% for p in t.pieces|cle:o.pk %}<a href="{% url 'piece_telecharger' p.pk %}">{{ p.libelle }}</a>{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>{% endif %}
 {% if t.editable or t.l.actions %}<td><div class="actions" style="justify-content:flex-end">
 {% for a in actions_ligne %}{% url 'ligne_action' r.slug objet.pk t.l.attr o.pk a.code as url_action %}{% include '_action.html' with taille='petit' %}{% endfor %}
 {% if t.editable %}<a class="btn petit" href="{% url 'ligne_modifier' r.slug objet.pk t.l.attr o.pk %}">Modifier</a>
@@ -20,7 +21,7 @@
 </div></td>{% endif %}</tr>
 {% empty %}<tr><td colspan="20" class="vide">Aucune ligne.</td></tr>{% endfor %}</tbody></table>
 {% if t.form %}<details class="ajout" {% if not t.objets %}open{% endif %}><summary>Ajouter une ligne</summary>
-<form method="post" action="{% url 'ligne_ajouter' r.slug objet.pk t.l.attr %}" style="margin-top:12px">{% csrf_token %}
+<form method="post"{% if t.form.is_multipart %} enctype="multipart/form-data"{% endif %} action="{% url 'ligne_ajouter' r.slug objet.pk t.l.attr %}" style="margin-top:12px">{% csrf_token %}
 <div class="formulaire">{% for champ in t.form %}<div><label>{{ champ.label }}</label>{{ champ }}</div>{% endfor %}</div>
 <button class="btn primaire" style="margin-top:12px">Ajouter</button></form></details>{% endif %}
 </div>{% endif %}{% endfor %}
