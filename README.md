@@ -7,11 +7,11 @@ planteur au conteneur embarqué et à sa traduction comptable :
 |---|---|
 | Données de référence | Tiers (planteurs, coopératives, clients, transitaires), parcelles géolocalisées, articles, entrepôts, souches de numérotation, centres de gestion, paramètres |
 | Module 1 — Planteurs et coopératives | Import des tickets de pesée (CSV / Excel), commandes, réceptions par lot, prix Apromac mensuel, avances et récupérations, primes, retenues, décomptes, ordres de paiement, lettrage, encours et risque crédit, traçabilité EUDR |
-| Module 2 — Achats et stock | Articles et catégories de frais généraux, centres de coûts, demandes d'achat, appels d'offres avec tableau comparatif, commandes, réceptions partielles et bons de réception de travaux, dossiers d'import avec ventilation des frais d'approche, transferts, bons de sortie magasin, inventaires, pièces jointes, inventaire permanent ou intermittent par famille (achats stockés, fond de tasse, produits finis) et régularisation des stocks |
+| Module 2 — Achats et stock | Articles et catégories de frais généraux, centres de coûts, demandes d'achat avec leur fournisseur (le fournisseur générique par défaut), appels d'offres avec tableau comparatif, commandes, avenants et annulation d'une commande validée par une demande approuvée selon son circuit, réceptions partielles et bons de réception de travaux, dossiers d'import avec ventilation des frais d'approche, transferts, bons de sortie magasin, inventaires, pièces jointes, inventaire permanent ou intermittent par famille (achats stockés, fond de tasse, produits finis) et régularisation des stocks |
 | Module 3 — Immobilisations | Catégories portant les règles par défaut (méthode, durée, comptes, compte analytique), fiche créée à la main ou par une ligne de facture fournisseur marquée immobilisable, immobilisations en cours, tableau d'amortissement linéaire ou dégressif sur toute la durée d'utilité, reprise d'un parc existant, comptabilisation mensuelle des dotations avec leur rattachement analytique, cession et mise au rebut (valeur nette comptable, plus ou moins-value, facture de cession), dépréciation et réévaluation, amortissement par unités d'œuvre sur le compteur d'une machine, fiche regroupant plusieurs factures, inventaire physique avec état des écarts, import en masse du parc existant, annulation d'une mise en service ou de dotations par demande approuvée, vue d'ensemble du parc et indicateurs |
 | Module 4 — Production et qualité | OF de mélange, de production et d'essai, paniers, colis sérialisés de 1 260 kg, consommation au DRC de référence et magasin « Écart DRC », laboratoire et classement TSR10 / TSR20 / OFFSPECS, déclassement, reconditionnement, clôture et coût de revient, contrôles qualité |
 | Module 5 — Logistique et vente | Contrats Spot / Long terme, sous-contrats, ordres de voyage et conteneurs, empotage, contrôle à libération, bon d'expédition, transfert au port, départ navire, contrats logistiques signés par la direction et commandes d'appel aux transporteurs et aux transitaires, DUS sur le prix de référence CAF du mois et parafiscalité au compte du transitaire, facture export, clôture documentaire |
-| Module 6 — Notes de frais | Fiches des collaborateurs avec leur hiérarchie, catégories de dépenses rattachées à un compte de charge, saisie de la note et de ses justificatifs, joints à la note ou à chaque dépense, soumission, approbation par le responsable hiérarchique, refus motivé, comptabilisation de la charge, de la TVA récupérable et de la dette envers le salarié, imputation analytique par centre de coûts, zone ou campagne, correction d'imputation propagée, remboursement groupé par collaborateur, en une ou plusieurs fois, confidentialité des données RH |
+| Module 6 — Notes de frais | Fiches des collaborateurs avec leur hiérarchie, catégories de dépenses rattachées à un compte de charge, saisie de la note, de ses dépenses, en devises au besoin (cours et contre-valeur dans la devise de la société), et de ses justificatifs, joints à la note ou à chaque dépense, soumission, approbation par le responsable hiérarchique, refus motivé, comptabilisation de la charge, de la TVA récupérable et de la dette envers le salarié, imputation analytique par centre de coûts, zone ou campagne, correction d'imputation propagée, remboursement groupé par collaborateur, en une ou plusieurs fois, confidentialité des données RH |
 | Module 7 — Ressources humaines | Fiche employé et contrats de travail avec avenants (poste, site, compte analytique, horaire théorique, rémunération, période d'essai), pointage dans KODE, à une borne en mode kiosque ou reçu d'un logiciel de pointage par une interface (API), feuilles de pointage rapprochées de l'horaire théorique (retards, départs anticipés, heures supplémentaires, oublis), arbitrage des anomalies, contrôle puis validation avant la paie, types de congé, de permission et d'absence paramétrables, acquisition mensuelle et soldes de congés, demandes avec leur circuit de validation (responsable hiérarchique puis service RH), barème de maintien du salaire en maladie, calendrier des jours fériés, calendrier de présence, registre des absences, espace personnel du collaborateur ; **paie** : rubriques de gain, de retenue et de charge patronale dont le calcul (montant fixe, pourcentage d'une base plafonnée, formule) vit dans des versions datées, structures de paie au mois et à l'heure, cotisations CNPS et barème de l'ITS paramétrables, éléments individuels et acomptes, paie du mois calculée par le service RH, soumise puis validée par la direction, comptabilisée avec son imputation analytique et payée, bulletin imprimable, journal de paie, déclarations sociales et fiscale, masse salariale ; **missions** : ordre de mission, barème des indemnités, approbation hiérarchique, avance, décompte au retour avec les notes de frais rattachées, régularisation par la trésorerie ou par la paie, suivi des avances et coût des missions ; **recrutement** : demande de personnel et son circuit d'approbation, ouverture du poste, pipeline des candidatures par étapes paramétrables avec évaluations partagées, proposition et décision d'embauche bornée par la période d'essai de la catégorie, création de la fiche employé et du contrat sans ressaisie, suivi de la prise de fonction (déclaration CNPS, visite médicale, certificat d'aptitude) ; **formation et carrière** : plan de formation, sessions, séances et présences, résultats et mise à jour des compétences, référentiel et matrice des compétences, entretiens de carrière et leur calendrier, contributions et financements du FDFP |
 | Module 8 — Comptabilité et finance | Écritures automatiques dont le journal et les comptes se paramètrent tous (règles de comptabilisation, positions fiscales, compte de tiers par fiche), compte d'attente « biens reçus non facturés », facture fournisseur sur réception avec rapprochement à trois niveaux, factures clients de vente locale avec TVA collectée, factures d'avoir sur les ventes locales et export (retour de colis, réclamation, annulation, remboursement ou imputation), facture normalisée électronique (FNE) certifiée par la plateforme de la DGI, règlements et encaissements avec écarts de change, comptes de caisse et de banque, rapprochement bancaire avec un format de relevé par banque, planning de trésorerie mensuel et hebdomadaire, position de change, régularisations avec extourne automatique, abonnements, charges à répartir, provisions, verrou de période, balance générale, grand livre, balance âgée clients |
 | Module 9 — Contrôle de gestion | Journal analytique alimenté par tous les modules (activité, grade, campagne, site, zone de collecte), routine d'import et réconciliation avec la comptabilité générale, correction des affectations, unités d'œuvre et répartition mensuelle des charges indirectes par compte général, cascade du coût de revient FOB et du coût complet, compte de résultat de gestion (mois, cumul, budget, exercice précédent), reporting des coûts par grade, site et zone, coûts standards et écarts, budget en deux couches (maquette depuis les réalisés, import Excel, validation en deux temps, verrouillage, révisions), suivi budget / réalisé avec écarts sur quantité et sur prix, bons à budgétiser CAPEX, indicateurs clés et alertes, tableau de trésorerie glissant sur treize semaines, business plan et scénarios |
@@ -20,8 +20,11 @@ planteur au conteneur embarqué et à sa traduction comptable :
 
 Les onze modules du cahier des charges sont développés ; leurs limites connues sont décrites plus bas, module par module.
 S'y ajoutent des fonctions transverses : les tâches de l'accueil filtrées par rôle, les notifications par courriel,
-l'identité de l'entreprise sur les documents imprimés, les factures d'avoir sur les ventes locales et export, et la
-facture normalisée électronique (FNE), certifiée par la plateforme de la DGI.
+l'identité de l'entreprise sur les documents imprimés, les factures d'avoir sur les ventes locales et export, la
+facture normalisée électronique (FNE), certifiée par la plateforme de la DGI, les circuits d'approbation paramétrables
+(avenants et annulations de commandes, annulations d'immobilisations) et la devise de tenue de la comptabilité, choisie
+à l'installation. Les quinze corrections des modules 2 à 6 sont récapitulées en fin de document, avec les limites
+qu'elles lèvent et celles qui restent.
 Dans le module 9, la paie, les missions, les pièces consommées, les prestations reçues par la maintenance et le parc
 automobile, le carburant et les kilomètres des véhicules alimentent le journal analytique.
 
@@ -1197,3 +1200,66 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   partent au passage de la commande `notifier`, à planifier sur le serveur ; les décisions prises hors des fiches
   (pages de génération, espace personnel) ne préviennent pas le demandeur. Les factures validées avant la mise à jour
   restent hors FNE.
+
+### Corrections des modules 2 à 6
+
+Quinze corrections ont suivi la livraison des onze modules. Chacune s'utilise depuis les écrans, figure dans la
+démonstration et est couverte par des tests ; le détail est dans les paragraphes cités. Une base existante se met à
+jour par `migrate` puis `initialiser` (voir « Mettre à jour une base existante »).
+
+- **Circuits d'approbation** (socle commun, `core/approbations.py`) : Paramétrage → Circuits d'approbation, une étape
+  par rôle, la Direction seule par défaut. Le circuit est figé à la soumission ; rien ne s'exécute avant la dernière
+  approbation ; ni le demandeur ni l'auteur de la soumission ne décident de la demande. Il sert aux avenants et aux
+  annulations de commandes, et aux annulations d'immobilisations.
+- **Module 2 — Achats et stock** :
+  - *M2-1* : une commande validée se modifie par un avenant (quantités, prix, lignes nouvelles) ou s'annule pour son
+    reste, par une demande approuvée (Achats et stock → Avenants de commande ; « Demander l'annulation du reliquat »
+    depuis une réception en attente). Voir « Avenants et annulation des commandes ».
+  - *M2-2* : inventaire permanent ou intermittent par famille de stock (achats stockés, fond de tasse, produits finis),
+    avec la régularisation et le changement de mode (Achats et stock → Régularisation des stocks). Voir « Mode
+    d'inventaire ».
+  - *M2-3* : la demande d'achat porte un fournisseur, par défaut le fournisseur générique du paramètre
+    `FOURNISSEUR_DEMANDE_ACHAT`. Voir « Demande d'achat ».
+- **Module 3 — Immobilisations** (menu Immobilisations) : *M3-1* dépréciation, sa reprise, et réévaluation ; *M3-2*
+  amortissement par unités d'œuvre sur le compteur d'une machine du module 10 ; *M3-3* plusieurs factures sur une
+  fiche (complément de valeur une fois le bien en service) ; *M3-4* inventaire physique avec l'état des écarts, et
+  import en masse du parc existant (modèle téléchargeable, essai dans `exemples/parc_a_importer.xlsx`) ; *M3-5*
+  annulation d'une mise en service ou de dotations comptabilisées, par une demande approuvée. Voir « Module 3 —
+  Immobilisations ».
+- **Module 4 — Production** : *M4-1* la liste des colis et les écrans de la chaîne EUDR préchargent leurs données :
+  14 requêtes pour la liste des colis de la démonstration au lieu de 1 188, quel que soit le nombre de colis. Des
+  tests tiennent ces budgets de requêtes. Voir « Organisation du code ».
+- **Module 5 — Logistique et vente** : *M5-1* les frais logistiques passent commande à leurs prestataires, au tarif
+  des contrats logistiques signés par la direction (Logistique et vente → Contrats logistiques) ; seuls le DUS et la
+  parafiscalité restent générés aux taux des paramètres généraux, sans commande ; *M5-2* la parafiscalité, comme le
+  DUS, va au compte du transitaire du sous-contrat ; *M5-3* le taux du DUS est le paramètre `TAUX_DUS` (1,5 %),
+  appliqué au prix de référence CAF du mois (Logistique et vente → Prix de référence CAF) × le poids déclaré à
+  l'export. Voir « Frais logistiques » et « DUS et parafiscalité ».
+- **Module 6 — Notes de frais** : *M6-1* dépenses en devises, converties au cours saisi, et comptabilité tenue dans la
+  devise de la société, choisie à l'installation (Paramétrage → Identité de l'entreprise ; référentiel dans
+  Paramétrage → Devises) — voir « Devise de tenue de la comptabilité » ; *M6-2* un justificatif par dépense, exigé
+  quand `NDF_JUSTIFICATIF_PAR_LIGNE` vaut OUI ; *M6-3* remboursement en plusieurs fois, la note restant due pour la
+  différence (Notes de frais → Remboursements à effectuer). Voir « Module 6 — Notes de frais ».
+- **Limites levées** — celles que décrivait la version précédente :
+  - une commande validée ne se modifiait ni ne s'annulait ; seul un reliquat s'abandonnait ;
+  - le mode d'inventaire ne concernait que les achats stockés ;
+  - la demande d'achat se saisissait sans fournisseur ;
+  - immobilisations : ni dépréciation, ni réévaluation, ni unités d'œuvre, ni fiche à plusieurs factures, ni
+    inventaire physique, ni import en masse ; une mise en service ou une dotation comptabilisée ne s'annulait pas ;
+  - tous les frais logistiques étaient générés aux tarifs des paramètres généraux, en attendant le module Achats ;
+  - les dépenses des notes de frais étaient en FCFA seulement, les justificatifs joints à la note seulement, et une
+    note se remboursait en entier ; la comptabilité était tenue en FCFA seulement.
+- **Limites connues**, détaillées dans les paragraphes cités :
+  - hors périmètre des corrections : plafonds de dépense par catégorie et indemnités kilométriques ; retour
+    fournisseur et annulation d'une facture fournisseur ; amortissement dérogatoire et approche par composants ;
+  - la validation des commandes garde son niveau unique (Direction) ; l'avenant et l'annulation ne s'appliquent pas
+    aux commandes nées de la maintenance, du parc ou de la logistique, qui se gèrent depuis leur module (une commande
+    de prestation validée née d'un ordre de travail ne s'annule pas) ;
+  - la devise de tenue ne se change plus après la première écriture ; les montants de paramétrage livrés sont en
+    francs CFA ; la FNE ne certifie que des montants en XOF ; les rapports sont dans la devise de tenue seulement ;
+  - une opération saisie après un changement de mode d'inventaire suit le nouveau mode, quelle que soit sa date ;
+  - une dépréciation, une réévaluation ou un complément de valeur ne s'annulent pas (l'opération inverse corrige) ;
+    l'écart de réévaluation se vire en réserves à la main ; le compteur d'un bien amorti en unités d'œuvre ne se
+    remplace pas ;
+  - le prix de référence CAF se saisit chaque mois ; un contrat logistique tarifie chaque prestation à un prix unique ;
+  - une note de frais comptabilisée ne s'annule pas depuis le module, ni un remboursement validé.
