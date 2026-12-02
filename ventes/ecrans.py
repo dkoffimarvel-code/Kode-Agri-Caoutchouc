@@ -6,8 +6,8 @@ from core.crud import Action, Lignes, Ressource, enregistrer
 from core.ecrans import ACHATS, ADMIN, COMPTA, DG, LABO, LOG, MAG, SPECS, RessourceTiers
 from . import contrats, services as s
 from production.models import EUDR_COLIS
-from .models import (Armateur, ChargeLogistique, ContratLogistique, ContratVente, Conteneur, EquivalentConteneur,
-                     FactureVente, OrdreVoyage, SousContrat)
+from .models import (Armateur, ChargeLogistique, Conteneur, ContratLogistique, ContratVente, EquivalentConteneur,
+                     FactureVente, OrdreVoyage, PrixReferenceCAF, SousContrat)
 
 G = 'Logistique et vente'
 EXPORT = [LOG, ADMIN]
@@ -120,7 +120,7 @@ class SousContrats(Ressource):
         ('Suivi des dates au départ port', ['date_bon_a_embarquer', 'date_impression_bl', 'date_depart_bateau',
                                             'date_reception_bl', 'date_expedition_documents', 'date_reception_phyto',
                                             'numero_daex', 'numero_d6', 'date_d6', 'numero_ae_ec']),
-        ('Déclaration d\'exportation', ['numero_declaration', 'date_declaration', 'taux_change']),
+        ('Déclaration d\'exportation', ['numero_declaration', 'date_declaration', 'poids_declare', 'taux_change']),
     ]
     lignes = [
         Lignes('Contrats couverts', 'lignes', ('contrat', 'contrat__reference_client', 'quantite', 'montant'),
@@ -160,6 +160,8 @@ class SousContrats(Ressource):
     def champs_pour(self, obj):
         if obj is None or obj.statut == 'BROUILLON':
             return self.champs
+        if obj.statut in ('SOUMIS', 'VALIDE'):        # le transitaire reçoit le transit, le DUS et la parafiscalité
+            return SousContrat.SUIVI + ['transitaire']
         return [] if obj.statut == 'CLOTURE' else SousContrat.SUIVI
 
     def apres_action(self, action, obj, request):
@@ -268,11 +270,25 @@ class Charges(Ressource):
     modele = ChargeLogistique
     slug = 'frais-logistiques'
     groupe = G
-    colonnes = ('numero', 'date', 'type', 'tiers', 'sous_contrat', 'voyage', 'libelle', 'montant', 'statut')
+    colonnes = ('numero', 'date', 'type', 'tiers', 'sous_contrat', 'declaration', 'voyage', 'libelle', 'montant', 'statut')
     filtres = ('statut', 'type')
-    sections = [('', ['numero', 'date', 'type', 'tiers', 'sous_contrat', 'voyage', 'libelle', 'montant', 'statut'])]
+    recherche = ('numero', 'declaration', 'sous_contrat__numero')
+    sections = [('', ['numero', 'date', 'type', 'tiers', 'sous_contrat', 'declaration', 'voyage', 'libelle', 'montant',
+                      'statut'])]
     roles = [COMPTA]
     lecteurs = [LOG]
+
+
+@enregistrer
+class PrixCAF(Ressource):
+    """Prix de référence CAF du mois (M5-3) : base du DUS, avec le poids déclaré à l'export."""
+    modele = PrixReferenceCAF
+    slug = 'prix-reference-caf'
+    groupe = G
+    titre = 'Prix de référence CAF'
+    colonnes = ('mois', 'prix', 'observation')
+    champs = ['mois', 'prix', 'observation']
+    roles = [LOG, COMPTA, ADMIN]
 
 
 @enregistrer

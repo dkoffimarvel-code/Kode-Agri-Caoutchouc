@@ -1,5 +1,6 @@
 """Frais logistiques (corrections M5-1 à M5-3) : contrats logistiques, commandes d'appel, DUS et parafiscalité."""
 from datetime import timedelta
+from decimal import Decimal as D
 
 from django.contrib.auth.models import Group, User
 from django.core.exceptions import ValidationError
@@ -12,14 +13,17 @@ from achats.avenants import preparer_avenant
 from achats.models import CommandeAchat, DossierImport, LigneCommande
 from achats.services import soumettre_commande, valider_commande
 from compta.services import a_facturer
+from core.crud import REGISTRE
 from core.ecrans import DG, LOG
-from core.models import EcritureAnalytique, ErreurMetier, LigneEcriture, Parametre, Tiers, vider_cache_parametres
+from core.models import (EcritureAnalytique, ErreurMetier, LigneEcriture, Parametre, Tiers, param,
+                         vider_cache_parametres)
 from production.models import Colis
 from ventes import services as vs
 from ventes.contrats import clore_contrat, signer_contrat, tarif
 from ventes.frais import Frais, commander_frais
 from ventes.models import (ChargeLogistique, ContratLogistique, Conteneur, EquivalentConteneur, FraisSupplementaire,
-                           OrdreVoyage, SousContrat, TarifLogistique)
+                           LigneSousContrat, OrdreVoyage, PrixReferenceCAF, SousContrat, TarifLogistique)
+from ventes.services import generer_dus, generer_parafiscalite, scinder_sous_contrat, soumettre_sous_contrat
 
 J = timezone.localdate()
 
@@ -275,3 +279,100 @@ class Evenements(Demo):
         self.sc.refresh_from_db()
         self.assertEqual(self.sc.statut, 'VALIDE')
         self.assertFalse(Colis.objects.filter(equivalent__sous_contrat=self.sc, expedie=True).exists())
+
+
+class DusParafiscalite(Demo):
+    """Seuls le DUS et la parafiscalité restent générés aux taux des paramètres, au compte du transitaire (M5-2, M5-3)."""
+
+    def setUp(self):
+        super().setUp()
+        SousContrat.objects.filter(pk=self.sc.pk).update(numero_declaration='D-TEST-1', date_declaration=self.j,
+                                                         poids_declare=20000)
+        self.sc.refresh_from_db()
+        PrixReferenceCAF.objects.create(mois=self.j.replace(day=1), prix=1000)
+
+    def au_port_et_a_quai(self):
+        """Le conteneur de démonstration entre au port ; un second, prévu sur le même voyage, reste à quai."""
+        self.au_terre_plein()
+        Conteneur.objects.create(voyage=self.voyage, sous_contrat=self.sc, numero_serie='MSCU0000003')
+        vs.transferer_port(self.sc, self.logistique, {'date': str(self.j)})
+
+    def test_dus_au_prix_caf_du_mois(self):
+        generer_dus(self.sc, self.logistique)
+        droits = D('1.5') * 1000 * 20000 / 100
+        attendu = (droits + param('TS_DOUANE') + droits * param('TAUX_AGIOS_TRESOR') / 100
+                   + droits * param('TAUX_GESTION_CREDIT') / 100).quantize(D('1'))
+        dus = self.sc.charges.get(type='DUS')
+        self.assertEqual((dus.montant, dus.tiers, dus.declaration), (attendu, self.transitaire, 'D-TEST-1'))
+
+    def test_dus_refuse_sans_prix_caf(self):
+        PrixReferenceCAF.objects.all().delete()
+        with self.assertRaisesMessage(ErreurMetier, f'Saisissez le prix de référence CAF de {self.j:%m/%Y}'):
+            generer_dus(self.sc, self.logistique)
+
+    def test_parafiscalite_au_transitaire_sur_le_poids_declare(self):
+        generer_parafiscalite(self.sc, self.logistique)
+        p = self.sc.charges.get(type='PARAFISCALITE')
+        self.assertEqual((p.montant, p.tiers), (20000 * 22, self.transitaire))
+        self.assertIn(p, a_facturer(self.transitaire)[1])
+
+    def test_declaration_complete_exigee(self):
+        SousContrat.objects.filter(pk=self.sc.pk).update(poids_declare=None)
+        self.sc.refresh_from_db()
+        with self.assertRaisesMessage(ErreurMetier, 'poids déclaré'):
+            generer_parafiscalite(self.sc, self.logistique)
+
+    def test_dus_sans_transitaire_refuse(self):
+        SousContrat.objects.filter(pk=self.sc.pk).update(transitaire=None)
+        self.sc.refresh_from_db()
+        with self.assertRaisesMessage(ErreurMetier, 'transitaire'):
+            generer_dus(self.sc, self.logistique)
+        self.assertFalse(self.sc.charges.exists())
+
+    def test_une_seule_fois_par_declaration(self):
+        generer_dus(self.sc, self.logistique)
+        generer_parafiscalite(self.sc, self.logistique)
+        SousContrat.objects.filter(pk=self.sc.pk).update(numero_declaration='D-TEST-2')     # numéro corrigé après coup
+        self.sc.refresh_from_db()
+        for generer in (generer_dus, generer_parafiscalite):
+            with self.assertRaisesMessage(ErreurMetier, 'déjà généré'):
+                generer(self.sc, self.logistique)
+        autre = SousContrat.objects.get(pk=self.sc.pk)
+        autre.pk = autre.id = None
+        autre.numero, autre.numero_declaration = '', 'D-TEST-1'
+        autre.save()
+        with self.assertRaisesMessage(ErreurMetier, 'D-TEST-1'):
+            generer_dus(autre, self.logistique)
+
+    def test_scission_recopie_la_declaration(self):
+        # Un conteneur au port, un autre à quai : la scission reporte le second et recopie la déclaration.
+        self.au_port_et_a_quai()
+        generer_dus(self.sc, self.logistique)
+        nouveau = scinder_sous_contrat(self.sc, self.logistique) and SousContrat.objects.get(scinde_de=self.sc)
+        self.assertEqual((nouveau.numero_declaration, nouveau.poids_declare), ('D-TEST-1', 20000))
+        with self.assertRaisesMessage(ErreurMetier, 'déjà généré'):
+            generer_dus(nouveau, self.logistique)
+
+    def test_generation_atomique(self):
+        Parametre.objects.filter(cle='DATE_VERROU').update(valeur=str(self.j))
+        vider_cache_parametres()
+        with self.assertRaises(ErreurMetier):
+            generer_dus(self.sc, self.logistique)
+        self.assertFalse(ChargeLogistique.objects.filter(type='DUS').exists())
+
+    def test_transitaire_obligatoire_a_la_soumission_et_modifiable_jusqu_a_l_expedition(self):
+        brouillon = SousContrat.objects.get(pk=self.sc.pk)
+        brouillon.pk = brouillon.id = None
+        brouillon.numero, brouillon.statut, brouillon.transitaire = '', 'BROUILLON', None
+        brouillon.save()
+        LigneSousContrat.objects.create(sous_contrat=brouillon, contrat=self.sc.lignes.first().contrat, quantite=1000)
+        with self.assertRaisesMessage(ErreurMetier, 'Renseignez le transitaire'):
+            soumettre_sous_contrat(brouillon, self.logistique)
+        ecran = REGISTRE['sous-contrats']
+        self.assertIn('transitaire', ecran.champs_pour(self.sc))              # validé
+        self.sc.statut = 'EXPEDIE'
+        self.assertNotIn('transitaire', ecran.champs_pour(self.sc))
+
+    def test_ecran_des_prix_caf(self):
+        self.client.force_login(self.logistique)
+        self.assertEqual(self.client.get('/e/prix-reference-caf/').status_code, 200)

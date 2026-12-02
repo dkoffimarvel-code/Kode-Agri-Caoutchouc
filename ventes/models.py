@@ -165,6 +165,8 @@ class SousContrat(Document):
     # Déclaration d'exportation (§ 5.4.4)
     numero_declaration = models.CharField('N° déclaration d\'exportation', max_length=40, blank=True)
     date_declaration = models.DateField('Date de déclaration', null=True, blank=True)
+    poids_declare = models.DecimalField('Poids déclaré (kg)', max_digits=14, decimal_places=2, null=True, blank=True,
+                                        help_text='Poids déclaré à l\'export : base du DUS et de la parafiscalité.')
     taux_change = models.DecimalField('Taux de change (FCFA pour 1 unité de devise)', max_digits=12, decimal_places=4,
                                       default=Decimal('655.957'))
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
@@ -173,7 +175,7 @@ class SousContrat(Document):
 
     SUIVI = ['date_impression_bl', 'date_depart_bateau', 'date_reception_bl', 'date_expedition_documents',
              'date_reception_phyto', 'date_bon_a_embarquer', 'numero_daex', 'numero_d6', 'date_d6', 'numero_ae_ec',
-             'numero_declaration', 'date_declaration', 'date_embarquement_maj', 'booking', 'date_booking', 'bmc',
+             'numero_declaration', 'date_declaration', 'poids_declare', 'date_embarquement_maj', 'booking', 'date_booking', 'bmc',
              'taux_change']
 
     class Meta:
@@ -422,11 +424,37 @@ class ChargeLogistique(Document):
     libelle = models.CharField('Libellé', max_length=200)
     montant = models.DecimalField('Montant (FCFA)', max_digits=16, decimal_places=2)
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='A_FACTURER')
+    declaration = models.CharField('Déclaration d\'exportation', max_length=40, blank=True, editable=False)
 
     class Meta:
         verbose_name = 'Réception de frais logistiques'
         verbose_name_plural = 'Réceptions de frais logistiques'
         ordering = ['-id']
+
+
+class PrixReferenceCAF(models.Model):
+    """Prix de référence CAF du mois (M5-3) : le DUS vaut TAUX_DUS % de ce prix × le poids déclaré à l'export."""
+    mois = models.DateField('Mois', unique=True, help_text='Ramené au 1er du mois.')
+    prix = models.DecimalField('Prix de référence CAF (FCFA/kg)', max_digits=12, decimal_places=2)
+    observation = models.CharField('Observation', max_length=200, blank=True)
+
+    class Meta:
+        verbose_name = 'Prix de référence CAF'
+        verbose_name_plural = 'Prix de référence CAF'
+        ordering = ['-mois']
+
+    def __str__(self):
+        return f'{self.mois:%m/%Y}'
+
+    def clean(self):
+        if self.mois:
+            self.mois = self.mois.replace(day=1)
+        if self.prix is not None and self.prix <= 0:
+            raise ValidationError({'prix': 'Le prix de référence CAF est positif.'})
+
+    @classmethod
+    def du_mois(cls, d):
+        return cls.objects.filter(mois__year=d.year, mois__month=d.month).first()
 
 
 class ContratLogistique(Document):

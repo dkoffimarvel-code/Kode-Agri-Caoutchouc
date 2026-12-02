@@ -56,7 +56,7 @@ PARAMS_DEFAUT = {
     'TS_DOUANE': ('TS douane par dossier (FCFA)', '20000'),
     'TAUX_AGIOS_TRESOR': ('Agios trésor (% des droits et taxes)', '0.2'),
     'TAUX_GESTION_CREDIT': ('Gestion crédit (% des droits et taxes)', '0.4'),
-    'TAUX_DUS': ('Taux du DUS (% de la valeur CAF)', '1.5'),
+    'TAUX_DUS': ('Taux du DUS (% du prix de référence CAF du mois)', '1.5'),
     'FORFAIT_TRANSFERT_PORT': ('Transfert terre-plein → port, par conteneur (FCFA)', '75000'),
     'FORFAIT_FRANCHISE': ('Forfait franchise terre-plein, par conteneur (FCFA)', '25000'),
     'FRANCHISE_JOURS': ('Jours de franchise au terre-plein', '10'),

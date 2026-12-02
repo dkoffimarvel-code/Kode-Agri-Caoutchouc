@@ -357,9 +357,9 @@ class Module5(TestCase):
         self.assertEqual(stock(entrepot__type='PORT')[0], 16 * 1260)
         self.assertEqual(sorted(LigneCommande.objects.filter(commande__sous_contrat=sc).values_list('article__code', flat=True)),
                          ['LOG-FRANCHISE', 'LOG-TRANSFERT-PORT'])
-        sc.numero_declaration, sc.date_declaration = 'D-2026-001', j
+        sc.numero_declaration, sc.date_declaration, sc.poids_declare = 'D-2026-001', j, 20160
         sc.save()
-        vs.generer_parafiscalite(sc)
+        vs.generer_parafiscalite(sc)                                      # M5-2 : sur le poids déclaré, au transitaire
         self.assertEqual(sc.charges.get(type='PARAFISCALITE').montant, 20160 * 22)
         vs.expedier_sous_contrat(sc, data={'date': str(j)})
         self.assertEqual(stock(entrepot__type='PORT')[0], 0)

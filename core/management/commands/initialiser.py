@@ -248,6 +248,8 @@ class Command(BaseCommand):
                                                                   longueur=longueur, raz=raz))
         for cle, (lib, valeur) in PARAMS_DEFAUT.items():
             Parametre.objects.get_or_create(cle=cle, defaults=dict(libelle=lib, valeur=valeur))
+        # M5-3 : le DUS se calcule sur le prix de référence CAF du mois (le taux en vigueur est conservé).
+        Parametre.objects.filter(cle='TAUX_DUS').update(libelle=PARAMS_DEFAUT['TAUX_DUS'][0])
         # Fournisseur générique des demandes d'achat (M2-3) : support du besoin en amont de l'appel d'offres.
         from achats.models import DemandeAchat
         generique = Tiers.objects.get_or_create(type='FRAIS_GENERAUX', nom='Fournisseur à désigner (demande d\'achat)',
