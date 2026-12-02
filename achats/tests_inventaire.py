@@ -488,6 +488,17 @@ class ChangementDeMode(Base):
                                                     'de stock (25/03/2026)'):
             inv.changer_mode('ACHATS', 'PERMANENT', jour(22))
 
+    def test_un_colis_d_essai_ne_borne_pas_le_changement_de_mode_des_produits_finis(self):
+        """Un colis d'essai n'entre jamais au stock comptable : ses mouvements valorisés, postérieurs, ne bornent pas le
+        changement de mode des produits finis."""
+        (c,) = colis_en_stock({}, essai=True)                       # déclaré le 1er mars
+        self.assertTrue(MouvementStock.objects.filter(colis=c, date__gt=date(2026, 2, 27)).exclude(valeur=0).exists())
+        try:
+            inv.changer_mode('PF', 'INTERMITTENT', date(2026, 2, 27))
+        except ErreurMetier as e:
+            self.fail(f'Un mouvement de colis d\'essai borne le changement de mode : {e}')
+        self.assertEqual(mode_inventaire('PF'), 'INTERMITTENT')
+
 
 class Invariant(Base):
     def verifier(self, *dates):
