@@ -965,12 +965,13 @@ class MouvementStock(models.Model):
 
 def mouvement(d, article, entrepot_, quantite, valeur, reference, libelle, lot=None, colis=None, mode=None):
     """Mouvement de stock ; il garde le mode d'inventaire de la famille de l'article, sauf mode imposé (retour suivant sa
-    vente d'origine)."""
+    vente d'origine). Le libellé, souvent calculé sur un nom de tiers, est ramené à la longueur de son champ."""
     if isinstance(article, str):
         article = Article.objects.get(code=article)
     if not mode:
         famille = famille_stock(article)
         mode = mode_inventaire(famille) if famille else 'PERMANENT'
+    libelle = tenir(libelle, MouvementStock._meta.get_field('libelle').max_length)
     return MouvementStock.objects.create(date=d, article=article, entrepot=entrepot_, quantite=quantite,
                                          valeur=Decimal(valeur).quantize(Decimal('0.01')), reference=reference,
                                          libelle=libelle, lot=lot, colis=colis, mode=mode)
@@ -1830,6 +1831,8 @@ class MouvementTresorerie(models.Model):
 
 
 def mouvement_tresorerie(ct, d, libelle, reference, montant, contre_valeur=None, nature='AUTRE'):
+    """Mouvement de trésorerie ; le libellé, souvent calculé sur un nom de tiers, est ramené à la longueur de son champ."""
+    libelle = tenir(libelle, MouvementTresorerie._meta.get_field('libelle').max_length)
     return MouvementTresorerie.objects.create(compte_tresorerie=ct, date=d, libelle=libelle, reference=reference, nature=nature,
                                               montant=montant, contre_valeur=montant if contre_valeur is None else contre_valeur)
 

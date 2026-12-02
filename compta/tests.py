@@ -18,7 +18,7 @@ from core.models import (Article, CategorieArticle, Compte, CompteTresorerie, Ec
                          LigneEcriture, MouvementTresorerie, Parametre, PositionFiscale, RegleComptable, Tiers,
                          comptabiliser, ecrire)
 from core.fabrique import colis_en_stock
-from core.models import stock
+from core.models import MouvementStock, stock
 from . import services as s
 from .models import (EcheanceTresorerie, FactureClient, FactureFournisseur, LigneFacture, LigneFactureClient,
                      PlanPeriodique, Provision, Regularisation, Reglement, ReleveBancaire)
@@ -514,6 +514,19 @@ class VentesLocales(TestCase):
         self.assertEqual(stock(colis=self.offspecs), (0, 0))
         self.assertEqual((solde('736'), solde('361')), (735000, -735000))      # coût des ventes : 2 100 kg × 350
         self.assertEqual(self.offspecs.lots_origine().count(), 1)              # la traçabilité au lot reste entière
+
+    def test_un_long_nom_de_client_tient_dans_le_libelle_de_la_sortie_de_stock(self):
+        """« Vente locale — <client> » est ramené aux 150 caractères du libellé du mouvement, coupé sur un mot entier."""
+        nom = ('Société coopérative agricole des producteurs de caoutchouc naturel de la région du Haut-Sassandra et du '
+               'Gôh et des départements limitrophes de Bouaflé')
+        self.assertEqual(len(nom), 150)                                  # la longueur maximale d'un nom de tiers
+        f = self.facture(self.tsr20, client=Tiers.objects.create(type='CLIENT', nom=nom))
+        s.valider_facture_client(f)
+        libelle = MouvementStock.objects.get(reference=f.numero).libelle
+        self.assertLessEqual(len(libelle), 150)
+        # « limitrophes » ne tient plus : le libellé s'arrête au mot entier qui le précède.
+        self.assertEqual(libelle, 'Vente locale — Société coopérative agricole des producteurs de caoutchouc naturel de '
+                                  'la région du Haut-Sassandra et du Gôh et des départements')
 
     def test_seuls_les_colis_vendables_sont_proposes(self):
         self.assertEqual((self.tsr20.article.code, self.offspecs.article.code), ('TSR20', 'OFFSPECS'))

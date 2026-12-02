@@ -506,6 +506,22 @@ class Remboursement(Base):
         self.assertEqual((mouvement.compte_tresorerie, mouvement.montant, mouvement.reference, mouvement.nature, mouvement.date),
                          (self.banque, -148000, 'VIR-0320', 'FOURNISSEURS', date(2026, 3, 20)))
 
+    def test_un_long_nom_de_collaborateur_tient_dans_le_libelle_du_mouvement_de_tresorerie(self):
+        """« Remboursement de frais <numéro> — <collaborateur> » est ramené aux 150 caractères du libellé du mouvement,
+        coupé sur un mot entier."""
+        nom = ("Kouadio Konan Jean-Baptiste Emmanuel Aristide Désiré N'Guessan, chef du service des achats de fond de "
+               "tasse auprès des planteurs de la région de Daloa")
+        self.assertEqual(len(nom), 150)                                  # la longueur maximale d'un nom de tiers
+        collaborateur = Tiers.objects.create(type='SALARIE', nom=nom, responsable=self.chef,
+                                             utilisateur=User.objects.create_user('kouadio'))
+        self.comptabilisee(collaborateur=collaborateur)
+        s.valider_remboursement(self.remboursement(collaborateur))
+        libelle = MouvementTresorerie.objects.get().libelle
+        self.assertLessEqual(len(libelle), 150)
+        # « auprès » ne tient plus : le libellé s'arrête au mot entier qui le précède.
+        self.assertEqual(libelle, "Remboursement de frais RBF-2026-0001 — Kouadio Konan Jean-Baptiste Emmanuel Aristide "
+                                  "Désiré N'Guessan, chef du service des achats de fond de tasse")
+
     def test_seules_les_notes_comptabilisees_du_collaborateur_sont_reprises(self):
         self.approuvee()                                                 # pas encore comptabilisée
         du_chef = self.justifier(self.note(collaborateur=self.chef))
