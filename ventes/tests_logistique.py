@@ -103,6 +103,13 @@ class Contrats(TestCase):
         autre.refresh_from_db()
         self.assertEqual(autre.prestation, 'VOYAGE_SIMPLE')
 
+    def test_le_contrat_ne_se_passe_qu_avec_un_prestataire_actif(self):
+        retire = Tiers.objects.create(type='TRANSITAIRE', nom='Transitaire retiré', actif=False)
+        self.client.force_login(self.log)
+        choix = self.client.get('/e/contrats-logistiques/nouveau/').context['form'].fields['prestataire'].queryset
+        self.assertIn(self.kone, choix)
+        self.assertNotIn(retire, choix)
+
     def test_ecran_des_contrats(self):
         c = self.contrat(self.j, self.jours(30), TRANSIT=120000)
         self.client.force_login(self.log)
