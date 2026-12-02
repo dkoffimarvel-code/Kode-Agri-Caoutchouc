@@ -236,7 +236,7 @@ class Evenements(Demo):
         self.assertEqual(sorted(cmd.lignes.values_list('article__code', 'quantite', 'prix_unitaire')),
                          [('LOG-FRANCHISE', 1, 25000), ('LOG-HORS-FRANCHISE', 3, 5000), ('LOG-TRANSFERT-PORT', 1, 75000)])
         self.assertTrue(all('MSCU4471203' in p for p in cmd.lignes.values_list('precision', flat=True)))
-        self.assertFalse(ChargeLogistique.objects.filter(sous_contrat=self.sc).exists())
+        self.assertFalse(ChargeLogistique.objects.filter(sous_contrat=self.sc).exclude(type='DUS').exists())  # DUS : démo
 
     def test_prestation_sans_tarif_a_completer(self):
         TarifLogistique.objects.filter(prestation='HORS_FRANCHISE').delete()
@@ -268,7 +268,7 @@ class Evenements(Demo):
         self.assertEqual((transit.quantite, transit.prix_unitaire, transit.commande.statut), (1, 120000, 'SOLDEE'))
         sup = LigneCommande.objects.get(article__code='LOG-SUPPLEMENT')
         self.assertEqual((sup.precision, sup.prix_unitaire, sup.commande.statut), ('Scellés supplémentaires', 15000, 'SOUMISE'))
-        self.assertFalse(ChargeLogistique.objects.filter(sous_contrat=self.sc).exists())
+        self.assertFalse(ChargeLogistique.objects.filter(sous_contrat=self.sc).exclude(type='DUS').exists())  # DUS : démo
 
     def test_expedition_sans_transitaire_refusee(self):
         self.au_terre_plein()
@@ -287,10 +287,11 @@ class DusParafiscalite(Demo):
 
     def setUp(self):
         super().setUp()
+        ChargeLogistique.objects.filter(type='DUS').delete()       # la démonstration a déjà généré le DUS de son sous-contrat
         SousContrat.objects.filter(pk=self.sc.pk).update(numero_declaration='D-TEST-1', date_declaration=self.j,
                                                          poids_declare=20000)
         self.sc.refresh_from_db()
-        PrixReferenceCAF.objects.create(mois=self.j.replace(day=1), prix=1000)
+        PrixReferenceCAF.objects.update_or_create(mois=self.j.replace(day=1), defaults={'prix': 1000})
 
     def au_port_et_a_quai(self):
         """Le conteneur de démonstration entre au port ; un second, prévu sur le même voyage, reste à quai."""
@@ -438,3 +439,11 @@ class MiseAJour(Demo):
         self.assertContains(self.client.get(f'/e/voyages/{self.voyage.pk}/'), cmd.numero)
         self.client.force_login(self.achats)
         self.assertContains(self.client.get(f'/e/contrats-logistiques/{cmd.contrat_logistique.pk}/'), cmd.numero)
+
+
+class Demonstration(Demo):
+    def test_la_demonstration_montre_le_dus_sur_le_prix_caf(self):
+        self.assertGreaterEqual(PrixReferenceCAF.objects.count(), 3)
+        dus = ChargeLogistique.objects.get(type='DUS')
+        self.assertEqual((dus.tiers, dus.declaration), (self.transitaire, self.sc.numero_declaration))
+        self.assertEqual(ContratLogistique.objects.filter(statut='SIGNE').count(), 2)

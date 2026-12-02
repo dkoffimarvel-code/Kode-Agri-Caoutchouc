@@ -10,7 +10,7 @@ planteur au conteneur embarqué et à sa traduction comptable :
 | Module 2 — Achats et stock | Articles et catégories de frais généraux, centres de coûts, demandes d'achat, appels d'offres avec tableau comparatif, commandes, réceptions partielles et bons de réception de travaux, dossiers d'import avec ventilation des frais d'approche, transferts, bons de sortie magasin, inventaires, pièces jointes, inventaire permanent ou intermittent |
 | Module 3 — Immobilisations | Catégories portant les règles par défaut (méthode, durée, comptes, compte analytique), fiche créée à la main ou par une ligne de facture fournisseur marquée immobilisable, immobilisations en cours, tableau d'amortissement linéaire ou dégressif sur toute la durée d'utilité, reprise d'un parc existant, comptabilisation mensuelle des dotations avec leur rattachement analytique, cession et mise au rebut (valeur nette comptable, plus ou moins-value, facture de cession), vue d'ensemble du parc et indicateurs |
 | Module 4 — Production et qualité | OF de mélange, de production et d'essai, paniers, colis sérialisés de 1 260 kg, consommation au DRC de référence et magasin « Écart DRC », laboratoire et classement TSR10 / TSR20 / OFFSPECS, déclassement, reconditionnement, clôture et coût de revient, contrôles qualité |
-| Module 5 — Logistique et vente | Contrats Spot / Long terme, sous-contrats, ordres de voyage et conteneurs, empotage, contrôle à libération, bon d'expédition, transfert au port, départ navire, DUS et parafiscalité, facture export, clôture documentaire |
+| Module 5 — Logistique et vente | Contrats Spot / Long terme, sous-contrats, ordres de voyage et conteneurs, empotage, contrôle à libération, bon d'expédition, transfert au port, départ navire, contrats logistiques signés par la direction et commandes d'appel aux transporteurs et aux transitaires, DUS sur le prix de référence CAF du mois et parafiscalité au compte du transitaire, facture export, clôture documentaire |
 | Module 6 — Notes de frais | Fiches des collaborateurs avec leur hiérarchie, catégories de dépenses rattachées à un compte de charge, saisie de la note et de ses justificatifs, soumission, approbation par le responsable hiérarchique, refus motivé, comptabilisation de la charge, de la TVA récupérable et de la dette envers le salarié, imputation analytique par centre de coûts, zone ou campagne, correction d'imputation propagée, remboursement groupé par collaborateur, confidentialité des données RH |
 | Module 7 — Ressources humaines | Fiche employé et contrats de travail avec avenants (poste, site, compte analytique, horaire théorique, rémunération, période d'essai), pointage dans KODE, à une borne en mode kiosque ou reçu d'un logiciel de pointage par une interface (API), feuilles de pointage rapprochées de l'horaire théorique (retards, départs anticipés, heures supplémentaires, oublis), arbitrage des anomalies, contrôle puis validation avant la paie, types de congé, de permission et d'absence paramétrables, acquisition mensuelle et soldes de congés, demandes avec leur circuit de validation (responsable hiérarchique puis service RH), barème de maintien du salaire en maladie, calendrier des jours fériés, calendrier de présence, registre des absences, espace personnel du collaborateur ; **paie** : rubriques de gain, de retenue et de charge patronale dont le calcul (montant fixe, pourcentage d'une base plafonnée, formule) vit dans des versions datées, structures de paie au mois et à l'heure, cotisations CNPS et barème de l'ITS paramétrables, éléments individuels et acomptes, paie du mois calculée par le service RH, soumise puis validée par la direction, comptabilisée avec son imputation analytique et payée, bulletin imprimable, journal de paie, déclarations sociales et fiscale, masse salariale ; **missions** : ordre de mission, barème des indemnités, approbation hiérarchique, avance, décompte au retour avec les notes de frais rattachées, régularisation par la trésorerie ou par la paie, suivi des avances et coût des missions ; **recrutement** : demande de personnel et son circuit d'approbation, ouverture du poste, pipeline des candidatures par étapes paramétrables avec évaluations partagées, proposition et décision d'embauche bornée par la période d'essai de la catégorie, création de la fiche employé et du contrat sans ressaisie, suivi de la prise de fonction (déclaration CNPS, visite médicale, certificat d'aptitude) ; **formation et carrière** : plan de formation, sessions, séances et présences, résultats et mise à jour des compétences, référentiel et matrice des compétences, entretiens de carrière et leur calendrier, contributions et financements du FDFP |
 | Module 8 — Comptabilité et finance | Écritures automatiques dont le journal et les comptes se paramètrent tous (règles de comptabilisation, positions fiscales, compte de tiers par fiche), compte d'attente « biens reçus non facturés », facture fournisseur sur réception avec rapprochement à trois niveaux, factures clients de vente locale avec TVA collectée, factures d'avoir sur les ventes locales et export (retour de colis, réclamation, annulation, remboursement ou imputation), facture normalisée électronique (FNE) certifiée par la plateforme de la DGI, règlements et encaissements avec écarts de change, comptes de caisse et de banque, rapprochement bancaire avec un format de relevé par banque, planning de trésorerie mensuel et hebdomadaire, position de change, régularisations avec extourne automatique, abonnements, charges à répartir, provisions, verrou de période, balance générale, grand livre, balance âgée clients |
@@ -212,6 +212,18 @@ désormais couvrir toute la flotte : c'est le contrat-cadre d'un garage ou d'un 
 flotte saisit et que la direction signe. Pour les ordres de mission des tournées, les conducteurs ont leur contrat de
 travail dans le module 7.
 
+À l'arrivée des corrections du module 5, les frais logistiques passent commande à leurs prestataires. Les six anciens
+tarifs des paramètres généraux (`TARIF_VOYAGE_SIMPLE`, `TARIF_VOYAGE_BITRAIN`, `FORFAIT_TRANSFERT_PORT`,
+`FORFAIT_FRANCHISE`, `STOCKAGE_HORS_FRANCHISE`, `FRAIS_TRANSIT_CONTENEUR`) disparaissent : `initialiser` en fait, pour
+chaque transporteur des voyages et chaque transitaire des sous-contrats, un contrat logistique en brouillon aux mêmes
+tarifs, que la direction relit et signe (Logistique et vente → Contrats logistiques). Tant qu'un prestataire n'a pas de
+contrat signé, ses commandes d'appel attendent leur prix : c'est la tâche des achats « Commandes de frais logistiques à
+compléter ». `initialiser` crée aussi la famille « Frais logistiques export » (compte 6181, centre EXPORT) et ses huit
+articles de service. Avant de générer un DUS, saisissez le prix de référence CAF du mois (Logistique et vente → Prix de
+référence CAF) et, sur le sous-contrat, le poids déclaré à l'export ; le transitaire est désormais exigé à la
+soumission du sous-contrat. Les réceptions de frais déjà générées restent à facturer ; celles du DUS et de la
+parafiscalité reprennent le numéro de déclaration de leur sous-contrat.
+
 ```bash
 python manage.py test
 ```
@@ -286,9 +298,22 @@ n'est pas reconnu, `REJETE` s'il est illisible), et chaque envoi est tracé au j
   (RG-4.11) ; il n'est proposé qu'aux contrats qui acceptent explicitement ces défauts (RG-5.15).
 - **Numéro de série du colis** : usine + équipe, date, n° chronologique, séchoir (ex. `U01A-261110-000001-S01`).
 - **Primes de période** : calculées quand la facturation couvre le mois jusqu'à son dernier jour.
-- **Frais logistiques** (voyage, transfert au port, franchise, transit, DUS, parafiscalité) : générés comme
-  « réceptions de frais » à facturer, aux tarifs des Paramètres généraux, en attendant le module Achats.
-- **DUS** : le taux n'est pas donné dans le cahier ; il est paramétrable (1,5 % par défaut, à confirmer).
+- **Frais logistiques** : chaque événement — clôture du voyage, transfert au port, départ du navire — passe commande
+  à son prestataire (transporteur du voyage, transitaire du sous-contrat) : une commande d'appel par cas de prix, une
+  ligne par prestation.
+  - *Tarif du contrat logistique signé par la direction* : la commande est validée et réceptionnée d'office.
+  - *Sans contrat ni tarif* : elle attend son prix, que les achats complètent (seul le prix se modifie) avant
+    l'approbation.
+  - *Montant saisi par la logistique* (immobilisation du camion, frais supplémentaires) : elle part à l'approbation de
+    la direction générale.
+  - La réception passe 6181 / 4081 au compte du prestataire, puis se rapproche de sa facture comme tout achat.
+- **DUS et parafiscalité** : seuls frais encore générés aux taux des paramètres généraux, sans commande, en « réceptions
+  de frais » au compte du transitaire du sous-contrat, une fois par déclaration d'exportation. Le DUS vaut `TAUX_DUS` %
+  (1,5 % par défaut ; le cahier ne donne pas de taux) du prix de référence CAF du mois de la déclaration (FCFA/kg) × le
+  poids déclaré à l'export, plus la taxe de service douanière, les agios du trésor et la gestion du crédit
+  d'enlèvement ; la parafiscalité vaut `PARAFISCALITE_KG` FCFA par kg déclaré.
+- **Limites connues du module 5** : le prix de référence CAF se saisit chaque mois (pas d'import du barème publié) ;
+  un contrat logistique tarifie chaque prestation à un prix unique, sans barème par distance ni par volume.
 - **Demande d'achat** : elle porte un fournisseur, par défaut le « fournisseur générique de demande d'achat » du cahier,
   désigné par le paramètre `FOURNISSEUR_DEMANDE_ACHAT` (l'initialisation crée « Fournisseur à désigner (demande
   d'achat) ») : support du besoin en amont de l'appel d'offres, qui désigne ensuite le fournisseur retenu. Une demande qui

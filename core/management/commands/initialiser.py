@@ -578,6 +578,15 @@ class Command(BaseCommand):
                                                        date_fin=auj.replace(month=12, day=31))
             TarifLogistique.objects.bulk_create([TarifLogistique(contrat=contrat, prestation=p, prix_unitaire=v) for p, v in tarifs])
             signer_contrat(contrat, User.objects.get(username='dg'))
+        # DUS (M5-3) : prix de référence CAF des trois derniers mois, puis la déclaration d'exportation du sous-contrat.
+        from ventes.models import PrixReferenceCAF
+        mois = auj.replace(day=1)
+        for prix in (1060, 1045, 1030):
+            PrixReferenceCAF.objects.create(mois=mois, prix=prix, observation='Prix de référence publié pour le caoutchouc naturel')
+            mois = (mois - timedelta(days=1)).replace(day=1)
+        sc.numero_declaration, sc.date_declaration, sc.poids_declare = f'D-{auj.year}-0457', auj, 20160
+        sc.save()
+        vs.generer_dus(sc, admin)
         vs.affecter_conteneurs(voyage, admin)
         eq = EquivalentConteneur.objects.create(sous_contrat=sc, date=auj)
         vs.ajouter_colis(eq, [c.id for c in vs.colis_eligibles(eq)[:16]], admin)

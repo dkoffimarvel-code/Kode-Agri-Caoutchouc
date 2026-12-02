@@ -372,11 +372,11 @@ class Module5(TestCase):
         self.assertEqual((ca.grade.code, ca.usine.code, ca.quantite, ca.montant), ('TSR10', 'U01', 20160, -f.montant_fcfa))
         sortie = EcritureAnalytique.objects.get(origine='SORTIE_PF', activite='STOCK_PF', piece=sc.numero)
         self.assertEqual((sortie.grade.code, sortie.usine.code, sortie.quantite), ('TSR10', 'U01', 20160))
-        # Frais de mise à FOB : réceptions des commandes d'appel (voyage, port, transit) et parafiscalité, au 6181.
+        # Frais de mise à FOB : réceptions des commandes d'appel (voyage, port, transit), DUS et parafiscalité, au 6181.
         pieces = [*Reception.objects.filter(Q(commande__voyage=voyage) | Q(commande__sous_contrat=sc)).values_list('numero', flat=True),
                   *sc.charges.values_list('numero', flat=True)]
         fob = EcritureAnalytique.objects.filter(piece__in=pieces, compte__numero='6181')
-        self.assertEqual(fob.count(), 5)                  # voyage, transfert, franchise, transit, parafiscalité
+        self.assertEqual(fob.count(), 6)        # voyage, transfert, franchise, transit, DUS (démonstration), parafiscalité
         self.assertEqual(set(fob.values_list('activite', 'usine__code')), {('MISE_A_FOB', 'U01')})
         self.assertEqual(fob.filter(grade__isnull=True).count(), 1)                     # le voyage n'a pas de grade
         self.assertEqual(set(fob.exclude(grade__isnull=True).values_list('grade__code', flat=True)), {'TSR10'})
