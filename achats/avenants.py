@@ -35,6 +35,8 @@ def origine(cmd):
         return 'la maintenance (module 10)'
     if cmd.affectations.exists():
         return 'le parc automobile (module 11)'
+    if cmd.logistique():
+        return 'la logistique (module 5)'
     return None
 
 

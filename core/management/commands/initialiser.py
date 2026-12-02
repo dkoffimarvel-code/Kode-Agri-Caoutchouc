@@ -35,6 +35,7 @@ SOUCHES = [  # code, libellé, préfixe, année, longueur, remise à zéro
     ('VOY', 'Ordre de voyage', 'VOY-', 'AAAA', 4, 'ANNUELLE'),
     ('EQC', 'Équivalent conteneur / expédition', 'EXP-', 'AAAA', 4, 'ANNUELLE'),
     ('RCL', 'Réception de frais logistiques', 'RCL-', 'AAAA', 4, 'ANNUELLE'),
+    ('CTL', 'Contrat logistique', 'CTL-', 'AAAA', 4, 'ANNUELLE'),
     ('FEX', 'Facture export', 'FEX-', 'AAAA', 4, 'ANNUELLE'),
     ('FF', 'Facture fournisseur', 'FF-', 'AAAA', 4, 'ANNUELLE'), ('FC', 'Facture client', 'FC-', 'AAAA', 4, 'ANNUELLE'), ('RGL', 'Règlement / encaissement', 'RGL-', 'AAAA', 5, 'ANNUELLE'),
     ('REG', 'Régularisation d\'arrêté', 'REG-', 'AAAA', 4, 'ANNUELLE'), ('PRV', 'Provision', 'PRV-', 'AAAA', 4, 'ANNUELLE'),
@@ -247,6 +248,14 @@ class Command(BaseCommand):
                                                                   longueur=longueur, raz=raz))
         for cle, (lib, valeur) in PARAMS_DEFAUT.items():
             Parametre.objects.get_or_create(cle=cle, defaults=dict(libelle=lib, valeur=valeur))
+        # M5-3 : le DUS se calcule sur le prix de référence CAF du mois (le taux en vigueur est conservé).
+        Parametre.objects.filter(cle='TAUX_DUS').update(libelle=PARAMS_DEFAUT['TAUX_DUS'][0])
+        # M5-1 : les anciens tarifs logistiques des paramètres deviennent des contrats à signer par la direction.
+        from ventes.contrats import reprendre_anciens_tarifs
+        repris = reprendre_anciens_tarifs()
+        if repris:
+            self.stdout.write(f'{len(repris)} contrat(s) logistique(s) repris des anciens tarifs, à signer par la '
+                              f'direction : {", ".join(c.numero for c in repris)}.')
         # Fournisseur générique des demandes d'achat (M2-3) : support du besoin en amont de l'appel d'offres.
         from achats.models import DemandeAchat
         generique = Tiers.objects.get_or_create(type='FRAIS_GENERAUX', nom='Fournisseur à désigner (demande d\'achat)',
@@ -294,10 +303,17 @@ class Command(BaseCommand):
                 ('CONSO', 'Consommables non stockés', 'CONSOMMABLE', None, '605', 'ADMIN'),
                 ('TRAVAUX', 'Maintenance et travaux', 'SERVICE', None, '624', 'MAINT-U01'),
                 ('CARBURANT', 'Carburants et lubrifiants', 'STOCKABLE', '331', '6053', None),
-                ('TRANSPORTS', 'Transports confiés (tournées de collecte)', 'SERVICE', None, '611', None)):
+                ('TRANSPORTS', 'Transports confiés (tournées de collecte)', 'SERVICE', None, '611', None),
+                ('LOGISTIQUE', 'Frais logistiques export', 'SERVICE', None, '6181', 'EXPORT')):
             CategorieArticle.objects.get_or_create(code=code, defaults=dict(
                 libelle=lib, type_achat=type_, compte_stock=c(stock_) if stock_ else None, compte_charge=c(charge),
                 compte_variation=c('6033') if stock_ else None, centre_cout=CentreCout.objects.filter(code=centre).first()))
+        # Frais logistiques (M5-1) : les prestations commandées aux transporteurs et aux transitaires.
+        from ventes.frais import ARTICLES as ARTICLES_LOGISTIQUES
+        logistique = CategorieArticle.objects.get(code='LOGISTIQUE')
+        for code, designation, unite in ARTICLES_LOGISTIQUES.values():
+            Article.objects.get_or_create(code=code, defaults=dict(designation=designation, categorie='SERVICE',
+                                                                   famille=logistique, unite=unite))
         from core.models import CompteTresorerie, FormatReleve
         standard, _ = FormatReleve.objects.get_or_create(nom='Standard — montant signé', defaults=dict(
             colonne_date=1, colonne_libelle=2, colonne_reference=3, mode_montant='UNIQUE', colonne_montant=4))
@@ -550,6 +566,27 @@ class Command(BaseCommand):
                                             parc_terre_plein='Terre-plein SEPBA', conducteur='Koné Ibrahim', permis='CI-88421 / E',
                                             date_prise=auj - timedelta(days=2))
         Conteneur.objects.create(voyage=voyage, sous_contrat=sc, numero_serie='MSCU4471203', plomb='PL-99812', tare=2200)
+        # Contrats logistiques signés par la DG (M5-1) : leurs tarifs valident d'office les commandes d'appel.
+        from ventes.contrats import signer_contrat
+        from ventes.models import ContratLogistique, TarifLogistique
+        for prestataire, objet, tarifs in (
+                (transporteur, 'Transport des conteneurs export : voyages, transferts au port et terre-plein',
+                 (('VOYAGE_SIMPLE', 150000), ('VOYAGE_BITRAIN', 250000), ('TRANSFERT_PORT', 75000), ('FRANCHISE', 25000),
+                  ('HORS_FRANCHISE', 5000))),
+                (transitaire, 'Transit et formalités export', (('TRANSIT', 120000),))):
+            contrat = ContratLogistique.objects.create(prestataire=prestataire, objet=objet, date_debut=auj.replace(month=1, day=1),
+                                                       date_fin=auj.replace(month=12, day=31))
+            TarifLogistique.objects.bulk_create([TarifLogistique(contrat=contrat, prestation=p, prix_unitaire=v) for p, v in tarifs])
+            signer_contrat(contrat, User.objects.get(username='dg'))
+        # DUS (M5-3) : prix de référence CAF des trois derniers mois, puis la déclaration d'exportation du sous-contrat.
+        from ventes.models import PrixReferenceCAF
+        mois = auj.replace(day=1)
+        for prix in (1060, 1045, 1030):
+            PrixReferenceCAF.objects.create(mois=mois, prix=prix, observation='Prix de référence publié pour le caoutchouc naturel')
+            mois = (mois - timedelta(days=1)).replace(day=1)
+        sc.numero_declaration, sc.date_declaration, sc.poids_declare = f'D-{auj.year}-0457', auj, 20160
+        sc.save()
+        vs.generer_dus(sc, admin)
         vs.affecter_conteneurs(voyage, admin)
         eq = EquivalentConteneur.objects.create(sous_contrat=sc, date=auj)
         vs.ajouter_colis(eq, [c.id for c in vs.colis_eligibles(eq)[:16]], admin)

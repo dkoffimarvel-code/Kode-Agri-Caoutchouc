@@ -56,14 +56,8 @@ PARAMS_DEFAUT = {
     'TS_DOUANE': ('TS douane par dossier (FCFA)', '20000'),
     'TAUX_AGIOS_TRESOR': ('Agios trésor (% des droits et taxes)', '0.2'),
     'TAUX_GESTION_CREDIT': ('Gestion crédit (% des droits et taxes)', '0.4'),
-    'TAUX_DUS': ('Taux du DUS (% de la valeur CAF)', '1.5'),
-    'FORFAIT_TRANSFERT_PORT': ('Transfert terre-plein → port, par conteneur (FCFA)', '75000'),
-    'FORFAIT_FRANCHISE': ('Forfait franchise terre-plein, par conteneur (FCFA)', '25000'),
+    'TAUX_DUS': ('Taux du DUS (% du prix de référence CAF du mois)', '1.5'),
     'FRANCHISE_JOURS': ('Jours de franchise au terre-plein', '10'),
-    'STOCKAGE_HORS_FRANCHISE': ('Stockage hors franchise, par jour et conteneur (FCFA)', '5000'),
-    'FRAIS_TRANSIT_CONTENEUR': ('Frais de transit par conteneur (FCFA)', '120000'),
-    'TARIF_VOYAGE_SIMPLE': ('Tarif voyage simple plateau (FCFA)', '150000'),
-    'TARIF_VOYAGE_BITRAIN': ('Tarif voyage bi-train (FCFA)', '250000'),
     'MODE_INVENTAIRE': ('Mode d\'inventaire des achats stockés (PERMANENT ou INTERMITTENT)', 'PERMANENT'),
     'FOURNISSEUR_DEMANDE_ACHAT': ('Fournisseur générique des demandes d\'achat (code du fournisseur)', ''),
     'PIECES_IMPORT_OBLIGATOIRES': ('Pièces jointes exigées pour valider un dossier d\'import', '1'),
@@ -1086,11 +1080,16 @@ class LigneEcriture(models.Model):
     libelle.short_description = 'Libellé'
 
 
+def periode_ouverte(d):
+    """Une écriture peut-elle être datée de ce jour (il suit la date du verrou de clôture) ?"""
+    verrou = param_texte('DATE_VERROU')
+    return not verrou or d > date_type.fromisoformat(verrou)
+
+
 def verifier_periode(d):
     """Refuse toute écriture datée dans une période verrouillée (clôture)."""
-    verrou = param_texte('DATE_VERROU')
-    if verrou and d <= date_type.fromisoformat(verrou):
-        raise ErreurMetier(f'La période est verrouillée jusqu\'au {date_type.fromisoformat(verrou):%d/%m/%Y} : '
+    if not periode_ouverte(d):
+        raise ErreurMetier(f'La période est verrouillée jusqu\'au {date_type.fromisoformat(param_texte("DATE_VERROU")):%d/%m/%Y} : '
                            f'aucune écriture ne peut être datée du {d:%d/%m/%Y}.')
 
 

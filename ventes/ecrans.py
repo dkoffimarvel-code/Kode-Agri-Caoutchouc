@@ -3,11 +3,11 @@ from django.urls import reverse
 
 from core import fne
 from core.crud import Action, Lignes, Ressource, enregistrer
-from core.ecrans import ADMIN, COMPTA, DG, LABO, LOG, MAG, SPECS, RessourceTiers
-from . import services as s
+from core.ecrans import ACHATS, ADMIN, COMPTA, DG, LABO, LOG, MAG, SPECS, RessourceTiers
+from . import contrats, services as s
 from production.models import EUDR_COLIS
-from .models import (Armateur, ChargeLogistique, ContratVente, Conteneur, EquivalentConteneur, FactureVente,
-                     OrdreVoyage, SousContrat)
+from .models import (Armateur, ChargeLogistique, Conteneur, ContratLogistique, ContratVente, EquivalentConteneur,
+                     FactureVente, OrdreVoyage, PrixReferenceCAF, SousContrat)
 
 G = 'Logistique et vente'
 EXPORT = [LOG, ADMIN]
@@ -120,7 +120,7 @@ class SousContrats(Ressource):
         ('Suivi des dates au départ port', ['date_bon_a_embarquer', 'date_impression_bl', 'date_depart_bateau',
                                             'date_reception_bl', 'date_expedition_documents', 'date_reception_phyto',
                                             'numero_daex', 'numero_d6', 'date_d6', 'numero_ae_ec']),
-        ('Déclaration d\'exportation', ['numero_declaration', 'date_declaration', 'taux_change']),
+        ('Déclaration d\'exportation', ['numero_declaration', 'date_declaration', 'poids_declare', 'taux_change']),
     ]
     lignes = [
         Lignes('Contrats couverts', 'lignes', ('contrat', 'contrat__reference_client', 'quantite', 'montant'),
@@ -132,7 +132,9 @@ class SousContrats(Ressource):
                editable=lambda o: o.statut != 'CLOTURE'),
         Lignes('Frais supplémentaires', 'frais', ('libelle', 'montant'), champs=['libelle', 'montant'],
                editable=lambda o: o.statut in ('BROUILLON', 'SOUMIS', 'VALIDE')),
-        Lignes('Réceptions de frais générées', 'charges', ('numero', 'type', 'tiers', 'libelle', 'montant', 'statut')),
+        Lignes('Commandes de frais', 'commandes_frais', ('numero', 'date', 'fournisseur', 'total', 'statut')),
+        Lignes('Réceptions de frais générées', 'charges', ('numero', 'type', 'tiers', 'declaration', 'libelle', 'montant',
+                                                             'statut')),
     ]
     actions = [
         Action('soumettre', 'Envoyer en validation', s.soumettre_sous_contrat, lambda o: o.statut == 'BROUILLON', style='primaire'),
@@ -160,6 +162,8 @@ class SousContrats(Ressource):
     def champs_pour(self, obj):
         if obj is None or obj.statut == 'BROUILLON':
             return self.champs
+        if obj.statut in ('SOUMIS', 'VALIDE'):        # le transitaire reçoit le transit, le DUS et la parafiscalité
+            return SousContrat.SUIVI + ['transitaire']
         return [] if obj.statut == 'CLOTURE' else SousContrat.SUIVI
 
     def apres_action(self, action, obj, request):
@@ -199,6 +203,7 @@ class Voyages(Ressource):
                champs=['sous_contrat', 'numero_serie', 'plomb', 'tare'], editable=lambda v: v.statut == 'PLANIFIE',
                actions=[Action('terre-plein', 'Réceptionner au terre-plein', s.receptionner_terre_plein,
                                lambda c: c.statut == 'EMPOTE', champs=DATE)]),
+        Lignes('Commandes de frais', 'commandes_frais', ('numero', 'date', 'fournisseur', 'total', 'statut')),
         Lignes('Réceptions de frais générées', 'charges', ('numero', 'type', 'libelle', 'montant', 'statut')),
     ]
     actions = [
@@ -268,11 +273,58 @@ class Charges(Ressource):
     modele = ChargeLogistique
     slug = 'frais-logistiques'
     groupe = G
-    colonnes = ('numero', 'date', 'type', 'tiers', 'sous_contrat', 'voyage', 'libelle', 'montant', 'statut')
+    colonnes = ('numero', 'date', 'type', 'tiers', 'sous_contrat', 'declaration', 'voyage', 'libelle', 'montant', 'statut')
     filtres = ('statut', 'type')
-    sections = [('', ['numero', 'date', 'type', 'tiers', 'sous_contrat', 'voyage', 'libelle', 'montant', 'statut'])]
+    recherche = ('numero', 'declaration', 'sous_contrat__numero')
+    sections = [('', ['numero', 'date', 'type', 'tiers', 'sous_contrat', 'declaration', 'voyage', 'libelle', 'montant',
+                      'statut'])]
     roles = [COMPTA]
     lecteurs = [LOG]
+
+
+@enregistrer
+class PrixCAF(Ressource):
+    """Prix de référence CAF du mois (M5-3) : base du DUS, avec le poids déclaré à l'export."""
+    modele = PrixReferenceCAF
+    slug = 'prix-reference-caf'
+    groupe = G
+    titre = 'Prix de référence CAF'
+    colonnes = ('mois', 'prix', 'observation')
+    champs = ['mois', 'prix', 'observation']
+    roles = [LOG, COMPTA, ADMIN]
+
+
+@enregistrer
+class ContratsLogistiques(Ressource):
+    """Contrats des transporteurs et transitaires (M5-1) : la signature de la DG vaut approbation des commandes d'appel."""
+    modele = ContratLogistique
+    slug = 'contrats-logistiques'
+    groupe = G
+    titre = 'Contrats logistiques'
+    colonnes = ('numero', 'prestataire', 'objet', 'date_debut', 'date_fin', 'statut')
+    recherche = ('numero', 'prestataire__nom', 'objet')
+    filtres = ('statut',)
+    champs = ['prestataire', 'objet', 'date_debut', 'date_fin']
+    sections = [('', ['numero', 'prestataire', 'objet', 'date_debut', 'date_fin', 'statut', 'signe_par', 'date_signature'])]
+    lignes = [
+        Lignes('Tarifs', 'tarifs', ('prestation', 'prix_unitaire'), champs=['prestation', 'prix_unitaire'],
+               editable=lambda c: c.statut == 'BROUILLON'),
+        Lignes('Commandes d\'appel', 'commandes', ('numero', 'date', 'voyage', 'sous_contrat', 'total', 'statut')),
+    ]
+    actions = [
+        Action('signer', 'Signer', contrats.signer_contrat, lambda c: c.statut == 'BROUILLON', style='primaire',
+               roles=contrats.SIGNATAIRES),
+        Action('clore', 'Clore', contrats.clore_contrat, lambda c: c.statut == 'SIGNE', roles=[LOG, ACHATS, ADMIN, DG],
+               confirmer='Clore ce contrat ? Ses tarifs ne valideront plus d\'office les commandes d\'appel.'),
+    ]
+    roles = [LOG, ACHATS, ADMIN]
+    lecteurs = [COMPTA]
+
+    def modifiable(self, obj):
+        return obj.statut == 'BROUILLON'
+
+    def formulaire(self, form, request, obj):
+        form.fields['prestataire'].queryset = form.fields['prestataire'].queryset.filter(actif=True)
 
 
 def _etablir_avoir(facture, user=None, data=None):

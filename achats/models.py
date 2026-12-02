@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from core.models import ZERO, Article, CentreCout, DemandeApprouvable, Document, Entrepot, Tiers, param_texte, stock
@@ -155,8 +155,9 @@ class CommandeAchat(Document):
     SOUCHE = 'CDA'
     STATUTS = [('BROUILLON', 'Brouillon'), ('SOUMISE', 'En attente de validation'), ('VALIDEE', 'Validée — en réception'),
                ('SOLDEE', 'Soldée'), ('REFUSEE', 'Refusée'), ('ANNULEE', 'Annulée')]
+    # Un transitaire ou un transporteur reçoit les commandes de frais logistiques (M5-1).
     fournisseur = models.ForeignKey(Tiers, on_delete=models.PROTECT, related_name='commandes_achat',
-                                    limit_choices_to={'type': 'FRAIS_GENERAUX'}, verbose_name='Fournisseur')
+                                    limit_choices_to=FOURNISSEURS, verbose_name='Fournisseur')
     date = models.DateField('Date')
     demande = models.ForeignKey(DemandeAchat, null=True, blank=True, on_delete=models.PROTECT, related_name='commandes',
                                 editable=False, verbose_name='Demande d\'achat')
@@ -169,12 +170,33 @@ class CommandeAchat(Document):
     bon_capex = models.ForeignKey('gestion.BonCapex', null=True, blank=True, on_delete=models.PROTECT, related_name='commandes',
                                   limit_choices_to={'statut': 'APPROUVE'}, verbose_name='Bon à budgétiser (CAPEX)',
                                   help_text='Pour un investissement : la commande engage la dotation du bon.')
+    # Commande d'appel d'un événement logistique (M5-1) : traçabilité et axes analytiques (grade, usine).
+    voyage = models.ForeignKey('ventes.OrdreVoyage', null=True, blank=True, on_delete=models.PROTECT,
+                               related_name='commandes_frais', editable=False, verbose_name='Voyage')
+    sous_contrat = models.ForeignKey('ventes.SousContrat', null=True, blank=True, on_delete=models.PROTECT,
+                                     related_name='commandes_frais', editable=False, verbose_name='Sous-contrat')
+    contrat_logistique = models.ForeignKey('ventes.ContratLogistique', null=True, blank=True, on_delete=models.PROTECT,
+                                           related_name='commandes', editable=False, verbose_name='Contrat logistique')
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
 
     class Meta:
         verbose_name = 'Commande d\'achat'
         verbose_name_plural = 'Commandes d\'achat'
         ordering = ['-date', '-id']
+
+    def logistique(self):
+        """Commande née d'un événement logistique : elle se gère depuis le module 5."""
+        return bool(self.voyage_id or self.sous_contrat_id)
+
+    LOGISTIQUES = Q(voyage__isnull=False) | Q(sous_contrat__isnull=False)      # filtre des commandes d'appel logistiques
+
+    def axes_logistiques(self):
+        """La charge suit le grade et l'usine du sous-contrat, ou l'usine du voyage."""
+        if self.sous_contrat_id:
+            return {'grade': self.sous_contrat.grade, 'usine': self.sous_contrat.usine}
+        if self.voyage_id:
+            return {'usine': self.voyage.usine}
+        return {}
 
     def total(self):
         return sum((l.montant() for l in self.lignes.all()), ZERO)
@@ -197,6 +219,8 @@ class LigneCommande(models.Model):
                                     verbose_name='Centre de coûts', help_text='Imposé pour les articles stockables.')
     frais_ventiles = models.DecimalField('Frais d\'approche ventilés (FCFA)', max_digits=16, decimal_places=2,
                                          default=ZERO, editable=False)
+    precision = models.CharField('Précision', max_length=200, blank=True,
+                                 help_text='Conteneur, voyage ou motif d\'un frais logistique.')
 
     class Meta:
         ordering = ['id']

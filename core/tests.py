@@ -5,9 +5,11 @@ from decimal import Decimal as D
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
+from django.db.models import Q
 from django.test import TestCase
 from django.utils import timezone
 
+from achats.models import LigneCommande, Reception
 from core.crud import REGISTRE
 from core.models import (Article, EcritureAnalytique, ErreurMetier, LigneEcriture, Parcelle, Souche, Tiers, Usine,
                          prochain_numero, stock)
@@ -17,7 +19,7 @@ from planteurs.models import (Avance, CommandeAchatFDT, FactureAchatFDT, LotFDT,
 from production import services as prs
 from production.models import Colis, OFMelange, OFProduction, OrdreReconditionnement, Panier, PosteCharge
 from ventes import services as vs
-from ventes.models import (ChargeLogistique, ContratVente, EquivalentConteneur, OrdreVoyage, SousContrat, convertir)
+from ventes.models import (ContratVente, EquivalentConteneur, OrdreVoyage, SousContrat, convertir)
 
 
 class Base(TestCase):
@@ -350,13 +352,14 @@ class Module5(TestCase):
         conteneur.refresh_from_db()
         vs.receptionner_terre_plein(conteneur, data={'date': str(j)})
         vs.cloturer_voyage(voyage)
-        self.assertTrue(ChargeLogistique.objects.filter(type='VOYAGE', voyage=voyage).exists())
+        self.assertEqual(voyage.commandes_frais.get().statut, 'SOLDEE')         # M5-1 : commande d'appel au transporteur
         vs.transferer_port(sc, data={'date': str(j)})
         self.assertEqual(stock(entrepot__type='PORT')[0], 16 * 1260)
-        self.assertEqual(set(sc.charges.values_list('type', flat=True)), {'TRANSFERT_PORT', 'FRANCHISE'})
-        sc.numero_declaration, sc.date_declaration = 'D-2026-001', j
+        self.assertEqual(sorted(LigneCommande.objects.filter(commande__sous_contrat=sc).values_list('article__code', flat=True)),
+                         ['LOG-FRANCHISE', 'LOG-TRANSFERT-PORT'])
+        sc.numero_declaration, sc.date_declaration, sc.poids_declare = 'D-2026-001', j, 20160
         sc.save()
-        vs.generer_parafiscalite(sc)
+        vs.generer_parafiscalite(sc)                                      # M5-2 : sur le poids déclaré, au transitaire
         self.assertEqual(sc.charges.get(type='PARAFISCALITE').montant, 20160 * 22)
         vs.expedier_sous_contrat(sc, data={'date': str(j)})
         self.assertEqual(stock(entrepot__type='PORT')[0], 0)
@@ -369,10 +372,14 @@ class Module5(TestCase):
         self.assertEqual((ca.grade.code, ca.usine.code, ca.quantite, ca.montant), ('TSR10', 'U01', 20160, -f.montant_fcfa))
         sortie = EcritureAnalytique.objects.get(origine='SORTIE_PF', activite='STOCK_PF', piece=sc.numero)
         self.assertEqual((sortie.grade.code, sortie.usine.code, sortie.quantite), ('TSR10', 'U01', 20160))
-        fob = EcritureAnalytique.objects.filter(origine='CHARGE_LOGISTIQUE')
+        # Frais de mise à FOB : réceptions des commandes d'appel (voyage, port, transit), DUS et parafiscalité, au 6181.
+        pieces = [*Reception.objects.filter(Q(commande__voyage=voyage) | Q(commande__sous_contrat=sc)).values_list('numero', flat=True),
+                  *sc.charges.values_list('numero', flat=True)]
+        fob = EcritureAnalytique.objects.filter(piece__in=pieces, compte__numero='6181')
+        self.assertEqual(fob.count(), 6)        # voyage, transfert, franchise, transit, DUS (démonstration), parafiscalité
         self.assertEqual(set(fob.values_list('activite', 'usine__code')), {('MISE_A_FOB', 'U01')})
-        self.assertEqual(set(fob.filter(piece__in=sc.charges.values('numero')).values_list('grade__code', flat=True)), {'TSR10'})
         self.assertEqual(fob.filter(grade__isnull=True).count(), 1)                     # le voyage n'a pas de grade
+        self.assertEqual(set(fob.exclude(grade__isnull=True).values_list('grade__code', flat=True)), {'TSR10'})
         with self.assertRaises(ErreurMetier):
             vs.cloturer_sous_contrat(sc)                                  # RG-5.14 : liasse incomplète
         sc.documents.update(livre=True)

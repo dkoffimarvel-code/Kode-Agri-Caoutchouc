@@ -6,7 +6,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from core.models import (ZERO, Article, CentreCout, EcritureAnalytique, ErreurMetier, PieceJointe, comptabiliser,
-                         corriger_imputation, deverser, journaliser, mouvement, param, param_texte, stock)
+                         corriger_imputation, deverser, journaliser, mouvement, param, param_texte, periode_ouverte, stock)
 from .models import (GENERIQUE, CommandeAchat, DemandeAchat, DossierImport, LigneCommande, LigneInventaire, LigneOffre,
                      LigneReception, Offre, Reception, est_generique)
 from .signals import commande_creee, commande_validee, demande_approuvee, reception_validee
@@ -120,6 +120,10 @@ def soumettre_commande(cmd, user=None, data=None):
     sans_centre = [l.article.code for l in cmd.lignes.select_related('article') if not l.centre_cout_id]
     if sans_centre:
         raise ErreurMetier('Centre de coûts manquant pour : ' + ', '.join(sans_centre) + '.')
+    if cmd.logistique():             # commande d'appel sans tarif : les achats en complètent le prix (M5-1)
+        sans_prix = [l.article.code for l in cmd.lignes.select_related('article') if l.prix_unitaire <= 0]
+        if sans_prix:
+            raise ErreurMetier('Prix à compléter : ' + ', '.join(sans_prix) + '.')
     cmd.statut = 'SOUMISE'
     cmd.save()
 
@@ -159,18 +163,32 @@ def valider_commande(cmd, user=None, data=None):
     travaux = [(l, l.quantite) for l in lignes if l.article.type_achat == 'SERVICE']
     crees = []
     if biens:
-        crees.append(_creer_reception(cmd, 'ENTREPOT', biens, cmd.date).numero)
+        crees.append(_creer_reception(cmd, 'ENTREPOT', biens, cmd.date))
     if travaux:
-        crees.append(_creer_reception(cmd, 'TRAVAUX', travaux, cmd.date).numero)
-    message = 'Commande validée : ' + ' et '.join(crees) + ' à réceptionner.'
-    if cmd.fournisseur.etranger:
+        crees.append(_creer_reception(cmd, 'TRAVAUX', travaux, cmd.date))
+    message = 'Commande validée : ' + ' et '.join(r.numero for r in crees) + ' à réceptionner.'
+    logistique = cmd.logistique()
+    if cmd.fournisseur.etranger and not logistique:     # une prestation logistique n'est pas un achat importé
         dossier = DossierImport.objects.create(commande=cmd, date=cmd.date)
         message += f' Dossier d\'import {dossier.numero} ouvert : il doit être validé avant la réception.'
     cmd.statut = 'VALIDEE'
     cmd.save()
     journaliser(user, cmd, 'Validation')
     commande_validee.send(sender=CommandeAchat, commande=cmd, user=user)
+    if logistique:
+        # Frais logistiques (M5-1) : le service est rendu, la réception se valide d'office, datée de l'événement si la
+        # période est ouverte, sinon du jour de la validation.
+        d = _date_du_service(cmd.date)
+        for r in crees:
+            if r.type == 'TRAVAUX':
+                r.date = d
+                valider_reception(r, user)
+        message = f'Commande validée et réceptionnée d\'office ({", ".join(r.numero for r in crees)}) : service rendu.'
     return message
+
+
+def _date_du_service(d):
+    return d if periode_ouverte(d) else timezone.localdate()
 
 
 # ---------------------------------------------------------------- Dossier d'import
@@ -216,6 +234,7 @@ def valider_reception(rec, user=None, data=None):
     if not any(l.quantite_recue > 0 for l in lignes):
         raise ErreurMetier('Saisissez au moins une quantité reçue.')
     perm = permanent()
+    logistique = cmd.axes_logistiques()      # frais logistiques : grade et usine du sous-contrat, ou usine du voyage
     reliquat = []
     for lr in lignes:
         l, art, q = lr.ligne, lr.ligne.article, lr.quantite_recue
@@ -232,7 +251,7 @@ def valider_reception(rec, user=None, data=None):
         debit = art.famille.compte_stock if art.stockable and perm else art.famille.compte_charge
         # Analytique : un achat stocké attend au centre des achats stockés, les autres vont à leur centre de coûts.
         axes = {'centre_cout': l.centre_cout, 'article': art, 'usine': _site(l.centre_cout, rec.entrepot),
-                'taux_tva': cmd.fournisseur.position().taux_tva_achats}
+                'taux_tva': cmd.fournisseur.position().taux_tva_achats, **logistique}
         if cmd.bon_capex_id:          # investissement : immobilisé au compte du bon à budgétiser
             debit = cmd.bon_capex.compte
         if debit is not None and debit.immobilisation():
