@@ -5,7 +5,8 @@ from django.utils import timezone
 from core.crud import a_role
 from core.ecrans import ADMIN, COMPTA
 
-from .models import DepreciationImmobilisation, EcheanceAmortissement, Immobilisation, SortieImmobilisation
+from .models import (DepreciationImmobilisation, EcheanceAmortissement, Immobilisation, ReevaluationImmobilisation,
+                     SortieImmobilisation)
 
 EQUIPE = [COMPTA, ADMIN]
 
@@ -22,4 +23,6 @@ def taches(user):
             ('Sorties d\'immobilisations à valider', SortieImmobilisation.objects.filter(statut='BROUILLON').count(),
              reverse('liste', args=['sorties-immobilisations']) + '?statut=BROUILLON'),
             ('Dépréciations d\'immobilisations à valider', DepreciationImmobilisation.objects.filter(statut='BROUILLON').count(),
-             reverse('liste', args=['depreciations-immobilisations']) + '?statut=BROUILLON')]
+             reverse('liste', args=['depreciations-immobilisations']) + '?statut=BROUILLON'),
+            ('Réévaluations d\'immobilisations à valider', ReevaluationImmobilisation.objects.filter(statut='BROUILLON').count(),
+             reverse('liste', args=['reevaluations-immobilisations']) + '?statut=BROUILLON')]

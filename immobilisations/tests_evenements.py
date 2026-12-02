@@ -10,9 +10,12 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.ecrans import CDG, COMPTA
-from core.models import Ecriture, EcritureAnalytique, ErreurMetier, Parametre, Tiers
+from django.db.models import Sum
+
+from core.models import Ecriture, EcritureAnalytique, ErreurMetier, LigneEcriture, Parametre, Tiers
 from immobilisations import services as s
-from immobilisations.models import DepreciationImmobilisation, Immobilisation, SortieImmobilisation
+from immobilisations.models import (DepreciationImmobilisation, Immobilisation, ReevaluationImmobilisation,
+                                    SortieImmobilisation)
 from immobilisations.tests import Base
 
 
@@ -220,3 +223,91 @@ class Depreciations(Base):
         self.assertEqual(self.client.get(reverse('detail', args=['depreciations-immobilisations', d.pk])).status_code, 200)
         self.assertEqual(self.client.post(reverse('action', args=['depreciations-immobilisations', d.pk, 'valider'])).status_code,
                          403)
+
+
+class Reevaluations(Base):
+    """§ 5.3.3 — réévaluation : amortissements éliminés, écart au 106, plan recalculé sur la valeur réévaluée."""
+
+    def reevaluation(self, i, valeur, jour='2026-06-30', reference='Expertise CABEX 2026-114'):
+        return ReevaluationImmobilisation.objects.create(immobilisation=i, date=date.fromisoformat(jour),
+                                                         valeur_reevaluee=valeur, reference=reference)
+
+    def reevalue(self):
+        """Janvier à juin comptabilisés (600 000 F), puis réévaluation à 13 110 000 F au 30 juin."""
+        i = self.en_service()
+        s.comptabiliser_dotations(date(2026, 6, 1))
+        r = self.reevaluation(i, 13110000)
+        s.valider_reevaluation(r)
+        r.refresh_from_db()
+        return i, r
+
+    def test_elimine_les_amortissements_et_porte_l_ecart_au_106(self):
+        i, r = self.reevalue()
+        self.assertEqual((r.statut, r.amortissements_elimines, r.ecart), ('VALIDEE', 600000, 1710000))
+        self.assertEqual(lignes(r.ecriture), [('106', 0, 1710000), ('2411', 0, 600000), ('2411', 1710000, 0),
+                                              ('2841', 600000, 0)])
+        self.assertEqual((r.ecriture.journal.code, r.ecriture.piece, r.ecriture.date), ('OD', r.numero, date(2026, 6, 30)))
+        self.assertFalse(EcritureAnalytique.objects.filter(ligne__ecriture=r.ecriture).exists())
+        self.assertEqual((i.valeur_brute(), i.amortissements_cumules(), i.vnc()), (13110000, 0, 13110000))
+        prevues = i.echeances.filter(statut='PREVUE').order_by('date')
+        self.assertEqual((prevues.count(), {e.montant for e in prevues}, prevues.first().date, prevues.last().date),
+                         (114, {115000}, date(2026, 7, 31), date(2035, 12, 31)))
+        fiche = Immobilisation.objects.avec_valeurs().get(pk=i.pk)
+        with self.assertNumQueries(0):
+            self.assertEqual((fiche.valeur_brute(), fiche.amortissements_cumules(), fiche.vnc()), (13110000, 0, 13110000))
+
+    def test_refusee_sous_la_valeur_nette_sans_reference_ou_avec_une_depreciation(self):
+        i = self.en_service()
+        s.comptabiliser_dotations(date(2026, 6, 1))                        # valeur nette 11 400 000 F
+        ecritures = Ecriture.objects.count()
+        with self.assertRaisesMessage(ErreurMetier, 'dépréciation'):         # une baisse passe par une dépréciation
+            s.valider_reevaluation(self.reevaluation(i, 11400000))
+        with self.assertRaisesMessage(ErreurMetier, 'expertise'):
+            s.valider_reevaluation(self.reevaluation(i, 13110000, reference=' '))
+        s.valider_depreciation(DepreciationImmobilisation.objects.create(immobilisation=i, date=date(2026, 6, 30),
+                                                                         montant=100000, motif='Panne'))
+        with self.assertRaisesMessage(ErreurMetier, 'reprenez'):
+            s.valider_reevaluation(self.reevaluation(i, 13110000))
+        self.assertEqual(Ecriture.objects.count(), ecritures + 1)              # la seule dépréciation
+        self.assertFalse(ReevaluationImmobilisation.objects.filter(statut='VALIDEE').exists())
+
+    def test_un_evenement_ne_precede_ni_le_dernier_ni_un_mois_deja_dote(self):
+        i, r = self.reevalue()
+        avant = DepreciationImmobilisation.objects.create(immobilisation=i, date=date(2026, 6, 15), montant=1000, motif='Choc')
+        with self.assertRaisesMessage(ErreurMetier, f'la réévaluation {r.numero}'):
+            s.valider_depreciation(avant)
+        s.comptabiliser_dotations(date(2026, 7, 1))                         # juillet : 115 000 F
+        with self.assertRaisesMessage(ErreurMetier, 'comptabilisées jusqu\'au 31/07/2026'):
+            s.valider_reevaluation(self.reevaluation(i, 14000000, '2026-06-30'))
+        nouvelle = self.reevaluation(i, 14000000, '2026-07-31')
+        s.valider_reevaluation(nouvelle)
+        nouvelle.refresh_from_db()
+        self.assertEqual((nouvelle.amortissements_elimines, nouvelle.ecart), (115000, 1005000))
+        self.assertEqual((i.valeur_brute(), i.amortissements_cumules(), i.vnc()), (14000000, 0, 14000000))
+
+    def test_la_sortie_apres_reevaluation(self):
+        """Mise au rebut au 31/07/2026 : 2411 crédité de 13 110 000, 2841 débité de 115 000, 812 de 12 995 000 ; le 106
+        reste créditeur de 1 710 000."""
+        i, r = self.reevalue()
+        with self.assertRaisesMessage(ErreurMetier, f'la réévaluation {r.numero}'):
+            s.valider_sortie(SortieImmobilisation.objects.create(immobilisation=i, date=date(2026, 6, 20), type='REBUT'))
+        sortie = SortieImmobilisation.objects.create(immobilisation=i, date=date(2026, 7, 31), type='REBUT', motif='Incendie')
+        s.valider_sortie(sortie)
+        self.assertEqual(lignes(Ecriture.objects.get(piece=sortie.numero)),
+                         [('2411', 0, 13110000), ('2841', 115000, 0), ('812', 12995000, 0)])
+        solde = LigneEcriture.objects.filter(compte__numero='106').aggregate(c=Sum('credit'), d=Sum('debit'))
+        self.assertEqual(solde['c'] - solde['d'], 1710000)
+
+    def test_ecran_de_saisie(self):
+        i = self.en_service()
+        s.comptabiliser_dotations(date(2026, 6, 1))
+        self.client.force_login(utilisateur('comptable', COMPTA))
+        creer = reverse('creer', args=['reevaluations-immobilisations']) + f'?immobilisation={i.pk}'
+        self.assertContains(self.client.get(reverse('detail', args=['immobilisations', i.pk])), creer.replace('&', '&amp;'))
+        self.client.post(reverse('creer', args=['reevaluations-immobilisations']), {
+            'immobilisation': i.pk, 'date': '2026-06-30', 'valeur_reevaluee': '13110000', 'reference': 'Expertise CABEX'})
+        r = ReevaluationImmobilisation.objects.get()
+        self.client.post(reverse('action', args=['reevaluations-immobilisations', r.pk, 'valider']))
+        r.refresh_from_db()
+        self.assertEqual(r.statut, 'VALIDEE')
+        self.assertContains(self.client.get(reverse('detail', args=['immobilisations', i.pk])), r.numero)

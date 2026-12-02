@@ -6,7 +6,7 @@ from core.ecrans import ADMIN, CDG, COMPTA, DG
 from core.models import CentreCout, Usine
 from . import services as s
 from .models import (CategorieImmobilisation, DepreciationImmobilisation, EcheanceAmortissement, Immobilisation,
-                     SortieImmobilisation)
+                     ReevaluationImmobilisation, SortieImmobilisation)
 
 G = 'Immobilisations'
 EQUIPE = [COMPTA, ADMIN]                 # saisie, mise en service, dotations, sorties
@@ -57,6 +57,8 @@ class Parc(Ressource):
                 ('Comptes et rattachement analytique', ['compte_immobilisation', 'compte_en_cours', 'compte_amortissement',
                                                         'compte_dotation', 'compte_depreciation', 'centre_cout'])]
     lignes = [Lignes('Dépréciations', 'depreciations', ('numero', 'date', 'sens', 'montant', 'motif', 'statut')),
+              Lignes('Réévaluations', 'reevaluations', ('numero', 'date', 'valeur_reevaluee', 'reference',
+                                                         'amortissements_elimines', 'ecart', 'statut')),
               Lignes('Sorties', 'sorties', ('numero', 'date', 'type', 'prix_cession', 'vnc', 'resultat', 'statut'))]
     actions = [
         Action('service', 'Mettre en service', s.mettre_en_service, lambda i: i.statut == 'BROUILLON', style='primaire',
@@ -92,6 +94,7 @@ class Parc(Ressource):
         if obj.statut == 'EN_SERVICE':
             liens.append(('Déprécier ou reprendre une dépréciation', reverse('creer', args=['depreciations-immobilisations'])
                           + f'?immobilisation={obj.pk}'))
+            liens.append(('Réévaluer', reverse('creer', args=['reevaluations-immobilisations']) + f'?immobilisation={obj.pk}'))
         if obj.statut == 'EN_SERVICE' and not obj.sorties.filter(statut='BROUILLON').exists():
             liens.append(('Céder ou mettre au rebut', reverse('creer', args=['sorties-immobilisations'])
                           + f'?immobilisation={obj.pk}'))
@@ -142,6 +145,32 @@ class Depreciations(Ressource):
     actions = [Action('valider', 'Valider', s.valider_depreciation, lambda x: x.statut == 'BROUILLON', style='primaire',
                       confirmer='Valider ? L\'écriture est passée et le plan d\'amortissement du bien est recalculé à partir du '
                                 'mois suivant.')]
+    suppression = True
+    roles = EQUIPE
+    lecteurs = [CDG]
+
+    def modifiable(self, obj):
+        return obj.statut == 'BROUILLON'
+
+
+@enregistrer
+class Reevaluations(Ressource):
+    """§ 5.3.3 — réévaluation d'une immobilisation en service : amortissements éliminés, écart au 106, plan recalculé."""
+    modele = ReevaluationImmobilisation
+    slug = 'reevaluations-immobilisations'
+    groupe = G
+    titre = 'Réévaluations d\'immobilisations'
+    colonnes = ('numero', 'date', 'immobilisation', 'valeur_reevaluee', 'reference', 'amortissements_elimines', 'ecart',
+                'statut', 'ecriture')
+    recherche = ('numero', 'immobilisation__numero', 'immobilisation__designation', 'reference')
+    filtres = ('statut',)
+    periode = 'date'
+    champs = ['immobilisation', 'date', 'valeur_reevaluee', 'reference']
+    sections = [('Réévaluation', ['numero', 'immobilisation', 'date', 'valeur_reevaluee', 'reference', 'statut']),
+                ('Écriture', ['amortissements_elimines', 'ecart', 'ecriture'])]
+    actions = [Action('valider', 'Valider', s.valider_reevaluation, lambda x: x.statut == 'BROUILLON', style='primaire',
+                      confirmer='Valider ? Les amortissements cumulés sont éliminés, l\'écart est porté au 106 et le plan '
+                                'd\'amortissement repart de la valeur réévaluée le mois suivant.')]
     suppression = True
     roles = EQUIPE
     lecteurs = [CDG]

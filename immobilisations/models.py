@@ -31,7 +31,9 @@ def sommes_des_evenements():
     """Les sommes dont découlent les valeurs d'une fiche (§ 5.3.1), par nom d'annotation."""
     return {'somme_dotations': somme_de(EcheanceAmortissement, statut='COMPTABILISEE'),
             'somme_depreciations': somme_de(DepreciationImmobilisation, statut='VALIDEE', sens='DOTATION'),
-            'somme_reprises': somme_de(DepreciationImmobilisation, statut='VALIDEE', sens='REPRISE')}
+            'somme_reprises': somme_de(DepreciationImmobilisation, statut='VALIDEE', sens='REPRISE'),
+            'somme_ecarts': somme_de(ReevaluationImmobilisation, 'ecart', statut='VALIDEE'),
+            'somme_elimines': somme_de(ReevaluationImmobilisation, 'amortissements_elimines', statut='VALIDEE')}
 
 
 class ImmobilisationQuerySet(models.QuerySet):
@@ -220,8 +222,9 @@ class Immobilisation(Regles, Document):
         return Immobilisation.objects.filter(pk=self.pk).annotate(**sommes_des_evenements()).values(*noms).get()
 
     def valeur_brute(self, sommes=None):
-        """Valeur d'acquisition, compléments de valeur et réévaluations."""
-        return self.valeur
+        """Valeur d'acquisition, compléments de valeur et réévaluations (écart moins amortissements éliminés)."""
+        sommes = sommes or self.sommes()
+        return self.valeur + sommes['somme_ecarts'] - sommes['somme_elimines']
     valeur_brute.short_description = 'Valeur brute'
 
     def depreciation(self, sommes=None):
@@ -235,7 +238,7 @@ class Immobilisation(Regles, Document):
         sommes = sommes or self.sommes()
         if self.statut in ('CEDEE', 'REBUT'):
             return self.valeur_brute(sommes) - self.depreciation(sommes)
-        return self.amortissements_anterieurs + sommes['somme_dotations']
+        return self.amortissements_anterieurs + sommes['somme_dotations'] - sommes['somme_elimines']
     amortissements_cumules.short_description = 'Amortissements cumulés'
 
     def vnc(self, sommes=None):
@@ -270,14 +273,28 @@ class Immobilisation(Regles, Document):
             verrou = date_type.fromisoformat(param_texte('DATE_VERROU'))
             raise ValidationError({'date': f'La période est verrouillée jusqu\'au {verrou:%d/%m/%Y} : une {nature} ne peut pas '
                                            f'être datée du {jour:%d/%m/%Y}.'})
+        # Les valeurs du bien sont celles d'aujourd'hui : un événement ne remonte ni avant le dernier, ni avant un mois doté.
+        operation = self.derniere_operation()
+        if operation and jour < operation[0]:
+            raise ValidationError({'date': f'Une {nature} ne peut pas précéder {operation[1]} du {operation[0]:%d/%m/%Y}.'})
+        dotee = self.echeances.filter(statut='COMPTABILISEE').order_by('-date').first()
+        if dotee and jour < dotee.date.replace(day=1):
+            raise ValidationError({'date': f'Des dotations sont comptabilisées jusqu\'au {dotee.date:%d/%m/%Y} : une {nature} '
+                                           'ne peut pas être antérieure à ce mois.'})
         if not self.dotations_a_jour(jour):
             raise ValidationError({'date': f'Des dotations aux amortissements datées jusqu\'au {jour:%d/%m/%Y} restent à '
                                            'comptabiliser : comptabilisez-les avant cette opération.'})
 
     def derniere_operation(self):
         """La dernière opération validée qui a changé la valeur du bien : (date, libellé), ou None."""
+        operations = []
         d = self.depreciations.filter(statut='VALIDEE').order_by('-date', '-id').first()
-        return (d.date, f'la {d.get_sens_display().lower()} de dépréciation {d.numero}') if d else None
+        if d:
+            operations.append((d.date, f'la {d.get_sens_display().lower()} de dépréciation {d.numero}'))
+        r = self.reevaluations.filter(statut='VALIDEE').order_by('-date', '-id').first()
+        if r:
+            operations.append((r.date, f'la réévaluation {r.numero}'))
+        return max(operations, key=lambda o: o[0]) if operations else None
 
     def dotations_jusqu_au(self, jour):
         """Dotations qui resteraient à passer si l'immobilisation sortait ce jour-là : [(échéance, montant)].
@@ -440,4 +457,49 @@ class DepreciationImmobilisation(Document):
 
     def clean(self):
         if self.immobilisation_id and self.date and self.montant is not None and self.statut == 'BROUILLON':
+            self.controler()
+
+
+class ReevaluationImmobilisation(Document):
+    """§ 5.3.3 — réévaluation d'une immobilisation en service : les amortissements cumulés sont éliminés (28x / 2x) et
+    l'écart entre la valeur réévaluée et la valeur nette va au 106 (2x / 106) ; le plan repart de la valeur réévaluée."""
+    SOUCHE = 'RVI'
+    STATUTS = [('BROUILLON', 'À valider'), ('VALIDEE', 'Validée')]
+    immobilisation = models.ForeignKey(Immobilisation, on_delete=models.PROTECT, related_name='reevaluations',
+                                       limit_choices_to={'statut': 'EN_SERVICE'}, verbose_name='Immobilisation')
+    date = models.DateField('Date')
+    valeur_reevaluee = models.DecimalField('Valeur réévaluée', max_digits=18, decimal_places=2,
+                                           help_text='Valeur actuelle du bien, d\'après l\'expertise.')
+    reference = models.CharField('Expertise ou rapport', max_length=200,
+                                 help_text='Référence du rapport d\'expertise qui fonde la valeur réévaluée.')
+    amortissements_elimines = models.DecimalField('Amortissements éliminés', max_digits=18, decimal_places=2, null=True,
+                                                  editable=False)
+    ecart = models.DecimalField('Écart de réévaluation', max_digits=18, decimal_places=2, null=True, editable=False)
+    statut = models.CharField('Statut', max_length=9, choices=STATUTS, default='BROUILLON', editable=False)
+    ecriture = models.ForeignKey(Ecriture, null=True, blank=True, on_delete=models.PROTECT, related_name='+', editable=False,
+                                 verbose_name='Pièce comptable')
+
+    class Meta:
+        verbose_name = 'Réévaluation d\'immobilisation'
+        verbose_name_plural = 'Réévaluations d\'immobilisations'
+        ordering = ['-date', '-id']
+
+    def controler(self):
+        """Contrôles communs à la saisie et à la validation ; lève ValidationError."""
+        immo = self.immobilisation
+        immo.controler_evenement(self.date, 'réévaluation')
+        if not (self.reference or '').strip():
+            raise ValidationError({'reference': 'Indiquez la référence de l\'expertise ou du rapport qui fonde la valeur.'})
+        sommes = immo.sommes()
+        depreciation = immo.depreciation(sommes)
+        if depreciation:
+            raise ValidationError(f'{immo.numero} porte une dépréciation de {fcfa(depreciation)} FCFA : reprenez-la d\'abord, '
+                                  'la réévaluation part d\'une valeur nette sans dépréciation.')
+        vnc = immo.vnc(sommes)
+        if self.valeur_reevaluee is None or self.valeur_reevaluee <= vnc:
+            raise ValidationError({'valeur_reevaluee': f'La valeur réévaluée doit dépasser la valeur nette comptable '
+                                                       f'({fcfa(vnc)} FCFA) : une baisse de valeur passe par une dépréciation.'})
+
+    def clean(self):
+        if self.immobilisation_id and self.date and self.valeur_reevaluee is not None and self.statut == 'BROUILLON':
             self.controler()

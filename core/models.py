@@ -951,6 +951,8 @@ SCHEMAS = {s.code: s for s in (
               'compte de dépréciation de la fiche', ''),
              ('REPRISE_DEPRECIATION_IMMO', 'Reprise de dépréciation d\'une immobilisation',
               'compte de dépréciation de la fiche', '', ''),
+             ('REEVALUATION_IMMOBILISATION', 'Réévaluation d\'une immobilisation (écart de réévaluation)',
+              'compte d\'immobilisation de la fiche', '', ''),
              ('SORTIE_IMMOBILISATION', 'Sortie d\'immobilisation (débit : valeur nette comptable)', '',
               'compte d\'immobilisation de la fiche', ''),
              ('CESSION_IMMOBILISATION', 'Cession d\'immobilisation (crédit : produit de cession)',

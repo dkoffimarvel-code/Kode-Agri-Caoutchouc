@@ -147,6 +147,35 @@ def valider_depreciation(dpi, user=None, data=None):
             f'plan recalculé sur {n} échéances.')
 
 
+@transaction.atomic
+def valider_reevaluation(rvi, user=None, data=None):
+    """§ 5.3.3 — élimine les amortissements cumulés A (28x / 2x) et porte l'écart V − (brut − A) au 106 (2x / 106), sans
+    analytique ; le reste du plan repart de la valeur réévaluée le mois suivant, sur la durée d'utilité restante."""
+    if rvi.statut != 'BROUILLON':
+        raise ErreurMetier('Cette réévaluation est déjà validée.')
+    try:
+        rvi.controler()
+    except ValidationError as e:
+        raise ErreurMetier(' '.join(e.messages))
+    immo, evenement = rvi.immobilisation, 'REEVALUATION_IMMOBILISATION'
+    sommes = immo.sommes()
+    elimines = immo.amortissements_cumules(sommes)
+    ecart = rvi.valeur_reevaluee - (immo.valeur_brute(sommes) - elimines)
+    lignes = [(immo.compte_amortissement, None, elimines, 0), (immo.compte_immobilisation, None, 0, elimines)] if elimines else []
+    lignes += [(immo.compte_immobilisation, None, ecart, 0), (compte_regle(evenement, 'credit'), None, 0, ecart)]
+    rvi.ecriture = ecrire(journal_regle(evenement), rvi.date,
+                          f'Réévaluation {immo.numero} — {immo.designation} — {rvi.reference}'[:200], lignes, rvi.numero,
+                          evenement)
+    rvi.amortissements_elimines, rvi.ecart, rvi.statut = elimines, ecart, 'VALIDEE'
+    rvi.save()
+    n = replanifier(immo, _mois_suivant(rvi.date))
+    journaliser(user, immo, 'Réévaluation', f'{rvi.numero} du {rvi.date:%d/%m/%Y} — valeur réévaluée '
+                                            f'{fcfa(rvi.valeur_reevaluee)} FCFA, écart {fcfa(ecart)} FCFA ; plan recalculé '
+                                            f'sur {n} échéances')
+    return (f'{rvi.numero} validée : amortissements éliminés {fcfa(elimines)} FCFA, écart de réévaluation {fcfa(ecart)} FCFA '
+            f'au 106 ; plan recalculé sur {n} échéances.')
+
+
 # ---------------------------------------------------------------- Dotations aux amortissements (§ 3.4, § 8.4.2)
 
 def _dues(mois, immobilisation=None):
