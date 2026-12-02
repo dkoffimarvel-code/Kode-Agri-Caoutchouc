@@ -369,7 +369,8 @@ class Regularisation(Base):
         self.recevoir(10, 1000, J)
         l = self.ligne('ACHATS', FIN, '331')
         self.assertEqual((l['ecart'], l['regularisable'], l['etat']), (10000, False, 'à régulariser à la main'))
-        self.assertIn('variation', l['motif'])
+        self.assertIn('INTRANTS', l['motif'])
+        self.assertIn('partagent ce compte de stock avec des comptes de variation différents', l['motif'])
         inv.regulariser_stocks(FIN)
         self.assertFalse(Ecriture.objects.filter(piece__startswith='REG-STK').exists())
 
@@ -528,6 +529,14 @@ class Page(Base):
         self.assertContains(self.client.get(reverse('regularisation_stocks') + f'?date={aujourdhui:%Y-%m-%d}'), bouton)
         demain = aujourdhui + timedelta(days=1)
         self.assertNotContains(self.client.get(reverse('regularisation_stocks') + f'?date={demain:%Y-%m-%d}'), bouton)
+
+    def test_chaque_famille_propose_l_autre_mode(self):
+        self.entrer(COMPTA)
+        self.regler('FDT', 'INTERMITTENT')
+        familles = self.client.get(reverse('regularisation_stocks')).context['familles']
+        self.assertEqual({f['code']: (f['mode'], f['autre']) for f in familles},
+                         {'ACHATS': ('PERMANENT', 'INTERMITTENT'), 'FDT': ('INTERMITTENT', 'PERMANENT'),
+                          'PF': ('PERMANENT', 'INTERMITTENT')})
 
     def test_changer_de_mode_depuis_la_page(self):
         self.entrer(ADMIN)
