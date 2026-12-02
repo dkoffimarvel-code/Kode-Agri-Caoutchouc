@@ -1588,7 +1588,9 @@ class Annulations(Base):
         i = self.hangar()
         s.comptabiliser_dotations(date(2026, 3, 1))
         d, message = self.annuler(i, nature='MISE_EN_SERVICE')
-        self.assertIn(f'{i.numero} revient à mettre en service', message)
+        detail = '3 dotations annulées (375 000 FCFA), écriture de mise en service inversée'
+        self.assertEqual(message, f'Demande approuvée et exécutée. {i.numero} revient à mettre en service : {detail} ; '
+                                  'son tableau d\'amortissement est supprimé.')
         dotation = [('2831', 125000, 0), ('6813', 0, 125000)]
         self.assertEqual([(e.date, lignes(e)) for e in d.ecritures()],
                          [(date(2026, 1, 1), [('231', 0, 30000000), ('239', 30000000, 0)]), (date(2026, 1, 31), dotation),
@@ -1597,7 +1599,8 @@ class Annulations(Base):
         self.assertEqual((i.statut, i.echeances.count(), i.base_plan, i.date_effet_plan, i.date_mise_en_service, d.mois),
                          ('BROUILLON', 0, None, None, date(2026, 1, 1), None))
         self.assertEqual(d.ecriture_mise_en_service.piece, i.numero)
-        self.assertTrue(Historique.objects.filter(objet_type='Immobilisation', objet_id=str(i.pk), detail__startswith=d.numero,
+        self.assertTrue(Historique.objects.filter(objet_type='Immobilisation', objet_id=str(i.pk),
+                                                  detail=f'{d.numero} — {detail}',
                                                   action='Annulation de la mise en service').exists())
         with self.assertRaisesMessage(ErreurMetier, f'{i.numero} n\'est pas en service : il n\'y a pas de mise en service '
                                                     'à annuler.'):
@@ -1619,8 +1622,9 @@ class Annulations(Base):
         hangar.compte_immobilisation = Compte.objects.get(numero='239')
         hangar.save()
         s.mettre_en_service(hangar, None, {'date': '2026-01-01'})
-        d, _ = self.annuler(hangar, nature='MISE_EN_SERVICE')
+        d, message = self.annuler(hangar, nature='MISE_EN_SERVICE')
         self.assertEqual((d.ecritures().count(), d.ecriture_mise_en_service, solde('231'), solde('239')), (0, None, 0, 0))
+        self.assertNotIn('écriture de mise en service inversée', message)
 
     def test_unites_les_echeances_annulees_disparaissent(self):
         """Unités d'œuvre : l'annulation de février supprime son échéance au lieu de la remettre à comptabiliser ; la
