@@ -489,6 +489,24 @@ class Relecture(Base):
         self.assertNotContains(page, '/action/reprendre/')
         self.assertContains(page, '/action/abandonner/')
 
+    def test_les_lignes_ne_se_modifient_que_sur_un_avenant_en_brouillon_ou_refuse(self):
+        """Les lignes d'un avenant soumis, comme celles d'une demande d'annulation, même refusée, ne se modifient plus ;
+        celles d'un avenant en brouillon, oui."""
+        soumis, brouillon = self.avenant(self.commande()), self.avenant(self.commande())
+        self.regler(soumis, self.a, quantite=12)
+        ap.soumettre(soumis, self.acheteur)
+        refusee = self.annulation(self.commande())
+        ap.refuser(refusee, self.direction, {'motif': 'Livraison maintenue'})
+        self.client.force_login(self.acheteur)
+        for demande, attendu in ((soumis, 403), (refusee, 403), (brouillon, 302)):
+            l = demande.lignes.get(article=self.a)
+            avant = l.quantite
+            url = f'/e/avenants-commande/{demande.pk}/lignes/lignes/{l.pk}/modifier/'
+            reponse = self.client.post(url, {'quantite': '3', 'prix_unitaire': '1000', 'centre_cout': l.centre_cout_id or ''})
+            l.refresh_from_db()
+            self.assertEqual((reponse.status_code, l.quantite), (attendu, 3 if attendu == 302 else avant),
+                             f'{demande.nature} {demande.statut}')
+
     def test_une_demande_abandonnee_libere_la_commande(self):
         cmd = self.commande()
         a = self.avenant(cmd)                                # préparé puis oublié
