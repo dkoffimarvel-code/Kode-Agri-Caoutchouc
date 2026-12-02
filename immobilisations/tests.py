@@ -64,6 +64,21 @@ class Tableau(TestCase):
         infime = echeancier(100, 10, 'LINEAIRE', date(2026, 1, 1))
         self.assertEqual((len(infime), {m for _, m in infime}), (100, {1}))
 
+    def test_prorata_de_la_dotation_du_mois_de_sortie(self):
+        """En mois de 30 jours : sortie le 10 mai, 10 jours sur 30 ; le 31 vaut le mois entier ; un début dans le mois de
+        la sortie (le 11) ne compte que ses jours, un début d'un autre mois est sans effet."""
+        from immobilisations.plan import prorata
+        self.assertEqual(prorata(30000, date(2026, 5, 20), date(2026, 5, 11)), 15000)        # 10 jours sur 20
+        self.assertEqual(prorata(30000, date(2026, 5, 10), date(2026, 3, 16)), 10000)
+        self.assertEqual((prorata(30000, date(2026, 5, 10)), prorata(30000, date(2026, 5, 31))), (10000, 30000))
+
+    def test_la_devise_passee_par_l_appelant_donne_l_arrondi(self):
+        """L'appelant peut passer la devise de l'arrondi : au centime en euros, quand la tenue est au franc."""
+        from core.models import Devise
+        plan = echeancier(1000000, 3, 'LINEAIRE', date(2026, 1, 1), devise=Devise(code='EUR', libelle='Euro', decimales=2))
+        self.assertEqual(([m for _, m in plan[:3]], sum(m for _, m in plan)),
+                         ([D('27777.78'), D('27777.78'), D('27777.77')], 1000000))
+
     def test_degressif_sur_cinq_ans_coefficient_deux_puis_lineaire(self):
         """40 % de la valeur nette chaque exercice, puis le linéaire sur les années restantes dès qu'il est plus fort."""
         plan = echeancier(10000000, 5, 'DEGRESSIF', date(2026, 1, 10))
@@ -815,6 +830,15 @@ class Ecrans(TestCase):
         # Acquise à neuf par facture, elle n'a pas non plus d'amortissements antérieurs à reprendre.
         self.assertEqual([('amortissements_anterieurs' in champs, 'date_reprise' in champs) for champs in formulaires],
                          [(False, False), (True, True)])
+
+    def test_le_compteur_se_choisit_une_fois_la_fiche_creee(self):
+        """Le compteur se choisit une fois la fiche reliée à sa fiche machine ou à son véhicule ; la création propose
+        tout le reste."""
+        creation = self.client.get('/e/immobilisations/nouveau/').context['form'].fields
+        achat = Immobilisation.objects.get(statut='BROUILLON')
+        modification = self.client.get(f'/e/immobilisations/{achat.pk}/modifier/').context['form'].fields
+        self.assertEqual(('compteur' in creation, 'compteur' in modification), (False, True))
+        self.assertLessEqual({'designation', 'categorie', 'valeur', 'date_acquisition', 'usine'}, set(creation))
 
     def test_les_echeances_mensuelles_d_une_fiche(self):
         sechoir = Immobilisation.objects.get(designation='Séchoir 2')                # 120 échéances de 1 000 000 F

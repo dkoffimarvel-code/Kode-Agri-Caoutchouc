@@ -554,12 +554,24 @@ class UnitesDOeuvre(Base):
         page = self.client.get(reverse('detail', args=['immobilisations', i.pk])).content.decode()
         self.assertIn('Suivi des unités d\'œuvre', page)
 
+    def test_pas_de_suivi_avant_la_mise_en_service_ni_pour_un_bien_lineaire(self):
+        """Le suivi des unités d'œuvre ne s'affiche ni sur un bien par unités encore en brouillon, ni sur un bien amorti
+        en linéaire, même en service."""
+        brouillon, lineaire = self.unites(releve_depart=1000), self.en_service(designation='Presse')
+        self.client.force_login(utilisateur('compta', COMPTA))
+        for i in (brouillon, lineaire):
+            page = self.client.get(reverse('detail', args=['immobilisations', i.pk]))
+            self.assertEqual((page.context['suivi'], i.methode), (None, 'UNITES' if i == brouillon else 'LINEAIRE'))
+            self.assertNotContains(page, 'Suivi des unités d\'œuvre')
+
     def test_une_dotation_due_sur_les_releves_est_signalee_au_controle_de_gestion(self):
-        """Janvier et février relevés mais pas dotés : 1 320 000 F manquent au coût de revient le 15 mars."""
+        """Janvier et février relevés mais pas dotés : 1 320 000 F manquent au coût de revient le 15 mars. Le relevé du
+        10 mars n'y compte pas : mars, mois en cours, n'est pas en retard."""
         from gestion import services as gs
-        self.en_marche()
+        self.relever(self.en_marche(), '2026-03-10', 2400)
         alerte = lambda: next((a['message'] for a in gs.alertes(date(2026, 3, 15)) if a['code'] == 'DOTATIONS'), '')  # noqa: E731
-        self.assertIn('1\u202f320\u202f000 FCFA de dotations', alerte())
+        self.assertEqual(alerte(), '1\u202f320\u202f000 FCFA de dotations aux amortissements des mois \u00e9coul\u00e9s ne sont pas '
+                                   'comptabilis\u00e9s : ils manquent au co\u00fbt de revient.')
         s.comptabiliser_dotations(date(2026, 2, 1))
         self.assertEqual(alerte(), '')
 
@@ -701,6 +713,18 @@ class FacturesMultiples(AidesFacture):
             cs.valider_facture(f)
         self.assertEqual((f.statut, Ecriture.objects.filter(piece=f.numero).exists(), i.complements.count()),
                          ('BROUILLON', False, 0))
+
+    def test_pas_de_complement_sur_un_bien_dont_les_dernieres_dotations_sont_comptabilisees(self):
+        """Séchoir amorti sur un an jusqu'au 31/03/2026, dotations comptabilisées jusqu'en mars : une facture de mars ne
+        trouve plus de dotation à courir, même si des échéances de mars existent ; le rattachement est refusé."""
+        i = self.en_service('2025-04-01', date_acquisition=date(2025, 4, 1), duree=1)
+        s.comptabiliser_dotations(date(2026, 3, 1), immobilisation=i)
+        self.assertEqual((i.echeances.filter(date__gte=date(2026, 3, 1)).count(), i.echeances.filter(statut='PREVUE').count()),
+                         (1, 0))
+        f = self.facture(self.presse(libelle='Brûleur neuf', prix_unitaire=3000000, immobilisation=i))
+        with self.assertRaisesMessage(ValidationError, 'plus de dotation à courir à partir du 01/03/2026 (fin '
+                                                       'd\'amortissement le 31/03/2026) : un complément de valeur'):
+            f.lignes.get().full_clean()
 
     def test_la_validation_d_une_facture_est_d_un_seul_tenant(self):
         """Un échec après l'écriture de la facture — simulé ici à l'immobilisation de sa ligne — n'en laisse rien :
@@ -1006,6 +1030,20 @@ class Inventaires(Base):
 
         self.client.force_login(self.compta)
         self.assertEqual(requetes(2), requetes(6))
+
+    def test_le_responsable_propose_est_qui_cree_l_inventaire(self):
+        self.client.force_login(self.compta)
+        self.assertEqual(self.client.get(self.url('creer')).context['form'].fields['responsable'].initial, self.compta.pk)
+
+    def test_le_site_se_choisit_tant_que_l_inventaire_est_en_brouillon(self):
+        """À la création et en brouillon, le site se choisit ; une fois les biens chargés, il ne change plus."""
+        self.parc_u01()
+        brouillon, prepare = self.inventaire(), self.inventaire()
+        s.preparer_inventaire(prepare, self.compta)
+        self.client.force_login(self.compta)
+        for url, propose in ((self.url('modifier', brouillon.pk), True), (self.url('modifier', prepare.pk), False),
+                             (self.url('creer'), True)):
+            self.assertEqual('usine' in self.client.get(url).context['form'].fields, propose, url)
 
     def test_droits(self):
         """CDG et DG consultent (200) mais ne préparent ni ne clôturent (403)."""
@@ -1336,6 +1374,19 @@ class Import(Base):
         self.client.post(reverse('immobilisations-import-supprimer', args=[imp.pk]))
         self.assertFalse(ImportParc.objects.exists())
 
+    def test_le_message_d_import_ne_compte_en_service_que_les_biens_mis_en_service(self):
+        """Un bien sans date de mise en service s'importe en brouillon : le message ne le compte pas parmi les biens en
+        service."""
+        self.client.force_login(self.compta)
+        fichier = self.classeur(self.LIGNE, {'Désignation': 'Broyeur neuf', 'Code catégorie': 'MATERIEL', 'Code site': 'U01',
+                                             "Date d'acquisition": date(2026, 11, 20), 'Valeur': 3000000})
+        fichier.name = 'parc.xlsx'
+        reponse = self.client.post(reverse('immobilisations-import'), {'fichier': fichier}, follow=True)
+        imp = ImportParc.objects.get()
+        self.assertEqual([str(m) for m in reponse.context['messages']],
+                         [f'{imp.reference} : 2 biens importés, dont 1 en service avec leur tableau d\'amortissement, '
+                          'sans écriture.'])
+
 
 class Annulations(Base):
     """§ 5.3.8 — annulation de dotations comptabilisées ou d'une mise en service : une demande soumise au circuit de sa
@@ -1478,6 +1529,19 @@ class Annulations(Base):
         self.assertEqual([(e.date, total(e)) for e in d.ecritures()],
                          [(date(2026, 6, 1), 625000), (date(2026, 6, 1), 30000000), (date(2026, 6, 30), 125000)])
 
+    def test_une_dotation_passee_apres_le_verrou_s_annule_a_la_date_de_son_ecriture(self):
+        """Avril, verrouillé avant d'être doté, est passé le 31/05/2026 avec mai : son annulation est datée du 31/05,
+        date de l'écriture annulée, et non du 01/05 (lendemain du verrou), qui la placerait avant cette écriture."""
+        i = self.doter(3)
+        Parametre.objects.update_or_create(cle='DATE_VERROU', defaults={'valeur': '2026-04-30'})
+        s.comptabiliser_dotations(date(2026, 5, 1))
+        self.assertEqual(list(i.echeances.filter(date__gte=date(2026, 4, 1), statut='COMPTABILISEE').order_by('date')
+                              .values_list('date', 'ecriture__date')),
+                         [(date(2026, 4, 30), date(2026, 5, 31)), (date(2026, 5, 31), date(2026, 5, 31))])
+        d, _ = self.annuler(i)
+        self.assertEqual([(e.date, sum(l.debit for l in e.lignes.all())) for e in d.ecritures()],
+                         [(date(2026, 5, 31), 200000)])
+
     def test_refusee_apres_une_sortie_ou_une_depreciation(self):
         """Une dépréciation validée au 31/05 bloque une annulation à partir d'avril et celle de la mise en service, pas
         une annulation à partir de juin, que ni une dépréciation ni une sortie encore à valider ne bloquent ; sans
@@ -1537,7 +1601,9 @@ class Annulations(Base):
         i = self.hangar()
         s.comptabiliser_dotations(date(2026, 3, 1))
         d, message = self.annuler(i, nature='MISE_EN_SERVICE')
-        self.assertIn(f'{i.numero} revient à mettre en service', message)
+        detail = '3 dotations annulées (375 000 FCFA), écriture de mise en service inversée'
+        self.assertEqual(message, f'Demande approuvée et exécutée. {i.numero} revient à mettre en service : {detail} ; '
+                                  'son tableau d\'amortissement est supprimé.')
         dotation = [('2831', 125000, 0), ('6813', 0, 125000)]
         self.assertEqual([(e.date, lignes(e)) for e in d.ecritures()],
                          [(date(2026, 1, 1), [('231', 0, 30000000), ('239', 30000000, 0)]), (date(2026, 1, 31), dotation),
@@ -1546,7 +1612,8 @@ class Annulations(Base):
         self.assertEqual((i.statut, i.echeances.count(), i.base_plan, i.date_effet_plan, i.date_mise_en_service, d.mois),
                          ('BROUILLON', 0, None, None, date(2026, 1, 1), None))
         self.assertEqual(d.ecriture_mise_en_service.piece, i.numero)
-        self.assertTrue(Historique.objects.filter(objet_type='Immobilisation', objet_id=str(i.pk), detail__startswith=d.numero,
+        self.assertTrue(Historique.objects.filter(objet_type='Immobilisation', objet_id=str(i.pk),
+                                                  detail=f'{d.numero} — {detail}',
                                                   action='Annulation de la mise en service').exists())
         with self.assertRaisesMessage(ErreurMetier, f'{i.numero} n\'est pas en service : il n\'y a pas de mise en service '
                                                     'à annuler.'):
@@ -1568,8 +1635,9 @@ class Annulations(Base):
         hangar.compte_immobilisation = Compte.objects.get(numero='239')
         hangar.save()
         s.mettre_en_service(hangar, None, {'date': '2026-01-01'})
-        d, _ = self.annuler(hangar, nature='MISE_EN_SERVICE')
+        d, message = self.annuler(hangar, nature='MISE_EN_SERVICE')
         self.assertEqual((d.ecritures().count(), d.ecriture_mise_en_service, solde('231'), solde('239')), (0, None, 0, 0))
+        self.assertNotIn('écriture de mise en service inversée', message)
 
     def test_unites_les_echeances_annulees_disparaissent(self):
         """Unités d'œuvre : l'annulation de février supprime son échéance au lieu de la remettre à comptabiliser ; la
@@ -1603,6 +1671,13 @@ class Annulations(Base):
         self.assertEqual(d.statut, 'SOUMISE')
         self.assertTrue(ap.peut_decider(d, self.dg))
 
+    def test_la_demande_ne_porte_que_sur_un_bien_en_service(self):
+        en_service, a_mettre_en_service = self.en_service(), self.immobilisation(designation='Presse à mettre en service')
+        self.client.force_login(self.compta)
+        formulaire = self.client.get(reverse('creer', args=['annulations-immobilisations'])).context['form']
+        self.assertIn(en_service, formulaire.fields['immobilisation'].queryset)
+        self.assertNotIn(a_mettre_en_service, formulaire.fields['immobilisation'].queryset)
+
     def test_l_approbateur_du_circuit_voit_la_demande(self):
         """Un rôle étranger au module, que le circuit désigne (Achats), voit la demande qui l'attend et la décide."""
         EtapeCircuit.objects.filter(circuit__code='ANNULATION_MISE_EN_SERVICE').update(role=Group.objects.get(name=ACHATS))
@@ -1612,6 +1687,17 @@ class Annulations(Base):
         self.client.post(reverse('action', args=['annulations-immobilisations', d.pk, 'approuver']))
         d.refresh_from_db()
         self.assertEqual(d.statut, 'APPROUVEE')
+
+    def test_l_approbateur_d_un_autre_type_de_demande_ne_voit_pas_les_annulations(self):
+        """Le rôle que désigne le seul circuit des avenants de commande (Achats, étranger au module) ne voit pas les
+        demandes d'annulation d'immobilisations : chaque écran s'ouvre aux approbateurs de ses propres circuits."""
+        EtapeCircuit.objects.filter(circuit__code='AVENANT_COMMANDE').update(role=Group.objects.get(name=ACHATS))
+        self.assertFalse(EtapeCircuit.objects.filter(circuit__code__in=DemandeAnnulationImmobilisation.CIRCUITS,
+                                                     role__name=ACHATS).exists())
+        self.assertNotIn(ACHATS, ap.roles_approbateurs(DemandeAnnulationImmobilisation))
+        self.assertIn(ACHATS, ap.roles_approbateurs())
+        self.client.force_login(utilisateur('acheteur', ACHATS))
+        self.assertEqual(self.client.get(reverse('liste', args=['annulations-immobilisations'])).status_code, 403)
 
     def test_depuis_la_fiche(self):
         """La fiche en service propose l'annulation de la mise en service et, si des dotations sont comptabilisées,

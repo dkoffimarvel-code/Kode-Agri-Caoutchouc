@@ -22,6 +22,25 @@ from ventes import services as vs
 from ventes.models import (ContratVente, EquivalentConteneur, OrdreVoyage, SousContrat, convertir)
 
 
+class Ecritures(TestCase):
+    """Le libellé d'une écriture tient dans son champ (150 caractères, que PostgreSQL impose) : un libellé calculé plus
+    long se coupe entre deux mots, jamais au milieu d'un montant, et des points de suspension le signalent."""
+    @classmethod
+    def setUpTestData(cls):
+        call_command('initialiser', verbosity=0)
+
+    def test_un_libelle_trop_long_se_coupe_entre_deux_mots_et_le_signale(self):
+        from core.models import ecrire
+        lignes = [('521', None, 1000, 0), ('4081', None, 0, 1000)]
+        libelle = 'Règlement des factures ' + ', '.join(f'F-{n:04d} de 1\u202f250\u202f000 FCFA' for n in range(8))
+        self.assertGreater(len(libelle), 150)
+        e = ecrire('OD', date(2026, 3, 10), libelle, lignes)
+        self.assertLessEqual(len(e.libelle), 150)
+        self.assertTrue(e.libelle.endswith(' …'), e.libelle)
+        self.assertTrue(libelle.startswith(e.libelle[:-2] + ' '), e.libelle)            # coupé entre deux mots
+        self.assertEqual(ecrire('OD', date(2026, 3, 10), 'Ouverture', lignes).libelle, 'Ouverture')
+
+
 class Base(TestCase):
     @classmethod
     def setUpTestData(cls):

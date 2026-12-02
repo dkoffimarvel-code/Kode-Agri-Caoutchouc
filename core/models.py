@@ -1446,10 +1446,24 @@ def ecrire(journal, d, libelle, lignes, piece='', origine=''):
         raise ErreurMetier(f'Écriture déséquilibrée : {libelle}.')
     if not isinstance(journal, Journal):
         journal = Journal.objects.get(code=journal)
-    e = Ecriture.objects.create(journal=journal, date=d, libelle=libelle, piece=piece)
+    # Le libellé tient dans son champ : un libellé calculé peut le dépasser, et PostgreSQL refuserait l'écriture ; la
+    # pièce d'origine garde le détail complet.
+    e = Ecriture.objects.create(journal=journal, date=d, libelle=tenir(libelle, Ecriture._meta.get_field('libelle').max_length),
+                                piece=piece)
     for c, t, db, cr, axes in lignes:
         imputer(LigneEcriture.objects.create(ecriture=e, compte=c, tiers=t, debit=db, credit=cr), axes, origine)
     return e
+
+
+def tenir(texte, longueur):
+    """Le texte tel quel s'il tient en `longueur` caractères ; sinon coupé au dernier espace qui laisse la place de « … »,
+    pour ne couper ni un mot ni un montant (ses milliers sont séparés par une espace fine insécable), et signalé par
+    « … »."""
+    if len(texte) <= longueur:
+        return texte
+    debut = texte[:longueur - 1]
+    espace = debut.rfind(' ')
+    return (debut[:espace] if espace > 0 else texte[:longueur - 2]).rstrip() + ' …'
 
 
 def regle(evenement):
@@ -1923,7 +1937,7 @@ class Approbation(models.Model):
     objet_type = models.CharField(max_length=60)
     objet_id = models.PositiveIntegerField()
     etape = models.PositiveSmallIntegerField('Étape')
-    role = models.CharField('Rôle', max_length=80)
+    role = models.CharField('Rôle', max_length=150)                  # le nom entier du profil (auth.Group)
     utilisateur = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+',
                                     verbose_name='Par')
     date = models.DateTimeField('Le', auto_now_add=True)
@@ -1952,8 +1966,8 @@ class DemandeApprouvable(models.Model):
     motif = models.TextField('Motif de la demande')
     statut = models.CharField('Statut', max_length=10, choices=STATUTS, default='BROUILLON', editable=False)
     etape = models.PositiveSmallIntegerField('Étape en cours', default=0, editable=False)
-    roles_circuit = models.CharField('Circuit', max_length=300, blank=True, editable=False,
-                                     help_text='Rôles des étapes, figés à la soumission.')
+    roles_circuit = models.TextField('Circuit', blank=True, editable=False,
+                                     help_text='Rôles des étapes, figés à la soumission.')   # sans limite : un nom par étape
     date_soumission = models.DateTimeField('Soumise le', null=True, editable=False)
     date_decision = models.DateTimeField('Décidée le', null=True, editable=False)
     motif_refus = models.TextField('Motif du refus', blank=True, editable=False)

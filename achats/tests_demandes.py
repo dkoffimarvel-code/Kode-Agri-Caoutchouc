@@ -13,7 +13,8 @@ from django.utils import timezone
 from achats import services as s
 from achats.models import CommandeAchat, DemandeAchat, LigneCommande, LigneDemande, Offre, fournisseur_generique
 from core.ecrans import ACHATS
-from core.models import Article, CategorieArticle, Entrepot, ErreurMetier, Parametre, Tiers, param_texte
+from core.models import (Article, CategorieArticle, Entrepot, ErreurMetier, Parametre, Tiers, code_devise_societe,
+                         param_texte)
 
 
 def utilisateur(nom, *roles):
@@ -62,6 +63,33 @@ class FournisseurDeDemande(Base):
                                                 'taux_change': '1', 'delai_jours': '0'})
         self.assertFalse(Offre.objects.filter(fournisseur=generique).exists())
 
+    def test_un_fournisseur_retire_n_est_plus_propose_a_la_demande(self):
+        retire = Tiers.objects.create(type='FRAIS_GENERAUX', nom='Fournisseur retiré', actif=False)
+        self.client.force_login(self.acheteur)
+        choix = self.client.get('/e/demandes-achat/nouveau/').context['form'].fields['fournisseur'].queryset
+        self.assertIn(self.cfao, choix)
+        self.assertNotIn(retire, choix)
+
+    def test_sans_generique_parametre_l_offre_et_la_commande_se_saisissent(self):
+        """Paramètre vidé : plus de fournisseur générique à écarter, les deux formulaires s'ouvrent quand même."""
+        Parametre.objects.filter(cle='FOURNISSEUR_DEMANDE_ACHAT').update(valeur='')
+        self.assertIsNone(fournisseur_generique())
+        self.client.force_login(self.acheteur)
+        for adresse in ('/e/offres/nouveau/', '/e/commandes-achat/nouveau/'):
+            try:
+                page = self.client.get(adresse)
+            except AttributeError as e:
+                self.fail(f'{adresse} : {e!r}')
+            self.assertIn(self.cfao, page.context['form'].fields['fournisseur'].queryset, adresse)
+
+    def test_le_generique_n_est_pas_propose_a_la_facturation_des_receptions(self):
+        """Sans commande, le générique n'a rien à facturer : la page des réceptions à facturer ne le propose pas."""
+        from core.ecrans import COMPTA
+        self.client.force_login(utilisateur('comptable', COMPTA))
+        fournisseurs = self.client.get('/compta/a-facturer/').context['fournisseurs']
+        self.assertNotIn(fournisseur_generique(), fournisseurs)
+        self.assertIn(self.cfao, fournisseurs)
+
     def test_demande_avec_vrai_fournisseur_prepare_son_offre(self):
         da = self.demande(fournisseur=self.cfao)
         s.soumettre_demande(da)
@@ -73,6 +101,19 @@ class FournisseurDeDemande(Base):
         s.soumettre_demande(generique)
         s.approuver_demande(generique, self.acheteur)
         self.assertFalse(generique.offres.exists())                  # le générique attend l'appel d'offres
+
+    def test_l_offre_preparee_est_dans_la_devise_de_la_societe_sauf_pour_un_fournisseur_etranger(self):
+        """Un fournisseur local fait son offre dans la devise de la société, quelle que soit la devise de sa fiche
+        (« EUR » par défaut) ; un fournisseur étranger dans la sienne."""
+        local = Tiers.objects.create(type='FRAIS_GENERAUX', nom='Quincaillerie du Plateau', localite='Abidjan',
+                                     devise='EUR')
+        etranger = Tiers.objects.create(type='FRAIS_GENERAUX', nom='Rubber Tools Inc.', localite='Houston',
+                                        etranger=True, devise='USD')
+        for fournisseur, devise in ((local, code_devise_societe()), (etranger, 'USD')):
+            da = self.demande(fournisseur=fournisseur)
+            s.soumettre_demande(da)
+            s.approuver_demande(da, self.acheteur)
+            self.assertEqual(da.offres.get().devise, devise, fournisseur.nom)
 
     def test_formulaire_de_demande_propose_le_generique(self):
         self.client.force_login(self.acheteur)

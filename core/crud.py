@@ -53,8 +53,9 @@ def _lier(action, obj):
 class Lignes:
     """Tableau de lignes liées affiché sur la fiche, avec ajout / modification / suppression éventuels."""
     def __init__(self, titre, attr, colonnes, champs=None, editable=None, supprimable=True, actions=(), ajout=True,
-                 prefetch=(), limite=None, pieces=False):
+                 prefetch=(), limite=None, pieces=False, entetes=None):
         self.titre, self.attr, self.colonnes, self.champs = titre, attr, colonnes, champs
+        self.entetes = entetes or {}  # en-têtes courts, par colonne ; le formulaire garde les libellés du modèle
         self.pieces = pieces         # chaque ligne reçoit ses justificatifs : fichier au formulaire, liens au tableau
         self.editable = editable or (lambda obj: True)
         # ajout et supprimable : booléen ou fonction(objet de la fiche)
@@ -592,7 +593,7 @@ def detail(request, slug, pk):
                                                 objet_id__in=[o.pk for o in affiches]).order_by('date', 'id'):
                 pieces.setdefault(p.objet_id, []).append(p)
         tableaux.append({
-            'l': l, 'entetes': [libelle_colonne(getattr(obj, l.attr).model, c) for c in l.colonnes],
+            'l': l, 'entetes': [l.entetes.get(c) or libelle_colonne(getattr(obj, l.attr).model, c) for c in l.colonnes],
             'objets': [(o, [a for a in l.actions if a_role(request.user, a.roles if a.roles is not None else r.roles)
                             and (a.visible is None or a.visible(o))])
                         for o in affiches],

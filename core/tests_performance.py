@@ -151,6 +151,29 @@ class Budgets(Demo):
     def test_tracabilite_allegee(self):
         self.assertLess(self.requetes(f'/tracabilite/?q={Colis.objects.order_by("pk").first().numero_serie}'), 45)
 
+    def test_la_tracabilite_prechargee_trouve_le_lot_cherche(self):
+        """Le préchargement garde la recherche : le lot cherché, quelle que soit la casse, et rien pour un numéro inconnu."""
+        from planteurs.models import LotFDT
+        lot = LotFDT.objects.exclude(pk=LotFDT.objects.first().pk).order_by('-pk').first()
+        self.assertEqual(self.client.get(f'/tracabilite/?q={lot.numero.lower()}').context.get('lot'), lot)
+        inconnu = self.client.get('/tracabilite/?q=LOT-INCONNU-999').context
+        self.assertEqual((inconnu.get('lot'), inconnu.get('introuvable')), (None, True))
+
+    def test_la_tracabilite_prechargee_trouve_le_colis_cherche(self):
+        """De même pour le colis : celui dont on donne le numéro de série, et aucun pour un numéro inconnu."""
+        colis = Colis.objects.exclude(pk=Colis.objects.first().pk).order_by('-pk').first()
+        self.assertEqual(self.client.get(f'/tracabilite/?q={colis.numero_serie.lower()}').context.get('colis'), colis)
+        self.assertIsNone(self.client.get('/tracabilite/?q=COLIS-INCONNU-999').context.get('colis'))
+
+    def test_le_dernier_controle_d_un_panier_est_le_dernier_saisi(self):
+        """La colonne « Dernier contrôle » des paniers, lue dans le préchargement, retient le dernier contrôle saisi : un
+        contrôle demandé ensuite, encore sans résultat, ne la change pas."""
+        from production.models import ControlePanier, Panier
+        saisi = ControlePanier.objects.filter(statut='SAISI').order_by('-pk').first()
+        ControlePanier.objects.create(panier=saisi.panier, date=saisi.date)              # demandé, sans résultat
+        panier = Panier.objects.prefetch_related('controles').get(pk=saisi.panier_id)
+        self.assertEqual(panier.dernier_controle(), f'P0 {saisi.p0} / PRI {saisi.pri}')
+
     def test_rendu_identique(self):
         import re
         from production.ecrans import LesColis

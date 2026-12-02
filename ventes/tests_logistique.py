@@ -1,5 +1,5 @@
 """Frais logistiques (corrections M5-1 à M5-3) : contrats logistiques, commandes d'appel, DUS et parafiscalité."""
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal as D
 
 from django.contrib.auth.models import Group, User
@@ -10,6 +10,7 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import escape
 
 from achats import services as acs
 from achats.avenants import preparer_avenant
@@ -19,12 +20,12 @@ from achats.taches import taches as achats_taches
 from compta.services import a_facturer, creer_facture
 from core.crud import REGISTRE
 from core.ecrans import DG, LOG
-from core.models import (PARAMS_DEFAUT, EcritureAnalytique, ErreurMetier, Historique, LigneEcriture, Parametre, Tiers,
-                         param, vider_cache_parametres)
+from core.models import (PARAMS_DEFAUT, Ecriture, EcritureAnalytique, ErreurMetier, Historique, LigneEcriture, Parametre,
+                         Tiers, montant_affiche, param, vider_cache_parametres)
 from production.models import Colis
 from ventes import services as vs
 from ventes.contrats import ANCIENS_TARIFS, clore_contrat, reprendre_anciens_tarifs, signer_contrat, tarif
-from ventes.frais import A_COMPLETER, SAISI, Frais, commander_frais
+from ventes.frais import A_COMPLETER, SAISI, Frais, commander_frais, resume
 from ventes.models import (ChargeLogistique, ContratLogistique, ContratVente, Conteneur, EquivalentConteneur,
                            FraisSupplementaire, LigneSousContrat, OrdreVoyage, PrixReferenceCAF, SousContrat, TarifLogistique)
 from ventes.services import generer_dus, generer_parafiscalite, scinder_sous_contrat, soumettre_sous_contrat
@@ -62,6 +63,35 @@ class Contrats(TestCase):
         self.assertEqual((c.statut, c.signe_par, c.date_signature), ('SIGNE', self.dg, self.j))
         self.assertTrue(c.numero.startswith('CTL-'))
 
+    def test_un_contrat_signe_ou_clos_ne_se_signe_plus(self):
+        c = self.contrat(self.j, self.jours(364), VOYAGE_SIMPLE=140000)
+        signer_contrat(c, self.dg)
+        for statut in ('SIGNE', 'CLOS'):
+            with self.assertRaisesMessage(ErreurMetier, 'Ce contrat est déjà signé.'):
+                signer_contrat(c, self.dg)
+            c.refresh_from_db()
+            self.assertEqual(c.statut, statut)
+            if statut == 'SIGNE':
+                clore_contrat(c, self.log)
+
+    def test_seul_un_contrat_signe_se_clot(self):
+        c = self.contrat(self.j, self.jours(364), VOYAGE_SIMPLE=140000)
+        for statut in ('BROUILLON', 'CLOS'):
+            with self.assertRaisesMessage(ErreurMetier, 'Seul un contrat signé se clôt.'):
+                clore_contrat(c, self.log)
+            c.refresh_from_db()
+            self.assertEqual(c.statut, statut)
+            if statut == 'BROUILLON':
+                signer_contrat(c, self.dg)
+                clore_contrat(c, self.log)
+
+    def test_la_fin_du_contrat_ne_precede_pas_son_debut(self):
+        c = ContratLogistique(prestataire=self.kone, objet='Transport export', date_debut=self.j, date_fin=self.jours(-1))
+        with self.assertRaisesMessage(ValidationError, 'La fin du contrat précède son début.'):
+            c.clean()
+        c.date_fin = self.j
+        c.clean()                                       # un contrat d'un jour est admis
+
     def test_sans_tarif_pas_de_signature(self):
         with self.assertRaisesMessage(ErreurMetier, 'Saisissez au moins un tarif'):
             signer_contrat(self.contrat(self.j, self.jours(30)), self.dg)
@@ -85,6 +115,17 @@ class Contrats(TestCase):
         clore_contrat(c, self.log)
         self.assertIsNone(tarif(self.kone, 'VOYAGE_SIMPLE', self.j))
 
+    def test_un_contrat_echu_ne_tarife_plus(self):
+        """Passé son terme, un contrat resté signé ne couvre plus rien ; le contrat qui lui succède prend le relais."""
+        c = self.contrat(self.j, self.jours(30), VOYAGE_SIMPLE=140000)
+        signer_contrat(c, self.dg)
+        self.assertEqual(tarif(self.kone, 'VOYAGE_SIMPLE', self.jours(30)), (c, 140000))     # le dernier jour compte
+        self.assertIsNone(tarif(self.kone, 'VOYAGE_SIMPLE', self.jours(31)))                 # le lendemain du terme
+        suivant = self.contrat(self.jours(40), self.jours(70), VOYAGE_SIMPLE=150000)
+        signer_contrat(suivant, self.dg)
+        self.assertIsNone(tarif(self.kone, 'VOYAGE_SIMPLE', self.jours(35)))                 # entre les deux contrats
+        self.assertEqual(tarif(self.kone, 'VOYAGE_SIMPLE', self.jours(40)), (suivant, 150000))
+
     def test_un_tarif_est_positif(self):
         with self.assertRaises(ValidationError):
             TarifLogistique(contrat=self.contrat(self.j, self.j), prestation='TRANSIT', prix_unitaire=0).full_clean()
@@ -102,6 +143,13 @@ class Contrats(TestCase):
         self.assertContains(reponse, 'existe déjà')                      # formulaire réaffiché avec l'erreur
         autre.refresh_from_db()
         self.assertEqual(autre.prestation, 'VOYAGE_SIMPLE')
+
+    def test_le_contrat_ne_se_passe_qu_avec_un_prestataire_actif(self):
+        retire = Tiers.objects.create(type='TRANSITAIRE', nom='Transitaire retiré', actif=False)
+        self.client.force_login(self.log)
+        choix = self.client.get('/e/contrats-logistiques/nouveau/').context['form'].fields['prestataire'].queryset
+        self.assertIn(self.kone, choix)
+        self.assertNotIn(retire, choix)
 
     def test_ecran_des_contrats(self):
         c = self.contrat(self.j, self.jours(30), TRANSIT=120000)
@@ -159,6 +207,12 @@ class CommandesDAppel(Demo):
         a = EcritureAnalytique.objects.get(piece=r.numero)
         self.assertEqual((a.activite, a.usine.code, a.grade), ('MISE_A_FOB', 'U01', None))
         self.assertIn(r.lignes.get(), [x['lr'] for x in a_facturer(self.transporteur)[0]])
+
+    def test_la_commande_d_appel_nomme_son_contrat_et_son_prestataire(self):
+        [cmd] = commander_frais(self.transporteur, self.j, [Frais('VOYAGE_SIMPLE', 1, 'Voyage test')], voyage=self.voyage)
+        self.client.force_login(self.achats)
+        page = self.client.get(reverse('detail', args=['commandes-achat', cmd.pk]))
+        self.assertContains(page, escape(f'{cmd.contrat_logistique.numero} — {self.transporteur.nom}'))
 
     def test_sous_contrat_impute_grade_et_usine(self):
         [cmd] = commander_frais(self.transitaire, self.j, [Frais('TRANSIT', 1, '1 conteneur')], sous_contrat=self.sc)
@@ -250,6 +304,19 @@ class CommandesDAppel(Demo):
     def test_un_transitaire_se_commande(self):
         self.client.force_login(self.achats)
         self.assertContains(self.client.get(reverse('creer', args=['commandes-achat'])), self.transitaire.nom)
+
+    def test_le_compte_rendu_donne_l_etat_de_chaque_commande(self):
+        [tarifee] = commander_frais(self.transporteur, self.j, [Frais('VOYAGE_SIMPLE', 1, '')], voyage=self.voyage)
+        self.assertEqual(resume([tarifee]), f'Commandes de frais : {tarifee.numero} validée d\'office '
+                                            f'(contrat {tarifee.contrat_logistique.numero}).')
+        ContratLogistique.objects.update(statut='CLOS')
+        a_completer, saisie = commander_frais(self.transporteur, self.j, [Frais('VOYAGE_SIMPLE', 1, ''),
+                                                                          Frais('IMMOBILISATION', 1, '', 40000)],
+                                              voyage=self.voyage)
+        self.assertEqual((a_completer.statut, saisie.statut), ('BROUILLON', 'SOUMISE'))
+        self.assertEqual(resume([a_completer, saisie]), f'Commandes de frais : {a_completer.numero} à compléter par les '
+                                                        f'achats ; {saisie.numero} soumise à la direction générale.')
+        self.assertEqual(resume([]), '')
 
 
 class Evenements(Demo):
@@ -347,6 +414,21 @@ class DusParafiscalite(Demo):
         dus = self.sc.charges.get(type='DUS')
         self.assertEqual((dus.montant, dus.tiers, dus.declaration), (attendu, self.transitaire, 'D-TEST-1'))
 
+    def test_l_ecriture_du_dus_porte_ses_montants_entiers(self):
+        """Le libellé d'une écriture tient en 150 caractères (PostgreSQL refuse plus) : celle du DUS porte la déclaration
+        et ses quatre montants, entiers, même pour un numéro de déclaration de 40 caractères et des droits de plusieurs
+        millions ; la réception garde le détail du calcul (taux × prix CAF × poids)."""
+        SousContrat.objects.filter(pk=self.sc.pk).update(numero_declaration='D' * 40, poids_declare=1000000)
+        self.sc.refresh_from_db()
+        generer_dus(self.sc, self.logistique)
+        dus = self.sc.charges.get(type='DUS')
+        droits = D('1.5') * 1000 * 1000000 / 100
+        agios, gestion = droits * param('TAUX_AGIOS_TRESOR') / 100, droits * param('TAUX_GESTION_CREDIT') / 100
+        self.assertEqual(Ecriture.objects.get(piece=dus.numero).libelle,
+                         f'DUS {"D" * 40} : droits {montant_affiche(droits)} + TS {montant_affiche(param("TS_DOUANE"))} + '
+                         f'agios {montant_affiche(agios)} + gestion {montant_affiche(gestion)}')
+        self.assertIn(f'droits {montant_affiche(droits)} (1,5 % × {montant_affiche(1000)}/kg', dus.libelle)
+
     def test_dus_refuse_sans_prix_caf(self):
         PrixReferenceCAF.objects.all().delete()
         with self.assertRaisesMessage(ErreurMetier, f'Saisissez le prix de référence CAF de {self.j:%m/%Y}'):
@@ -376,8 +458,9 @@ class DusParafiscalite(Demo):
         generer_parafiscalite(self.sc, self.logistique)
         SousContrat.objects.filter(pk=self.sc.pk).update(numero_declaration='D-TEST-2')     # numéro corrigé après coup
         self.sc.refresh_from_db()
-        for generer in (generer_dus, generer_parafiscalite):
-            with self.assertRaisesMessage(ErreurMetier, 'déjà généré'):
+        for generer, message in ((generer_dus, 'Le DUS de ce sous-contrat est déjà généré.'),
+                                 (generer_parafiscalite, 'La parafiscalité de ce sous-contrat est déjà générée.')):
+            with self.assertRaisesMessage(ErreurMetier, message):
                 generer(self.sc, self.logistique)
         autre = SousContrat.objects.get(pk=self.sc.pk)
         autre.pk = autre.id = None
@@ -435,9 +518,30 @@ class DusParafiscalite(Demo):
         generer_parafiscalite(self.sc, self.logistique)
         self.assertNotIn('transitaire', ecran.champs_pour(self.sc))
 
+    def test_une_autre_charge_ne_fige_pas_le_transitaire(self):
+        """Seuls le DUS et la parafiscalité, générés au compte du transitaire, le figent : pas un transfert au port."""
+        ChargeLogistique.objects.create(type='TRANSFERT_PORT', date=timezone.localdate(), sous_contrat=self.sc,
+                                        libelle='Transfert terre-plein → port', montant=150000)
+        self.assertIn('transitaire', REGISTRE['sous-contrats'].champs_pour(self.sc))
+
     def test_ecran_des_prix_caf(self):
         self.client.force_login(self.logistique)
         self.assertEqual(self.client.get('/e/prix-reference-caf/').status_code, 200)
+
+    def test_le_prix_caf_est_positif(self):
+        for prix in (0, -1):
+            with self.assertRaisesMessage(ValidationError, 'Le prix de référence CAF est positif.'):
+                PrixReferenceCAF(mois=date(2030, 5, 1), prix=prix).full_clean()
+        PrixReferenceCAF(mois=date(2030, 5, 1), prix=D('0.01')).full_clean()
+
+    def test_le_prix_caf_se_ramene_au_premier_du_mois_et_reste_unique_dans_le_mois(self):
+        prix = PrixReferenceCAF(mois=date(2030, 5, 15), prix=1200)
+        prix.full_clean()
+        prix.save()
+        self.assertEqual(prix.mois, date(2030, 5, 1))
+        with self.assertRaises(ValidationError) as e:
+            PrixReferenceCAF(mois=date(2030, 5, 20), prix=1300).full_clean()
+        self.assertIn('mois', e.exception.message_dict)
 
 
 class MiseAJour(Demo):
@@ -459,6 +563,40 @@ class MiseAJour(Demo):
         self.assertFalse(Parametre.objects.filter(cle__in=ANCIENS_TARIFS).exists())
         self.assertEqual(reprendre_anciens_tarifs(), [])                    # rejouable
         self.assertFalse(set(ANCIENS_TARIFS) & set(PARAMS_DEFAUT))
+        ContratLogistique.objects.all().delete()        # sans ancien tarif ni contrat : rien n'est repris
+        self.assertEqual(reprendre_anciens_tarifs(), [])
+        self.assertFalse(ContratLogistique.objects.exists())
+
+    def test_un_ancien_tarif_nul_n_est_pas_repris(self):
+        """Un forfait laissé à zéro dans les anciens paramètres ne devient pas un tarif : un tarif est positif."""
+        ContratLogistique.objects.all().delete()
+        for cle, valeur in (('TARIF_VOYAGE_SIMPLE', '160000'), ('FORFAIT_FRANCHISE', '0')):
+            Parametre.objects.create(cle=cle, libelle=cle, valeur=valeur)
+        reprendre_anciens_tarifs()
+        transport = ContratLogistique.objects.get(prestataire=self.transporteur)
+        self.assertEqual(dict(transport.tarifs.values_list('prestation', 'prix_unitaire')),
+                         {'VOYAGE_SIMPLE': 160000, 'VOYAGE_BITRAIN': 250000, 'TRANSFERT_PORT': 75000,
+                          'HORS_FRANCHISE': 5000})
+
+    def test_la_reprise_garde_les_autres_parametres(self):
+        """Seuls les anciens tarifs quittent les paramètres généraux : un réglage de la société garde sa valeur."""
+        ContratLogistique.objects.all().delete()
+        Parametre.objects.create(cle='TARIF_VOYAGE_SIMPLE', libelle='TARIF_VOYAGE_SIMPLE', valeur='160000')
+        Parametre.objects.update_or_create(cle='TAUX_DUS', defaults={'libelle': PARAMS_DEFAUT['TAUX_DUS'][0],
+                                                                     'valeur': '2,75'})
+        self.assertTrue(reprendre_anciens_tarifs())
+        self.assertEqual(list(Parametre.objects.filter(cle='TAUX_DUS').values_list('valeur', flat=True)), ['2,75'])
+
+    def test_le_contrat_repris_court_un_an_jusqu_a_la_veille_du_meme_jour(self):
+        from ventes.contrats import _veille_du_meme_jour_l_an_prochain as fin
+        self.assertEqual(fin(date(2026, 12, 2)), date(2027, 12, 1))
+        self.assertEqual(fin(date(2027, 3, 1)), date(2028, 2, 29))
+        self.assertEqual(fin(date(2028, 2, 29)), date(2029, 2, 28))       # pas de 29 février l'an suivant
+        ContratLogistique.objects.all().delete()
+        Parametre.objects.create(cle='TARIF_VOYAGE_SIMPLE', libelle='TARIF_VOYAGE_SIMPLE', valeur='160000')
+        contrats = reprendre_anciens_tarifs()
+        self.assertTrue(contrats)
+        self.assertEqual({(c.date_debut, c.date_fin) for c in contrats}, {(self.j, fin(self.j))})
 
     def test_tache_des_achats(self):
         ContratLogistique.objects.update(statut='CLOS')
@@ -468,6 +606,18 @@ class MiseAJour(Demo):
         self.client.force_login(self.achats)
         page = self.client.get(tache[2])
         self.assertEqual(len(page.context['page_obj']), 1)
+
+    def test_le_lien_de_la_tache_ne_liste_que_les_commandes_logistiques(self):
+        ContratLogistique.objects.update(statut='CLOS')
+        [appel] = commander_frais(self.transporteur, self.j, [Frais('VOYAGE_SIMPLE', 1, '')], voyage=self.voyage)
+        autre = CommandeAchat.objects.create(fournisseur=Tiers.objects.get(nom='CFAO Équipement'), date=self.j,
+                                             entrepot=appel.entrepot)                          # brouillon hors logistique
+        [tache] = [t for t in achats_taches(self.achats) if t[0] == 'Commandes de frais logistiques à compléter']
+        self.client.force_login(self.achats)
+        self.assertEqual(list(self.client.get(tache[2]).context['page_obj']), [appel])
+        brouillons = list(self.client.get(reverse('liste', args=['commandes-achat']) + '?statut=BROUILLON').context['page_obj'])
+        self.assertIn(appel, brouillons)
+        self.assertIn(autre, brouillons)
 
     def test_une_commande_d_appel_refusee_reste_dans_les_taches(self):
         ContratLogistique.objects.update(statut='CLOS')
@@ -481,6 +631,7 @@ class MiseAJour(Demo):
         self.assertEqual([c.pk for c in self.client.get(tache[2]).context['page_obj']], [cmd.pk])
 
     def test_seul_le_prix_se_complete(self):
+        """Sur une commande d'appel, seul le prix d'une ligne se complète ; sur une commande libre, toute la ligne."""
         ContratLogistique.objects.update(statut='CLOS')
         [cmd] = commander_frais(self.transporteur, self.j, [Frais('VOYAGE_SIMPLE', 1, '')], voyage=self.voyage)
         ecran, ligne = REGISTRE['commandes-achat'], cmd.lignes.get()
@@ -488,6 +639,10 @@ class MiseAJour(Demo):
         self.client.force_login(self.achats)
         form = self.client.get(reverse('ligne_modifier', args=['commandes-achat', cmd.pk, 'lignes', ligne.pk])).context['form']
         self.assertEqual({n for n, f in form.fields.items() if not f.disabled}, {'prix_unitaire'})
+        libre = CommandeAchat.objects.create(fournisseur=self.transporteur, date=self.j, entrepot=cmd.entrepot)
+        l = LigneCommande.objects.create(commande=libre, article=ligne.article, quantite=1, prix_unitaire=1000)
+        url = reverse('ligne_modifier', args=['commandes-achat', libre.pk, 'lignes', l.pk])
+        self.assertEqual({n for n, f in self.client.get(url).context['form'].fields.items() if f.disabled}, set())
 
     def test_pas_de_ligne_ajoutee_a_une_commande_d_appel(self):
         ContratLogistique.objects.update(statut='CLOS')

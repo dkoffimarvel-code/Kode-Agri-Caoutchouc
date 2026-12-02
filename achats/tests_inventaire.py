@@ -257,14 +257,24 @@ class ProduitsFinis(Base):
         self.assertEqual(self.solde('361'), 1596000)
 
     def test_date_de_cloture_controlee(self):
+        """Ni avant la déclaration du dernier colis (le 1er mars), ni dans une période verrouillée ; le jour même de la
+        déclaration, oui."""
         (c,) = colis_en_stock({})
-        with self.assertRaises(ErreurMetier):
-            prs.cloturer_of(c.of, data={'date': '2026-02-27'})       # avant la déclaration du 1er mars
+        refus = 'La date de clôture ne peut précéder la déclaration du dernier colis (01/03/2026).'
+        with self.assertRaisesMessage(ErreurMetier, refus):
+            prs.cloturer_of(c.of, data={'date': '2026-02-27'})
         Parametre.objects.filter(cle='DATE_VERROU').update(valeur='2026-03-31')
         with self.assertRaises(ErreurMetier):
             prs.cloturer_of(c.of, data={'date': '2026-03-20'})       # période verrouillée
         c.of.refresh_from_db()
         self.assertEqual((c.of.statut, c.of.date_cloture), ('LANCE', None))
+        Parametre.objects.filter(cle='DATE_VERROU').update(valeur='')
+        try:
+            prs.cloturer_of(c.of, data={'date': '2026-03-01'})
+        except ErreurMetier as e:
+            self.fail(f'La clôture le jour même de la déclaration est refusée : {e}')
+        c.of.refresh_from_db()
+        self.assertEqual((c.of.statut, c.of.date_cloture), ('CLOTURE', date(2026, 3, 1)))
 
     def test_un_colis_d_essai_ne_touche_jamais_le_stock_comptable(self):
         (c,) = colis_en_stock({}, essai=True)
@@ -346,7 +356,9 @@ class Regularisation(Base):
         fdt_en_stock(3000)                                     # 1 050 000 F au 6021, rien au 321
         l = self.ligne('FDT', FIN)
         self.assertEqual((l['reference'], l['solde'], l['ecart'], l['etat']), (1050000, 0, 1050000, 'à régulariser'))
-        self.assertIn('Fond de tasse', inv.regulariser_stocks(FIN))
+        message = inv.regulariser_stocks(FIN)
+        self.assertIn('Fond de tasse', message)
+        self.assertNotIn('à la main', message)
         e = Ecriture.objects.get(piece='REG-STK-2026-03')
         self.assertEqual(sorted(LigneEcriture.objects.filter(ecriture=e).values_list('compte__numero', 'debit', 'credit')),
                          [('321', 1050000, 0), ('6032', 0, 1050000)])
@@ -360,7 +372,9 @@ class Regularisation(Base):
         ecrire('OD', J, 'Saisie erronée', [('361', None, 1000, 0), ('4081', None, 0, 1000)])
         l = self.ligne('PF', FIN)
         self.assertEqual((l['mode'], l['ecart'], l['regularisable'], l['etat']), ('PERMANENT', -1000, False, 'écart à analyser'))
-        inv.regulariser_stocks(FIN)
+        message = inv.regulariser_stocks(FIN)       # seule la famille en écart est citée, pas les familles alignées
+        self.assertEqual(message, 'Les stocks en inventaire intermittent sont alignés au 31/03/2026 : aucune écriture. '
+                                  f'Écart à analyser en inventaire permanent : {l["libelle"]} (361) -1 000 FCFA.')
         self.assertFalse(Ecriture.objects.filter(piece__startswith='REG-STK').exists())
 
     def test_compte_partage_par_des_categories_aux_variations_differentes(self):
@@ -369,8 +383,10 @@ class Regularisation(Base):
         self.recevoir(10, 1000, J)
         l = self.ligne('ACHATS', FIN, '331')
         self.assertEqual((l['ecart'], l['regularisable'], l['etat']), (10000, False, 'à régulariser à la main'))
-        self.assertIn('variation', l['motif'])
-        inv.regulariser_stocks(FIN)
+        self.assertIn('INTRANTS', l['motif'])
+        self.assertIn('partagent ce compte de stock avec des comptes de variation différents', l['motif'])
+        message = inv.regulariser_stocks(FIN)
+        self.assertTrue(message.endswith(' À régulariser à la main : Achats stockés (331) 10\u202f000 FCFA.'), message)
         self.assertFalse(Ecriture.objects.filter(piece__startswith='REG-STK').exists())
 
     def test_une_date_future_est_refusee(self):
@@ -457,6 +473,34 @@ class ChangementDeMode(Base):
         self.assertEqual(mode_inventaire('ACHATS'), 'PERMANENT')
         self.assertFalse(Ecriture.objects.filter(piece__startswith='REG-STK').exists())
 
+    def test_seuls_les_mouvements_des_achats_stockes_bornent_leur_changement_de_mode(self):
+        """Un article sans catégorie, même marqué stockable, est hors stock comptable : son mouvement postérieur ne
+        borne pas le changement de mode des achats stockés ; celui d'un article d'une catégorie stockable, si."""
+        vrac = Article.objects.create(code='VRAC', designation='Sans catégorie', categorie='FG', unite='u',
+                                      type_achat='STOCKABLE')
+        self.assertIsNone(famille_stock(vrac))
+        mouvement(jour(20), vrac, self.magasin, 5, 5000, 'BR-VRAC', 'Entrée hors stock comptable')
+        try:
+            inv.changer_mode('ACHATS', 'INTERMITTENT', J)
+        except ErreurMetier as e:
+            self.fail(f'Le mouvement d\'un article hors stock comptable borne le changement de mode : {e}')
+        self.assertEqual(mode_inventaire('ACHATS'), 'INTERMITTENT')
+        mouvement(jour(25), self.pneu, self.magasin, 2, 3000, 'BR-PNEU', 'Entrée de pneus')
+        with self.assertRaisesMessage(ErreurMetier, 'dernier mouvement de stock ou la dernière écriture de ses comptes '
+                                                    'de stock (25/03/2026)'):
+            inv.changer_mode('ACHATS', 'PERMANENT', jour(22))
+
+    def test_un_colis_d_essai_ne_borne_pas_le_changement_de_mode_des_produits_finis(self):
+        """Un colis d'essai n'entre jamais au stock comptable : ses mouvements valorisés, postérieurs, ne bornent pas le
+        changement de mode des produits finis."""
+        (c,) = colis_en_stock({}, essai=True)                       # déclaré le 1er mars
+        self.assertTrue(MouvementStock.objects.filter(colis=c, date__gt=date(2026, 2, 27)).exclude(valeur=0).exists())
+        try:
+            inv.changer_mode('PF', 'INTERMITTENT', date(2026, 2, 27))
+        except ErreurMetier as e:
+            self.fail(f'Un mouvement de colis d\'essai borne le changement de mode : {e}')
+        self.assertEqual(mode_inventaire('PF'), 'INTERMITTENT')
+
 
 class Invariant(Base):
     def verifier(self, *dates):
@@ -529,6 +573,14 @@ class Page(Base):
         demain = aujourdhui + timedelta(days=1)
         self.assertNotContains(self.client.get(reverse('regularisation_stocks') + f'?date={demain:%Y-%m-%d}'), bouton)
 
+    def test_chaque_famille_propose_l_autre_mode(self):
+        self.entrer(COMPTA)
+        self.regler('FDT', 'INTERMITTENT')
+        familles = self.client.get(reverse('regularisation_stocks')).context['familles']
+        self.assertEqual({f['code']: (f['mode'], f['autre']) for f in familles},
+                         {'ACHATS': ('PERMANENT', 'INTERMITTENT'), 'FDT': ('INTERMITTENT', 'PERMANENT'),
+                          'PF': ('PERMANENT', 'INTERMITTENT')})
+
     def test_changer_de_mode_depuis_la_page(self):
         self.entrer(ADMIN)
         self.client.post(reverse('regularisation_stocks'),
@@ -545,9 +597,12 @@ class Page(Base):
         self.assertEqual(mode_inventaire('PF'), 'PERMANENT')
 
     def test_la_fiche_du_parametre_mene_a_la_page(self):
+        """Seules les fiches des modes d'inventaire mènent à la page (le menu y mène aussi : on lit les liens de la fiche)."""
         self.client.force_login(User.objects.create_superuser('admin7', password='x'))
-        p = Parametre.objects.get(cle='MODE_INVENTAIRE_PF')
-        self.assertContains(self.client.get(reverse('detail', args=['parametres', p.pk])), reverse('regularisation_stocks'))
+        for cle, liens in (('MODE_INVENTAIRE_PF', [('Changer de mode d\'inventaire', reverse('regularisation_stocks'))]),
+                           ('FOURNISSEUR_DEMANDE_ACHAT', [])):
+            p = Parametre.objects.get(cle=cle)
+            self.assertEqual(self.client.get(reverse('detail', args=['parametres', p.pk])).context['liens'], liens, cle)
 
 
 class Annuler(Exception):

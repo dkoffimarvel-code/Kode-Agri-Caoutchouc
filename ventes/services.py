@@ -155,8 +155,9 @@ def cloturer_voyage(voyage, user=None, data=None):
     return f'Voyage {voyage.numero} clôturé. {resume(commandes)}'
 
 
-def _charge(type_, d, tiers, libelle, montant, sous_contrat=None, voyage=None, declaration=''):
-    """Réception de frais générée aux taux des paramètres généraux : ne sert plus qu'au DUS et à la parafiscalité."""
+def _charge(type_, d, tiers, libelle, montant, sous_contrat=None, voyage=None, declaration='', ecriture=''):
+    """Réception de frais générée aux taux des paramètres généraux : ne sert plus qu'au DUS et à la parafiscalité.
+    `ecriture` : le libellé de l'écriture, quand le détail de la réception ne tient pas dans ses 150 caractères."""
     montant = arrondi(montant)
     if montant <= 0:
         return None
@@ -165,7 +166,7 @@ def _charge(type_, d, tiers, libelle, montant, sous_contrat=None, voyage=None, d
     # Analytique : la charge suit le grade et le site du sous-contrat, ou le site du voyage.
     axes = {'grade': sous_contrat.grade, 'usine': sous_contrat.usine} if sous_contrat else \
         {'usine': voyage.usine} if voyage else None
-    comptabiliser('CHARGE_LOGISTIQUE', d, f'{ch.get_type_display()} — {libelle}', montant, tiers, ch.numero,
+    comptabiliser('CHARGE_LOGISTIQUE', d, ecriture or f'{ch.get_type_display()} — {libelle}', montant, tiers, ch.numero,
                   analytique_debit=axes)
     return ch
 
@@ -354,7 +355,9 @@ def generer_dus(sc, user=None, data=None):
                  f'Déclaration {sc.numero_declaration} : droits {montant_affiche(droits)} ({nombre_exact(taux)} % × '
                  f'{montant_affiche(caf.prix)}/kg × {nombre_exact(sc.poids_declare)} kg) + TS douane {montant_affiche(ts)} + '
                  f'agios trésor {montant_affiche(agios)} + gestion crédit {montant_affiche(gestion)}',
-                 droits + ts + agios + gestion, sc, declaration=sc.numero_declaration)
+                 droits + ts + agios + gestion, sc, declaration=sc.numero_declaration,
+                 ecriture=f'DUS {sc.numero_declaration} : droits {montant_affiche(droits)} + TS {montant_affiche(ts)} + '
+                          f'agios {montant_affiche(agios)} + gestion {montant_affiche(gestion)}')
     if ch is None:
         raise ErreurMetier('Montant nul : vérifiez les taux des paramètres généraux.')
     return f'DUS généré : réception {ch.numero} de {montant_affiche(ch.montant)} au compte de {sc.transitaire}.'

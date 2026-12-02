@@ -727,6 +727,13 @@ class DepensesEnDevises(Base):
                 self.depense(**{**self.EUROS, 'taux_change': cours}).full_clean()
             self.assertEqual(cm.exception.message_dict.get('taux_change'), ['Indiquez le cours : unités de XOF pour 1 EUR.'])
 
+    def test_une_devise_hors_du_referentiel_est_refusee(self):
+        """La conversion faite avant la validation des champs ne la remplace pas : le code de la devise se vérifie."""
+        with self.assertRaises(ValidationError) as cm:
+            self.depense(**{**self.EUROS, 'devise': 'ZZZ'}).full_clean()
+        self.assertEqual(cm.exception.message_dict.get('devise'),
+                         ['Devise inconnue : ZZZ. Ajoutez-la au référentiel des devises (Paramétrage).'])
+
     def test_pas_de_tva_hors_devise_de_la_societe(self):
         with self.assertRaises(ValidationError) as cm:
             self.depense(**self.EUROS, tva=10).full_clean()
