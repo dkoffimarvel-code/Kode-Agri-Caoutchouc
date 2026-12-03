@@ -1,8 +1,10 @@
+import re
 from decimal import Decimal
 
 from django import template
 from django.db import models
-from django.utils.html import format_html, strip_tags
+from django.utils.html import conditional_escape, format_html, strip_tags
+from django.utils.safestring import mark_safe
 
 from core.crud import formater, nombre, ressource_de, valeur_cellule
 
@@ -59,6 +61,21 @@ def est_un_code(texte):
 
 
 LONG_LIBELLE = 20          # en caractères : au-delà, le libellé d'un renvoi ne tient plus dans une colonne serrée
+MOT_A_TRAIT_D_UNION = re.compile(r'(?<![\w-])[^\W_]+(?:-[^\W_]+)+(?![\w-])')
+
+
+def garder_les_numeros(rendu):
+    """Dans le texte d'une cellule, un numéro accompagné reste d'un seul tenant : « CDA-2026-0006 / RCP-2026-0008 »,
+    « Prestation pour l'OT-2026-0011 ». Un numéro porte un chiffre, ou s'écrit sans minuscule (« PREST-GARAGE ») ;
+    un mot composé (« Mercedes-Benz ») se coupe comme avant. Le texte est échappé ici : seules les balises déjà
+    rendues (un lien, un badge) sont laissées telles quelles."""
+    def envelopper(trouve):
+        mot = trouve.group(0)
+        if any(c.isdigit() for c in mot) or not any(c.islower() for c in mot):
+            return f'<span class="code">{mot}</span>'
+        return mot
+    morceaux = re.split(r'(<[^>]*>)', conditional_escape(rendu))
+    return mark_safe(''.join(m if m.startswith('<') else MOT_A_TRAIT_D_UNION.sub(envelopper, m) for m in morceaux))
 
 
 @register.simple_tag(takes_context=True)
@@ -67,7 +84,8 @@ def cellule(context, obj, chemin, lien=False):
 
     Un code — numéro de document, référence : un mot à trait d'union, sans espace — porte la classe « code », qui lui
     interdit de se couper au trait d'union dans une colonne serrée. Un renvoi vers une autre fiche, désigné par un long
-    libellé (« FRN-0002 — CFAO Équipement »), porte la classe « renvoi », qui lui garde la place de ce libellé.
+    libellé (« FRN-0002 — CFAO Équipement »), porte la classe « renvoi », qui lui garde la place de ce libellé. Dans
+    tout autre texte — ni badge, ni renvoi — un numéro accompagné est enveloppé (`garder_les_numeros`).
     """
     brute, v = valeur_cellule(obj, chemin)
     rendu = _rendre(context, obj, chemin, v, brute, lien)
@@ -80,6 +98,8 @@ def cellule(context, obj, chemin, lien=False):
             classe = 'code'
         else:
             classe = 'renvoi' if isinstance(brute, models.Model) and len(texte) >= LONG_LIBELLE else ''
+            if not (badge or isinstance(brute, models.Model)):
+                rendu = garder_les_numeros(rendu)
     return format_html('<td class="{}">{}</td>', classe, rendu)
 
 

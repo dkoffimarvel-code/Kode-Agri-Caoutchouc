@@ -286,6 +286,23 @@ class Feuilles(SimpleTestCase):
         self.assertEqual(oublis, [])
         self.assertGreater(vues, 15)
 
+    def test_dans_un_tableau_ecrit_a_la_main_un_numero_accompagne_ne_se_coupe_pas_non_plus(self):
+        # « OT-2026-0015 » suivi de « Garage », une suite de factures, un numéro dans une phrase : la cellule n'est
+        # plus celle d'un numéro seul — c'est alors le numéro lui-même qui porte la classe « code » (ou « badge »)
+        numero = re.compile(r'\{\{ *(?:[\w.]*[._])?numero(?:\|[^}]*)? *\}\}')
+        protege = re.compile(r'<(span|a)\b[^>]*class="[^"]*\b(?:code|badge)\b[^"]*"[^>]*>.*?</\1>', re.S)
+        oublis, vues = [], 0
+        for nom, source in self.gabarits_de_l_interface():
+            for attributs, contenu in re.findall(r'<td\b([^>]*)>((?:(?!</?td\b).)*?)</td>', source, re.S):
+                if not numero.search(re.sub(r'<[^>]*>', '', contenu)):       # ni dans la cellule, ni hors d'un attribut
+                    continue
+                vues += 1
+                a_nu = re.sub(r'<[^>]*>', '', protege.sub('', contenu))
+                if 'class="code"' not in attributs and numero.search(a_nu):
+                    oublis.append((nom, contenu[:70]))
+        self.assertEqual(oublis, [])
+        self.assertGreater(vues, 25)
+
     def test_les_fichiers_cites_par_la_feuille_de_l_interface_sont_livres(self):
         cites = re.findall(r'url\(([^)]+)\)', (self.STATIQUE / 'kode.css').read_text(encoding='utf-8'))
         self.assertEqual(sorted(cites), ['polices/source-sans-3-latin-ext.woff2', 'polices/source-sans-3-latin.woff2'])

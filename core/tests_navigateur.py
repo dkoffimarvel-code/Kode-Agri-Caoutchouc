@@ -19,6 +19,7 @@ from django.core.management import call_command
 from django.test import Client
 
 from achats.models import CommandeAchat, DemandeAchat
+from compta.models import LigneFacture
 from core.crud import REGISTRE
 from core.models import Favori, FiltreEnregistre, Souche, journaliser
 
@@ -33,6 +34,26 @@ FICHE_DE_SOUCHE = re.compile(r'/e/souches/\d+/$')         # où mène une créat
 DEBORDE = 'document.documentElement.scrollWidth - document.documentElement.clientWidth'     # ce qui élargit la page
 CACHE = 'boite => boite.scrollWidth - boite.clientWidth'                                     # ce qui défile dedans
 COMMANDES = 'a[href], button, summary, input:not([type=hidden]), select, textarea'
+LIGNES = """elements => elements.map(element => {
+  const plage = document.createRange();
+  plage.selectNodeContents(element);
+  return new Set([...plage.getClientRects()].filter(r => r.width > 0).map(r => Math.round(r.top))).size;
+})"""                                                               # le nombre de lignes que prend chaque élément
+CODES = """(() => {
+  const code = /^[A-Z0-9][A-Z0-9./]*(-[A-Z0-9./]+)+$/, vus = [], coupes = [];
+  const marche = document.createTreeWalker(document.querySelector('.page'), NodeFilter.SHOW_TEXT);
+  for (let noeud = marche.nextNode(); noeud; noeud = marche.nextNode()) {
+    const texte = noeud.textContent.trim();
+    if (!code.test(texte) || !/\\d/.test(texte) || !noeud.parentElement.closest('td')) continue;
+    const plage = document.createRange();
+    plage.selectNodeContents(noeud);
+    const hauts = new Set([...plage.getClientRects()].filter(r => r.width > 0).map(r => Math.round(r.top)));
+    if (!hauts.size) continue;
+    vus.push(texte);
+    if (hauts.size > 1) coupes.push(texte);
+  }
+  return {vus: vus.length, coupes};
+})()"""                                     # les numéros de document écrits dans un tableau, et ceux qui se coupent
 TRONQUES = """champs => champs.filter(champ => {
   const style = getComputedStyle(champ), toile = document.createElement('canvas').getContext('2d');
   toile.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
@@ -712,6 +733,57 @@ class Navigateur(StaticLiveServerTestCase):
         self.assertGreater(series.count(), 3)
         self.assertEqual(set(series.evaluate_all(lignes)), {1})
         self.assertEqual(page.evaluate(DEBORDE), 0)
+
+    def test_un_numero_accompagne_tient_lui_aussi_sur_une_ligne(self):
+        # aux prestations externes du parc, « OT-2026-0015 » au-dessus de « Garage », « CDA-2026-0006 » ou un tiret, une
+        # suite de factures ; ailleurs un numéro de lot, de dossier, d'ordre de mission : serrés, ils se coupaient
+        for adresse in ('/parc/prestations/', '/parc/missions/', '/maintenance/factures/', '/planteurs/import/',
+                        '/rh/formation/plan/'):
+            codes = self.ouvrir(adresse).evaluate(CODES)
+            self.assertGreater(codes['vus'], 0, adresse)
+            self.assertEqual(codes['coupes'], [], adresse)
+
+    def test_dans_un_volet_de_la_fiche_les_en_tetes_se_replient_avant_le_texte(self):
+        # à la fiche d'une commande, « Coût complet (devise de la société) » tenait sur une ligne : l'article, serré,
+        # s'étirait sur trois, et le tableau défilait dans son cadre alors qu'il y tient
+        page = self.ouvrir(f'/e/commandes-achat/{self.commande.pk}/')
+        volet = page.locator('section.feuillet[data-titre="Lignes de commande"]')
+        expect(volet).to_be_visible()
+        self.assertEqual(volet.locator('.tableau').evaluate(CACHE), 0)
+        self.assertGreater(max(volet.locator('thead th').evaluate_all(LIGNES)), 1)
+        self.assertLessEqual(max(volet.locator('tbody td.renvoi').evaluate_all(LIGNES)), 2)
+
+    def test_dans_une_cellule_un_bouton_garde_son_libelle_sur_une_ligne(self):
+        # aux pièces critiques, « Demander 24 » passait sur deux lignes dans une colonne serrée
+        page = self.ouvrir('/maintenance/pieces/')
+        boutons = page.locator('.page td button.btn')
+        self.assertGreater(boutons.count(), 0)
+        self.assertEqual(set(boutons.evaluate_all(LIGNES)), {1})
+
+    def test_la_reference_d_une_facture_ne_se_coupe_pas_sur_un_ecran_etroit(self):
+        # « GM-2026-0412 », le numéro que le fournisseur donne à sa facture, se coupait au trait d'union à 1 024 px
+        for adresse in ('/parc/prestations/', '/maintenance/factures/'):
+            page = self.ouvrir(adresse, largeur=1024)
+            references = page.locator('.page table:has(th:text-is("Référence")) tbody td.code:nth-child(3)')
+            self.assertGreater(references.count(), 0, adresse)
+            self.assertEqual(set(references.evaluate_all(LIGNES)), {1}, adresse)
+            self.assertEqual(page.evaluate(CODES)['coupes'], [], adresse)
+
+    def test_dans_le_suivi_des_prestations_un_libelle_garde_sa_place(self):
+        # « Véhicule 4×4 Toyota Hilux double cabine » s'étirait sur six lignes, un mot par ligne, dans un tableau qui
+        # défilait déjà : l'objet et le prestataire y gardent la place d'un libellé, comme un renvoi dans une liste
+        page = self.ouvrir('/parc/prestations/')
+        libelles = page.locator('.page table:has(th:text-is("Objet")) tbody td.renvoi')
+        self.assertGreater(libelles.count(), 0)
+        self.assertLessEqual(max(libelles.evaluate_all(LIGNES)), 3)
+
+    def test_dans_un_volet_un_numero_accompagne_tient_sur_une_ligne(self):
+        # « CDA-2026-0001 / RCP-2026-0001 » : dans la colonne serrée d'une facture, chaque numéro se coupait en deux
+        ligne = LigneFacture.objects.exclude(ligne_reception=None).order_by('pk').first()
+        page = self.ouvrir(f'/e/factures-fournisseurs/{ligne.facture_id}/')
+        numeros = page.locator('section.feuillet[data-titre="Lignes rapprochées"] tbody td span.code')
+        self.assertGreaterEqual(numeros.count(), 2)
+        self.assertEqual(set(numeros.evaluate_all(LIGNES)), {1})
 
     def test_le_texte_indicatif_d_une_recherche_se_lit_en_entier(self):
         # au parc des immobilisations, « N°, désignation ou n° de série… » dépassait de son champ

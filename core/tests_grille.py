@@ -21,6 +21,7 @@ from django.utils import timezone
 from django.utils.html import escape
 
 from achats.models import CommandeAchat, DemandeAchat, Reception
+from compta.models import LigneFacture
 from core import grille
 from core.crud import REGISTRE, libelle_colonne, valeur_cellule
 from core.models import Historique, Souche, Tiers
@@ -163,6 +164,42 @@ class Codes(Demo):
                          f'<td class=""><a href="/e/articles/{colis.article.pk}/">{colis.article}</a></td>')
         self.a.libelle = 'Un libellé de plus de vingt caractères'        # un texte n'est pas un renvoi
         self.assertEqual(self.cellule(self.a, 'libelle'), '<td class="">Un libellé de plus de vingt caractères</td>')
+
+    def test_dans_un_texte_un_numero_accompagne_reste_d_un_seul_tenant(self):
+        # sur la fiche d'une facture, « CDA-2026-0001 / RCP-2026-0001 » se coupait au trait d'union dans sa colonne
+        ligne = LigneFacture.objects.exclude(ligne_reception=None).order_by('pk').first()
+        reception = ligne.ligne_reception.reception
+        self.assertEqual(self.cellule(ligne, 'origine'),
+                         f'<td class=""><span class="code">{reception.commande.numero}</span> / '
+                         f'<span class="code">{reception.numero}</span></td>')
+        self.a.libelle = "Prestation pour l'OT-2026-0011 — Presse à balles (2025-2026)"
+        self.assertEqual(self.cellule(self.a, 'libelle'),
+                         '<td class="">Prestation pour l&#x27;<span class="code">OT-2026-0011</span> — Presse à '
+                         'balles (<span class="code">2025-2026</span>)</td>')
+        self.a.libelle = 'PREST-GARAGE — Réparation de véhicule en garage'     # une référence sans chiffre
+        self.assertEqual(self.cellule(self.a, 'libelle'),
+                         '<td class=""><span class="code">PREST-GARAGE</span> — Réparation de véhicule en garage</td>')
+        self.assertEqual(self.cellule(self.a, 'libelle', True),                # en première colonne : le lien
+                         f'<td class=""><a href="/e/souches/{self.a.pk}/"><span class="code">PREST-GARAGE</span>'
+                         ' — Réparation de véhicule en garage</a></td>')
+
+    def test_un_mot_compose_se_coupe_comme_avant(self):
+        for libelle in ('Camion Mercedes-Benz Actros 1840, sous contrat-cadre', 'Tournée - Bassin de Bonoua',
+                        'Colis_A-1 et -2 ou 3-', 'Un reste à payer : -12'):
+            self.a.libelle = libelle
+            self.assertEqual(self.cellule(self.a, 'libelle'), f'<td class="">{libelle}</td>')
+
+    def test_un_texte_hostile_reste_echappe_autour_de_ses_numeros(self):
+        self.a.libelle = '<b>X-1</b> & <script>alert("A-2")</script> <span class="code">'
+        self.assertEqual(self.cellule(self.a, 'libelle'),
+                         '<td class="">&lt;b&gt;<span class="code">X-1</span>&lt;/b&gt; &amp; &lt;script&gt;'
+                         'alert(&quot;<span class="code">A-2</span>&quot;)&lt;/script&gt; '
+                         '&lt;span class=&quot;code&quot;&gt;</td>')
+
+    def test_un_renvoi_garde_son_libelle_tel_quel(self):
+        # son libellé a déjà sa place (classe « renvoi ») : « FRN-0002 — CFAO Équipement » reste un seul texte
+        reception = Reception.objects.exclude(commande=None).order_by('pk').first()
+        self.assertNotIn('<span', self.cellule(reception, 'fournisseur'))
 
     def test_la_feuille_de_style_donne_sa_place_a_un_renvoi(self):
         feuille = (grille_racine() / 'core/static/kode.css').read_text(encoding='utf-8')

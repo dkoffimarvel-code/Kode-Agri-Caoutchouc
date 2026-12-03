@@ -18,7 +18,7 @@
 <p class="note">Une entreprise à jour de ses cotisations peut soumettre au FDFP un projet de formation pour en obtenir le financement partiel.</p></div>
 <div class="carte"><h2>Actions éligibles au financement</h2>
 <table class="serre"><thead><tr><th>Action</th><th>Dossier</th><th class="num">Demandé</th><th class="num">Obtenu</th></tr></thead>
-{% for a in fdfp.eligibles %}<tr><td>{{ a.intitule }}</td><td>{{ a.dossier_fdfp|default:'—' }}</td><td class="num">{{ a.financement_demande|montant }}</td><td class="num">{{ a.financement_obtenu|montant }}</td></tr>
+{% for a in fdfp.eligibles %}<tr><td>{{ a.intitule }}</td><td class="code">{{ a.dossier_fdfp|default:'—' }}</td><td class="num">{{ a.financement_demande|montant }}</td><td class="num">{{ a.financement_obtenu|montant }}</td></tr>
 {% empty %}<tr><td colspan="4" class="vide">Aucune action éligible.</td></tr>{% endfor %}
 <tr class="total"><td colspan="2">Total</td><td class="num">{{ fdfp.demande|montant }}</td><td class="num">{{ fdfp.obtenu|montant }}</td></tr></table></div></div>
 {% endblock %}

@@ -26,6 +26,6 @@
 <div class="tableau"><table><thead><tr><th>Site</th><th>Poste de charge</th><th>Équipement</th><th>État</th><th>Arrêts prévus</th></tr></thead>
 {% for l in postes %}<tr><td class="code">{{ l.poste.centre.usine.code }}</td><td>{{ l.poste }}</td><td><a href="{% url 'detail' 'equipements' l.equipement.pk %}">{{ l.equipement.designation }}</a></td>
 <td><span class="badge {% if l.etat == 'En service' %}ok{% else %}ko{% endif %}">{{ l.etat }}</span></td>
-<td>{% for ot in l.arrets %}{{ ot.arret_prevu_debut|date:'d/m H:i' }} → {{ ot.arret_prevu_fin|date:'d/m H:i'|default:'?' }} ({{ ot.numero }}){% if not forloop.last %} ; {% endif %}{% empty %}—{% endfor %}</td></tr>
+<td>{% for ot in l.arrets %}{{ ot.arret_prevu_debut|date:'d/m H:i' }} → {{ ot.arret_prevu_fin|date:'d/m H:i'|default:'?' }} (<span class="code">{{ ot.numero }}</span>){% if not forloop.last %} ; {% endif %}{% empty %}—{% endfor %}</td></tr>
 {% empty %}<tr><td colspan="5" class="vide">Aucun équipement n'est rattaché à un poste de charge.</td></tr>{% endfor %}</table></div>
 {% endblock %}

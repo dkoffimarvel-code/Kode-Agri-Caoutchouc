@@ -25,6 +25,8 @@ facture normalisée électronique (FNE), certifiée par la plateforme de la DGI,
 (avenants et annulations de commandes, annulations d'immobilisations) et la devise de tenue de la comptabilité, choisie
 à l'installation. Les quinze corrections des modules 2 à 6 sont récapitulées en fin de document, avec les limites
 qu'elles lèvent et celles qui restent.
+L'interface — barre du haut, menu latéral, onglets, liste et fiche de chaque écran — se présente à la manière
+d'Axelor : voir « Interface ».
 Dans le module 9, la paie, les missions, les pièces consommées, les prestations reçues par la maintenance et le parc
 automobile, le carburant et les kilomètres des véhicules alimentent le journal analytique.
 
@@ -327,8 +329,126 @@ déjà portée par un remboursement en devient une ligne, pour son total : rien 
 ou en préparation. `initialiser` crée le paramètre `NDF_JUSTIFICATIF_PAR_LIGNE` à NON : les justificatifs joints à la
 note suffisent, comme avant.
 
+À l'arrivée de la nouvelle interface, `migrate` crée deux tables, vides : les favoris et les filtres enregistrés.
+Aucune donnée existante n'est touchée et `initialiser` n'a rien à ajouter. Les adresses des écrans n'ont pas
+changé : les liens gardés dans un courriel ou un signet restent valables. Le navigateur de chaque utilisateur
+reçoit deux témoins : `kode_onglets` (ses onglets ouverts — signé, lié à son compte) et `kode_menu` (menu replié
+ou non).
+
 ```bash
 python manage.py test
+```
+
+## Interface
+
+L'ERP se présente comme Axelor : une barre en haut, un menu latéral qui se replie, un onglet par écran ouvert, et
+pour chaque écran une liste et une fiche qui ont partout la même barre d'outils. Il en reprend l'organisation et les
+habitudes — ni le code, ni les images, ni la marque. Rien ne se déclare écran par écran : les 145 écrans du cadre
+générique (`core/crud.py`) et les pages propres aux modules en héritent d'un coup. Les règles de gestion, les droits
+et les adresses n'ont pas changé.
+
+![Une liste triée et cherchée, dans le cadre](docs/95-liste-triee-et-cherchee.png)
+
+### Le cadre
+
+- **Barre du haut** — le bouton qui replie le menu, « ERP KODE » (retour à l'accueil), le menu « Favoris » et le menu
+  de l'utilisateur : « Mes notifications », « Utilisateurs et profils » pour l'administration, « Déconnexion ».
+- **Menu latéral** — les mêmes groupes, dans le même ordre et avec les mêmes droits qu'avant, une icône par groupe.
+  Le groupe de l'écran courant est ouvert et son entrée marquée, sur la fiche et la saisie comme sur la liste.
+  « Rechercher un écran… » filtre les entrées à la frappe, sans tenir compte des accents ni de la casse ; Entrée ouvre
+  le premier écran trouvé. Replié, le menu est une colonne d'icônes qui se déploie au survol ou au clavier ; le choix
+  est retenu d'une page à l'autre. Sous 900 px de large, c'est un tiroir.
+- **Onglets** — « Accueil », puis un onglet par écran ouvert : la liste, la fiche et la saisie d'un écran partagent le
+  sien. Revenir sur un onglet ramène là où on l'avait laissé — la liste avec ses filtres, son tri et sa page, ou la
+  fiche ouverte. Une croix ferme l'onglet, « Tout fermer » les ferme tous ; un clic droit propose « Actualiser »,
+  « Fermer », « Fermer les autres », « Tout fermer ». Dix onglets au plus : le onzième ferme le moins récemment
+  utilisé. Passer d'un onglet à l'autre recharge la page : une saisie en cours n'y est pas gardée, et l'ERP avertit
+  avant qu'on la quitte.
+
+### La liste
+
+- **Barre d'outils** — « Nouveau », « Actualiser », la recherche de la liste, le menu « Filtres », « Exporter », puis
+  la position (« 1 – 50 sur 213 ») avec la page précédente et la suivante, et le choix entre la grille et les cartes.
+- **Tri** — cliquer un en-tête trie par cette colonne, recliquer inverse le sens, une troisième fois rend l'ordre de
+  l'écran. Les colonnes calculées ne se trient pas.
+- **Recherche par colonne** — une ligne de saisie sous les en-têtes : un texte se cherche par ce qu'il contient, une
+  liste de choix par sa valeur, une date par son jour, un nombre par comparaison (`1500`, `>1000`, `<=2000`,
+  `1000..2000`), un document lié par son numéro, son code ou son nom. Une saisie incomprise ne filtre pas et le champ
+  le signale ; elle ne provoque jamais d'erreur.
+- **Cartes** — la même sélection, une carte par élément : son titre, son statut, puis ses colonnes. Les recherches
+  posées en grille restent actives et s'affichent en puces, qu'un clic retire.
+- **Export** — « Exporter » remet en CSV toute la sélection filtrée et triée, et non la seule page affichée :
+  séparateur `;`, UTF-8, dates `jj/mm/aaaa`, virgule décimale. Un texte qu'un tableur prendrait pour une formule est
+  neutralisé.
+- **Filtres enregistrés** — « Enregistrer la recherche » retient sous un nom les filtres et le tri de la liste ; on
+  peut la partager avec ceux qui voient l'écran. Appliquer un filtre, c'est rouvrir la liste avec ces paramètres :
+  chacun n'y voit que ce que ses droits lui montrent.
+
+Le tri, la recherche et l'export passent par la sélection de l'écran : ils ne montrent rien que la liste ne montrait.
+
+### La fiche et la saisie
+
+- **Barre d'outils** — le retour à la liste telle qu'on l'a laissée, « Nouveau », « Modifier », « Supprimer »,
+  « Actualiser », puis les liens de l'écran (imprimer, états…). Une commande que le profil ne peut pas employer n'est
+  pas affichée.
+- **Barre d'état** — quand le document a un statut, ses étapes s'alignent à droite du titre, l'étape courante en
+  évidence ; un refus ou une annulation n'apparaît que s'il est le statut courant, en rouge.
+- **Panneaux** — les sections de la fiche à gauche, le panneau « Actions » du circuit à droite (valider, approuver,
+  comptabiliser… : les mêmes formulaires qu'avant). Dessous, un onglet par tableau de lignes, puis « Pièces jointes »
+  et « Historique », avec le nombre d'éléments.
+- **Saisie** — les mêmes panneaux que la fiche, « Enregistrer » et « Annuler » dans une barre qui reste en vue.
+  Ctrl+S enregistre.
+
+![Une fiche : barre d'état, panneaux, actions et volets](docs/98-fiche-et-barre-d-etat.png)
+
+### Favoris
+
+« Favoris → Ajouter cette page » retient l'adresse courante sous le titre de la page — une liste avec ses filtres,
+par exemple. « Mes favoris » permet de les renommer, de les ordonner et de les retirer. Favoris et filtres sont
+propres à chaque utilisateur.
+
+### Ce qui est écarté
+
+Présents dans Axelor, laissés de côté ici :
+
+- la modification en masse et l'archivage — chaque document a ses règles de statut, qu'une action de masse
+  contournerait ;
+- les vues kanban et calendrier et le regroupement par colonne, qui demanderaient une déclaration par écran ;
+- l'enregistrement précédent / suivant depuis la fiche, le thème sombre, le choix des colonnes par utilisateur ;
+- les onglets « vivants », qui garderaient une saisie en cours : les pages sont rendues par le serveur, et changer
+  d'onglet les recharge.
+
+### Apparence, accessibilité, impression
+
+- **Une couleur d'accent** — le thème est clair ; sa seule couleur d'accent tient dans la variable `--accent` de
+  `core/static/kode.css`, avec ses deux nuances (`--accent-2`, plus sombre, et `--accent-f`, son fond pâle) : les
+  changer reteinte l'ERP.
+- **Police et icônes** — Source Sans 3 (licence OFL) et un sous-ensemble de Bootstrap Icons (licence MIT), tous deux
+  livrés dans `core/static/` avec leur licence : aucune requête ne sort de l'ERP. `python manage.py icones DOSSIER`
+  reconstruit `icones.css` depuis un dossier de Bootstrap Icons, pour ajouter une icône.
+- **Sans script** — `core/static/kode.js`, sans dépendance, n'apporte que du confort (menu replié, recherche du menu,
+  clic droit sur un onglet, volets en onglets, garde d'une saisie, Ctrl+S). Sans lui, tout reste utilisable : les
+  commandes sont des liens et des formulaires.
+- **Accessibilité** — repères de page, lien « Aller au contenu », un nom pour chaque champ et chaque commande, cerne
+  visible au clavier, menus fermés par Échap, contrastes AA, animations coupées quand le système le demande.
+- **Petits écrans** — sous 900 px le menu devient un tiroir et les barres d'outils passent sur plusieurs lignes ; un
+  tableau trop large défile dans son cadre, la page ne s'élargit jamais.
+- **Impression** — à l'impression d'une liste ou d'une fiche, le cadre et les barres d'outils disparaissent. Les
+  documents imprimés (factures, bulletins, bordereaux…) et la borne de pointage gardent leur aspect d'avant : ils ont
+  leur propre feuille de style, `papier.css`.
+
+![Sur un petit écran](docs/101-petit-ecran.png)
+
+### Essais de navigateur
+
+Ce que fait le script, et ce que seule une page rendue montre (débordement, impression, ordre du clavier), est
+vérifié dans un vrai navigateur par `core/tests_navigateur.py`. Ces essais demandent Playwright, qui n'est pas une
+dépendance de l'ERP ; sans lui ils sont ignorés, et le reste de la suite passe.
+
+```bash
+pip install playwright
+playwright install chromium
+python manage.py test core.tests_navigateur
 ```
 
 ## Organisation du code
@@ -376,6 +496,12 @@ python manage.py test
 - `core/fne.py` — facture normalisée électronique : charges utiles conformes à la procédure de la DGI, appel de la
   plateforme, journal des échanges, cycle de certification ; `core/fne_simulateur.py` — un simulateur de la plateforme
   pour les tests et les essais (commande `simuler_fne`) ; `core/lettres.py` — montants en toutes lettres.
+- Interface : `core/templates/base.html` (le cadre) et `core/templatetags/interface.py` (ses balises) ;
+  `core/onglets.py` (les onglets, tenus dans un témoin signé : ni session, ni table, ni requête SQL) ;
+  `core/grille.py` (tri, recherche par colonne et export d'une liste, toujours à partir de la sélection de
+  l'écran) ; `core/fiche.py` (barre d'état, panneaux de la saisie) ; `core/interface.py` (fermeture des onglets,
+  favoris, filtres enregistrés) ; `core/icones.py` (la feuille des icônes). Feuilles de style et script dans
+  `core/static/` : `kode.css` (l'interface), `papier.css` (documents imprimés et borne), `icones.css`, `kode.js`.
 - `core/fabrique.py` — fabriques de données réservées aux tests.
 
 ### Interface de pointage

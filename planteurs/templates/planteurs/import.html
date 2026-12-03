@@ -11,7 +11,7 @@
 <div class="entete"><h2 style="margin:8px 0">Tickets à vérifier et valider ({{ en_attente|length }})</h2>
 {% if en_attente %}<form method="post">{% csrf_token %}<button class="btn primaire" name="valider_tout" value="1" onclick="return confirm('Valider tous les tickets ? Une commande d\'achat sera générée par ticket et les tickets seront figés.')">Tout valider et générer les commandes</button></form>{% endif %}</div>
 <div class="tableau"><table><thead><tr><th>Ticket</th><th>Date</th><th>Fournisseur</th><th>Lot</th><th>Lieu</th><th class="num">Poids net (kg)</th><th>EUDR</th><th>Statut</th><th>Import</th></tr></thead>
-{% for t in en_attente %}<tr><td>{% lien t %}</td><td>{{ t.date|date:'d/m/Y' }}</td><td>{{ t.tiers }}</td><td>{{ t.lot }}</td><td>{{ t.get_lieu_livraison_display }}</td><td class="num">{{ t.poids_net|num }}</td><td>{% badge_eudr t.eudr %}</td><td>{% valeur t 'statut' %}</td>
+{% for t in en_attente %}<tr><td>{% lien t %}</td><td>{{ t.date|date:'d/m/Y' }}</td><td>{{ t.tiers }}</td><td class="code">{{ t.lot }}</td><td>{{ t.get_lieu_livraison_display }}</td><td class="num">{{ t.poids_net|num }}</td><td>{% badge_eudr t.eudr %}</td><td>{% valeur t 'statut' %}</td>
 <td><form method="post">{% csrf_token %}<button class="btn petit danger" name="supprimer_import" value="{{ t.import_ref }}" onclick="return confirm('Supprimer tous les tickets non validés de l\'import {{ t.import_ref }} ?')">Supprimer l'import {{ t.import_ref }}</button></form></td></tr>
 {% empty %}<tr><td colspan="9" class="vide">Aucun ticket en attente.</td></tr>{% endfor %}</table></div>
 {% endblock %}

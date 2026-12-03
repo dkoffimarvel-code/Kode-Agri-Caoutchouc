@@ -5,7 +5,7 @@
 <div class="tableau"><table><thead><tr><th>Affectation</th><th>Mission</th><th>Conducteur</th><th>Véhicule</th><th>Départ</th><th>Retour</th><th class="num">Parcouru</th><th>Ordre de mission</th><th>Étape</th></tr></thead>
 {% for l in lignes %}{% with a=l.affectation %}<tr><td class="code"><a href="{% url 'detail' 'affectations' a.pk %}">{{ a.numero }}</a></td><td>{{ a.get_type_mission_display }} — {{ a.destination }}</td><td>{{ a.conducteur.nom }}</td><td>{{ a.vehicule.immatriculation }}</td>
 <td>{{ a.depart_reel|date:'d/m/Y H:i' }}</td><td>{{ a.retour_reel|date:'d/m/Y H:i' }}</td><td class="num">{{ a.distance|qte }} {{ a.unite }}</td>
-<td>{% if l.ordre %}{% valeur a 'ordre_mission' True %}{% else %}—{% endif %}</td>
+<td class="code">{% if l.ordre %}{% valeur a 'ordre_mission' True %}{% else %}—{% endif %}</td>
 <td><span class="badge {% if not l.ordre %}attente{% elif l.ordre.statut == 'REFUSE' %}ko{% else %}ok{% endif %}">{{ l.etape }}</span></td></tr>{% endwith %}
 {% empty %}<tr><td colspan="9" class="vide">Aucune tournée terminée sur la période.</td></tr>{% endfor %}</table></div>
 {% endblock %}

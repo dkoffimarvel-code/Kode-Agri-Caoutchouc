@@ -401,3 +401,18 @@ gabarits en fragments, les noms internes des fonctions tant qu'ils restent en fr
 - **Saisie, panneaux relus** (§ 5.4) : relus sur captures, les quatre écrans où un champ se saisit dans le panneau
   voisin de celui où la fiche le montre — demandes de personnel, plans préventifs, clients, détails de budget —
   restent tels quels : chaque champ s'y lit à sa place.
+- **Tableaux relus sur les captures** (§ 5.7, § 7) : un numéro accompagné reste lui aussi d'un seul tenant. Dans une
+  liste ou un volet de fiche, la balise `cellule` enveloppe d'un `span.code` tout numéro écrit dans un texte — ni
+  badge, ni renvoi vers une autre fiche — : « CDA-2026-0006 / RCP-2026-0008 », « Prestation pour l'OT-2026-0011 ». Un
+  numéro porte un chiffre, ou s'écrit sans minuscule (« PREST-GARAGE ») ; un mot composé (« Mercedes-Benz ») se coupe
+  comme avant. Le texte est échappé avant d'être enveloppé. Dans un tableau écrit à la main, c'est le numéro qui
+  porte la classe `code` quand la cellule dit autre chose avec lui (un essai le vérifie sur tous les gabarits de
+  l'interface) ; la référence que le fournisseur donne à sa facture est traitée comme un numéro. Dans une cellule, un
+  bouton garde son libellé sur une ligne. Dans un volet de la fiche, les en-têtes passent à la ligne avant le texte
+  des cellules. Au suivi des prestations externes, l'objet et le prestataire gardent 10 rem, comme un renvoi.
+- **Captures** (§ 7) : les 94 captures sont refaites aux mêmes adresses et sous les mêmes profils, sur une base de
+  démonstration neuve ; neuf s'y ajoutent (94 à 102) pour le cadre, la liste, la fiche, la saisie, les favoris, les
+  filtres et le petit écran. Une capture est une fenêtre de 1 400 px dont la hauteur suit celle de la page — le
+  menu et les barres collées y restent à leur place —, à la densité 2, dans un navigateur réglé en français ; le
+  suivi des prestations externes, qui défile à cette largeur, est pris à 1 600 px. Le `README` reçoit une section
+  « Interface » et montre trois de ces captures ; il n'en montrait aucune.

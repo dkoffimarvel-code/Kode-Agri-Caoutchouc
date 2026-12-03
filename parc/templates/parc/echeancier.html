@@ -2,7 +2,7 @@
 {% block contenu %}
 <div class="entete"><div><h1>Échéancier des documents réglementaires</h1><p class="sous-titre">Documents manquants, échus et à renouveler en premier ; un document obligatoire manquant ou échu rend le véhicule non conforme : il ne part plus en mission.</p></div></div>
 <div class="tableau"><table><thead><tr><th>Véhicule</th><th>Document</th><th>Numéro</th><th>Échéance</th><th>Statut</th><th>Obligatoire</th></tr></thead>
-{% for l in lignes %}<tr><td><a href="{% url 'detail' 'vehicules' l.vehicule.pk %}">{{ l.vehicule }}</a></td><td>{{ l.type.libelle }}</td><td>{{ l.document.numero|default:'—' }}</td><td>{{ l.echeance|date:'d/m/Y'|default:'—' }}</td>
+{% for l in lignes %}<tr><td><a href="{% url 'detail' 'vehicules' l.vehicule.pk %}">{{ l.vehicule }}</a></td><td>{{ l.type.libelle }}</td><td class="code">{{ l.document.numero|default:'—' }}</td><td>{{ l.echeance|date:'d/m/Y'|default:'—' }}</td>
 <td><span class="badge {% if l.statut == 'Valide' %}ok{% elif l.statut == 'À renouveler' %}attente{% else %}ko{% endif %}">{{ l.statut }}</span></td><td>{% if l.type.obligatoire %}Oui{% else %}Non{% endif %}</td></tr>
 {% empty %}<tr><td colspan="6" class="vide">Aucun document à suivre.</td></tr>{% endfor %}</table></div>
 <p class="note">« À renouveler » : dans le délai d'alerte du type de document (30 jours par défaut, paramétrable).</p>
