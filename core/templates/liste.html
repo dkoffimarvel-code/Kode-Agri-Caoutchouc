@@ -1,19 +1,41 @@
 {% extends 'base.html' %}{% load kode %}{% block titre %}{{ r.nom }}{% endblock %}
 {% block contenu %}
-<div class="entete"><div><h1>{{ r.nom }}</h1><p class="sous-titre">{{ page_obj.paginator.count }} élément{{ page_obj.paginator.count|pluralize }}{% for libelle, t in totaux %} · {{ libelle }} : <b>{{ t|num }}</b>{% endfor %}</p></div>
-{% if peut_creer %}<a class="btn primaire" href="{% url 'creer' r.slug %}">Nouveau</a>{% endif %}</div>
-{% if r.recherche or filtres or plage %}<form class="filtres" method="get">
-{% if r.recherche %}<input type="search" name="q" value="{{ q }}" placeholder="Rechercher…">{% endif %}
-{% if plage %}<label class="plage">Du <input type="date" name="du" value="{{ plage.du }}"></label><label class="plage">au <input type="date" name="au" value="{{ plage.au }}"></label>{% endif %}
-{% for f in filtres %}<select name="{{ f.nom }}" onchange="this.form.submit()"><option value="">{{ f.libelle }} : tous</option>
-{% for v, l in f.options %}<option value="{{ v|id }}" {% if f.valeur == v|stringformat:'s' %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>{% endfor %}
-<button class="btn">Filtrer</button></form>{% endif %}
-<div class="tableau"><table><thead><tr>{% for e in entetes %}<th>{{ e }}</th>{% endfor %}</tr></thead><tbody>
+<form id="grille" method="get"></form>
+<div class="barre-outils">
+<h1>{{ r.nom }}</h1>
+{% if peut_creer %}<a class="btn primaire" href="{% url 'creer' r.slug %}"><i class="ic ic-plus" aria-hidden="true"></i>Nouveau</a>{% endif %}
+<button class="btn" form="grille"><i class="ic ic-actualiser" aria-hidden="true"></i>Actualiser</button>
+<div class="recherche-liste">{% if r.recherche %}<input type="search" form="grille" name="q" value="{{ q }}" placeholder="Rechercher…" aria-label="Rechercher dans la liste">{% endif %}
+<details class="deroulant filtres-enregistres" data-distant="{% url 'filtres-menu' r.slug %}">
+<summary class="btn"><i class="ic ic-filtre" aria-hidden="true"></i>Filtres<i class="ic ic-chevron-bas" aria-hidden="true"></i></summary>
+<div class="volet"><div class="distant"></div>
+{% if requete %}<form method="post" action="{% url 'filtre-enregistrer' r.slug %}">{% csrf_token %}<input type="hidden" name="requete" value="{{ requete }}">
+<label for="nom-du-filtre">Nom du filtre</label><input type="text" id="nom-du-filtre" name="nom" maxlength="60" required>
+<label class="case"><input type="checkbox" name="partage"> Partager avec ceux qui voient cet écran</label>
+<button><i class="ic ic-plus" aria-hidden="true"></i>Enregistrer la recherche</button></form>
+{% else %}<p class="note">Filtrez ou triez la liste pour enregistrer cette recherche.</p>{% endif %}
+<a href="{% url 'filtres' r.slug %}">Gérer les filtres</a></div></details></div>
+{% for nom, valeur in caches %}<input type="hidden" form="grille" name="{{ nom }}" value="{{ valeur }}">{% endfor %}
+{% if filtre_actif %}<a class="btn" href="{{ url_sans_filtre }}">Effacer les filtres</a>{% endif %}
+<a class="btn" href="{{ url_export }}"><i class="ic ic-exporter" aria-hidden="true"></i>Exporter</a>
+<div class="position">{% if page_obj.paginator.count %}<span>{{ page_obj.start_index }} – {{ page_obj.end_index }} sur {{ page_obj.paginator.count }}</span>{% endif %}
+{% if page_obj.has_previous %}<a class="btn icone" href="?{% if requete %}{{ requete }}&amp;{% endif %}page={{ page_obj.previous_page_number|id }}" aria-label="Page précédente" title="Page précédente"><i class="ic ic-precedent" aria-hidden="true"></i></a>{% elif page_obj.has_next %}<span class="btn icone inactif" aria-hidden="true"><i class="ic ic-precedent"></i></span>{% endif %}
+{% if page_obj.has_next %}<a class="btn icone" href="?{% if requete %}{{ requete }}&amp;{% endif %}page={{ page_obj.next_page_number|id }}" aria-label="Page suivante" title="Page suivante"><i class="ic ic-suivant" aria-hidden="true"></i></a>{% elif page_obj.has_previous %}<span class="btn icone inactif" aria-hidden="true"><i class="ic ic-suivant"></i></span>{% endif %}
+<span class="bascule"><a class="btn icone{% if vue == 'grille' %} actif{% endif %}" href="{{ bascule.grille }}" aria-label="Vue en grille" title="Vue en grille"{% if vue == 'grille' %} aria-current="true"{% endif %}><i class="ic ic-grille" aria-hidden="true"></i></a><a class="btn icone{% if vue == 'cartes' %} actif{% endif %}" href="{{ bascule.cartes }}" aria-label="Vue en cartes" title="Vue en cartes"{% if vue == 'cartes' %} aria-current="true"{% endif %}><i class="ic ic-cartes" aria-hidden="true"></i></a></span></div>
+</div>
+{% if plage or hors_colonnes or recherches %}<div class="filtres">
+{% if plage %}<label class="plage">Du <input type="date" form="grille" name="du" value="{{ plage.du }}"></label><label class="plage">au <input type="date" form="grille" name="au" value="{{ plage.au }}"></label>{% endif %}
+{% for f in hors_colonnes %}<label class="plage">{{ f.libelle }} <select form="grille" name="{{ f.nom }}"{% if f.invalide %} class="invalide" aria-invalid="true"{% endif %} onchange="this.form.submit()"><option value="">Tous</option>
+{% for v, l in f.options %}<option value="{{ v }}"{% if v == f.valeur %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></label>{% endfor %}
+{% if plage or hors_colonnes %}<button class="btn" form="grille">Filtrer</button>{% endif %}
+{% for x in recherches %}<a class="puce{% if x.invalide %} invalide{% endif %}" href="{{ x.url }}" title="{% if x.invalide %}Valeur incomprise : retirer ce filtre{% else %}Retirer ce filtre{% endif %}">{{ x.libelle }} : {{ x.valeur }}<i class="ic ic-croix" aria-hidden="true"></i></a>{% endfor %}</div>{% endif %}
+{% if vue == 'cartes' %}<div class="cartes">{% for o in page_obj %}<article class="vignette"><header><h2>{% valeur o carte.titre True %}</h2>{% if carte.statut %}{% valeur o carte.statut %}{% endif %}</header>
+<dl>{% for c in carte.details %}<div><dt>{{ c.libelle }}</dt><dd>{% valeur o c.chemin %}</dd></div>{% endfor %}</dl></article>
+{% empty %}<p class="vide">Aucun élément.</p>{% endfor %}</div>
+{% else %}<div class="tableau"><table class="grille" style="--colonnes:{{ colonnes|length }}"><thead><tr>{% for c in colonnes %}<th{% if c.nombre %} class="num"{% endif %}{% if c.tri == 'asc' %} aria-sort="ascending"{% elif c.tri == 'desc' %} aria-sort="descending"{% endif %}>{% if c.url_tri %}<a href="{{ c.url_tri }}">{{ c.libelle }}</a>{% else %}{{ c.libelle }}{% endif %}</th>{% endfor %}</tr>
+<tr class="recherche">{% for c in colonnes %}<td>{% if c.saisie %}{% with s=c.saisie %}{% if s.type == 'choix' %}<select form="grille" name="{{ s.nom }}"{% if s.invalide %} class="invalide" aria-invalid="true"{% endif %} aria-label="Rechercher dans {{ c.libelle }}" onchange="this.form.submit()"><option value="">Tous</option>{% for v, l in s.options %}<option value="{{ v }}"{% if v == s.valeur %} selected{% endif %}>{{ l }}</option>{% endfor %}</select>{% else %}<input type="{% if s.type == 'date' %}date{% else %}search{% endif %}" form="grille" name="{{ s.nom }}" value="{{ s.valeur }}"{% if s.invalide %} class="invalide" aria-invalid="true"{% endif %}{% if s.type == 'nombre' %} title="Exemples : 1500, &gt;1000, &lt;=2000, 1000..2000"{% endif %} aria-label="Rechercher dans {{ c.libelle }}">{% endif %}{% endwith %}{% endif %}</td>{% endfor %}</tr></thead><tbody>
 {% for o in page_obj %}<tr>{% for c in r.colonnes %}{% cellule o c forloop.first %}{% endfor %}</tr>
-{% empty %}<tr><td colspan="{{ entetes|length }}" class="vide">Aucun élément.</td></tr>{% endfor %}
-</tbody></table></div>
-{% if page_obj.paginator.num_pages > 1 %}<div class="pagination">
-{% if page_obj.has_previous %}<a class="btn petit" href="?{{ params }}&page={{ page_obj.previous_page_number }}">← Précédent</a>{% endif %}
-Page {{ page_obj.number }} / {{ page_obj.paginator.num_pages }}
-{% if page_obj.has_next %}<a class="btn petit" href="?{{ params }}&page={{ page_obj.next_page_number }}">Suivant →</a>{% endif %}</div>{% endif %}
+{% empty %}<tr><td colspan="{{ colonnes|length }}" class="vide">Aucun élément.</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}
+<div class="pied"><span>{{ page_obj.paginator.count }} élément{% if page_obj.paginator.count > 1 %}s{% endif %}</span>{% for libelle, t in totaux %}<span>{{ libelle }} : <b>{{ t|num }}</b></span>{% endfor %}</div>
 {% endblock %}

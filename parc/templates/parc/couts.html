@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% load kode %}{% block titre %}Coût de revient des véhicules{% endblock %}
 {% block contenu %}
 <div class="entete"><div><h1>Coût de revient des véhicules</h1><p class="sous-titre">Carburant, entretien et réparations, pneumatiques et consommables, amortissement, assurance et taxes, rapportés aux kilomètres (ou aux heures-moteur) parcourus.</p></div></div>
-<form class="filtres" method="get">Du <input type="date" name="du" value="{{ du|date:'Y-m-d' }}"> au <input type="date" name="au" value="{{ au|date:'Y-m-d' }}"><button class="btn">Afficher</button></form>
+<form class="filtres" method="get">Du <input type="date" name="du" aria-label="Du" value="{{ du|date:'Y-m-d' }}"> au <input type="date" name="au" aria-label="Au" value="{{ au|date:'Y-m-d' }}"><button class="btn">Afficher</button></form>
 <div class="kpis"><div class="kpi"><div class="v">{{ c.total|montant }}</div><div class="l">Coût de la flotte sur la période ({{ devise_societe.symbole }})</div></div></div>
 <h2>Par véhicule</h2>
 <div class="tableau"><table><thead><tr><th>Véhicule</th><th class="num">Carburant</th><th class="num">Entretien</th><th class="num">Consommables</th><th class="num">Amortissement</th><th class="num">Assurance et taxes</th><th class="num">Total</th><th class="num">Parcouru</th><th class="num">Coût par unité</th></tr></thead>

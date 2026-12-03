@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% load kode %}{% block titre %}Traçabilité{% endblock %}
 {% block contenu %}
 <h1>Traçabilité origine (EUDR)</h1><p class="sous-titre">Série → paniers → OF → mélange → lot de fond de tasse → ticket → apporteur → parcelle.</p>
-<form class="filtres" method="get"><input type="search" name="q" value="{{ q }}" placeholder="N° de série du colis ou n° de lot" size="40" autofocus><button class="btn primaire">Rechercher</button></form>
+<form class="filtres" method="get"><input type="search" name="q" aria-label="N° de série du colis ou n° de lot" value="{{ q }}" placeholder="N° de série du colis ou n° de lot" size="40" autofocus><button class="btn primaire">Rechercher</button></form>
 {% if introuvable %}<p class="vide">Aucun colis ni lot ne porte le numéro « {{ q }} ».</p>{% endif %}
 {% if colis %}<div class="carte"><h2>Colis {% lien colis %} {% badge_eudr colis.eudr %}</h2>
 <dl class="fiche"><div><dt>Article</dt><dd>{{ colis.article }} — {{ colis.statut_colis }}</dd></div><div><dt>OF</dt><dd>{% lien colis.of %}</dd></div>

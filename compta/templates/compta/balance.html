@@ -1,9 +1,9 @@
 {% extends 'base.html' %}{% load kode %}{% block titre %}Balance générale{% endblock %}
 {% block contenu %}
 <h1>Balance générale</h1>
-<form class="filtres" method="get"><input type="date" name="debut" value="{{ debut|date:'Y-m-d' }}"><input type="date" name="fin" value="{{ fin|date:'Y-m-d' }}"><button class="btn">Afficher</button></form>
+<form class="filtres" method="get"><input type="date" name="debut" aria-label="Du" value="{{ debut|date:'Y-m-d' }}"><input type="date" name="fin" aria-label="Au" value="{{ fin|date:'Y-m-d' }}"><button class="btn">Afficher</button></form>
 <div class="tableau"><table><thead><tr><th>Compte</th><th>Libellé</th><th class="num">Report</th><th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th></tr></thead>
-{% for l in lignes %}<tr><td><a href="{% url 'grand_livre' l.compte_id %}">{{ l.compte__numero }}</a></td><td>{{ l.compte__libelle }}</td><td class="num">{{ l.report|num }}</td><td class="num">{{ l.d|num }}</td><td class="num">{{ l.c|num }}</td><td class="num"><b>{{ l.solde|num }}</b></td></tr>
+{% for l in lignes %}<tr><td class="code"><a href="{% url 'grand_livre' l.compte_id %}">{{ l.compte__numero }}</a></td><td>{{ l.compte__libelle }}</td><td class="num">{{ l.report|num }}</td><td class="num">{{ l.d|num }}</td><td class="num">{{ l.c|num }}</td><td class="num"><b>{{ l.solde|num }}</b></td></tr>
 {% empty %}<tr><td colspan="6" class="vide">Aucune écriture.</td></tr>{% endfor %}
 <tfoot><tr><td colspan="3">Totaux de la période</td><td class="num">{{ total_debit|num }}</td><td class="num">{{ total_credit|num }}</td><td></td></tr></tfoot></table></div>
 {% endblock %}

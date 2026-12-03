@@ -1,0 +1,18 @@
+{% extends 'base.html' %}{% load kode %}{% block titre %}Mes favoris{% endblock %}
+{% block contenu %}
+<h1>Mes favoris</h1>
+<p class="sous-titre">Les pages où vous revenez souvent, dans l'ordre où le menu « Favoris » les propose. Pour en ajouter une, ouvrez-la, puis choisissez « Ajouter cette page » dans ce menu.</p>
+{% if favoris %}<ol class="favoris">{% for f in favoris %}<li data-favori="{{ f.pk|id }}"><a href="{{ f.url }}">{{ f.titre }}</a>
+<div class="actions">
+<details class="saisie"><summary class="btn">Renommer</summary>
+<form method="post" action="{% url 'favori-modifier' f.pk %}" class="volet">{% csrf_token %}<input type="hidden" name="operation" value="renommer">
+<label for="titre-{{ f.pk|id }}">Titre</label><input type="text" id="titre-{{ f.pk|id }}" name="titre" value="{{ f.titre }}" maxlength="80" required>
+<button class="btn primaire">Confirmer</button></form></details>
+<form method="post" action="{% url 'favori-modifier' f.pk %}">{% csrf_token %}
+<button class="btn icone" name="operation" value="monter" aria-label="Monter" title="Monter"{% if forloop.first %} disabled{% endif %}><i class="ic ic-monter" aria-hidden="true"></i></button>
+<button class="btn icone" name="operation" value="descendre" aria-label="Descendre" title="Descendre"{% if forloop.last %} disabled{% endif %}><i class="ic ic-descendre" aria-hidden="true"></i></button>
+<button class="btn danger" name="operation" value="retirer"><i class="ic ic-corbeille" aria-hidden="true"></i>Retirer</button>
+</form></div></li>
+{% endfor %}</ol>
+{% else %}<p class="vide">Aucun favori pour l'instant.</p>{% endif %}
+{% endblock %}

@@ -4,7 +4,7 @@ from django.urls import path
 
 import core.ecrans, planteurs.ecrans, achats.ecrans, immobilisations.ecrans, production.ecrans, ventes.ecrans  # noqa: F401,E401 — déclare les écrans
 import frais.ecrans, rh.ecrans, compta.ecrans, gestion.ecrans, maintenance.ecrans, parc.ecrans  # noqa: F401,E401
-from core import crud, views as core_views
+from core import crud, interface, views as core_views
 from achats import views as av
 from compta import views as cv
 from frais import views as fv
@@ -109,4 +109,4 @@ urlpatterns = [
     path('ventes/transit/<int:pk>/', vv.ordre_transit, name='ordre_transit'),
     path('ventes/colisage/<int:pk>/', vv.colisage, name='colisage'),
     path('ventes/facture/<int:pk>/', vv.facture_export, name='facture_export'),
-] + crud.urls
+] + interface.urls + crud.urls

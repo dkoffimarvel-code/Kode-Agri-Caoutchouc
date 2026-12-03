@@ -1,17 +1,24 @@
-{% extends 'base.html' %}{% load kode %}{% block titre %}{{ objet }}{% endblock %}
+{% extends 'base.html' %}{% load kode interface %}{% block titre %}{{ objet }}{% endblock %}
 {% block contenu %}
-<div class="entete"><div><p class="note" style="margin:0"><a href="{% url 'liste' r.slug %}">{{ r.nom }}</a></p><h1>{{ objet }}</h1></div>
-<div class="actions">
+<div class="barre-outils">
+<a class="btn" href="{% url_liste r %}"><i class="ic ic-retour" aria-hidden="true"></i>{{ r.nom }}</a>
+{% if peut_creer %}<a class="btn" href="{% url 'creer' r.slug %}"><i class="ic ic-plus" aria-hidden="true"></i>Nouveau</a>{% endif %}
+{% if peut_modifier %}<a class="btn" href="{% url 'modifier' r.slug objet.pk %}"><i class="ic ic-crayon" aria-hidden="true"></i>Modifier</a>{% endif %}
+{% if peut_supprimer %}<form method="post" action="{% url 'supprimer' r.slug objet.pk %}" onsubmit="return confirm('Supprimer définitivement ?')">{% csrf_token %}<button class="btn danger"><i class="ic ic-corbeille" aria-hidden="true"></i>Supprimer</button></form>{% endif %}
+<a class="btn icone" href="{% url 'detail' r.slug objet.pk %}" aria-label="Actualiser" title="Actualiser"><i class="ic ic-actualiser" aria-hidden="true"></i></a>
 {% for libelle, url in liens %}<a class="btn" href="{{ url }}">{{ libelle }}</a>{% endfor %}
-{% if peut_modifier %}<a class="btn" href="{% url 'modifier' r.slug objet.pk %}">Modifier</a>{% endif %}
+</div>
+<div class="titre-fiche"><h1>{{ objet }}</h1>{% barre_etat objet %}</div>
+<div class="fiche-corps{% if actions %} avec-lateral{% endif %}">
+<div class="principal">{% for titre, champs in sections %}{% if champs %}<div class="carte">{% if titre %}<h2>{{ titre }}</h2>{% endif %}
+<dl class="fiche">{% for libelle, c in champs %}<div><dt>{{ libelle }}</dt><dd>{% valeur objet c %}</dd></div>{% endfor %}</dl></div>{% endif %}{% endfor %}</div>
+{% if actions %}<aside class="lateral"><div class="carte"><h2>Actions</h2><div class="actions">
 {% for a in actions %}{% url 'action' r.slug objet.pk a.code as url_action %}{% include '_action.html' with taille='' %}{% endfor %}
-{% if peut_supprimer %}<form method="post" action="{% url 'supprimer' r.slug objet.pk %}" onsubmit="return confirm('Supprimer définitivement ?')">{% csrf_token %}<button class="btn danger">Supprimer</button></form>{% endif %}
-</div></div>
-{% for titre, champs in sections %}{% if champs %}<div class="carte">{% if titre %}<h2>{{ titre }}</h2>{% endif %}
-<dl class="fiche">{% for libelle, c in champs %}<div><dt>{{ libelle }}</dt><dd>{% valeur objet c %}</dd></div>{% endfor %}</dl></div>{% endif %}{% endfor %}
+</div></div></aside>{% endif %}
+</div>
 {% if r.gabarit %}{% include r.gabarit %}{% endif %}
 {% for t in tableaux %}{% if t.objets or t.form %}
-<h2>{{ t.l.titre }}</h2><div class="tableau"><table><thead><tr>{% for e in t.entetes %}<th>{{ e }}</th>{% endfor %}{% if t.pieces is not None %}<th>Justificatifs</th>{% endif %}{% if t.editable or t.l.actions %}<th></th>{% endif %}</tr></thead><tbody>
+<section class="feuillet" data-titre="{{ t.l.titre }}" data-nombre="{{ t.objets|length }}"><h2>{{ t.l.titre }} <span class="nombre">({{ t.objets|length }})</span></h2><div class="tableau"><table><thead><tr>{% for e in t.entetes %}<th>{{ e }}</th>{% endfor %}{% if t.pieces is not None %}<th>Justificatifs</th>{% endif %}{% if t.editable or t.l.actions %}<th></th>{% endif %}</tr></thead><tbody>
 {% for o, actions_ligne in t.objets %}<tr>{% for c in t.l.colonnes %}{% cellule o c forloop.first %}{% endfor %}
 {% if t.pieces is not None %}<td>{% for p in t.pieces|cle:o.pk %}<a href="{% url 'piece_telecharger' p.pk %}">{{ p.libelle }}</a>{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>{% endif %}
 {% if t.editable or t.l.actions %}<td><div class="actions" style="justify-content:flex-end">
@@ -22,18 +29,18 @@
 {% empty %}<tr><td colspan="20" class="vide">Aucune ligne.</td></tr>{% endfor %}</tbody></table>
 {% if t.form %}<details class="ajout" {% if not t.objets %}open{% endif %}><summary>Ajouter une ligne</summary>
 <form method="post"{% if t.form.is_multipart %} enctype="multipart/form-data"{% endif %} action="{% url 'ligne_ajouter' r.slug objet.pk t.l.attr %}" style="margin-top:12px">{% csrf_token %}
-<div class="formulaire">{% for champ in t.form %}<div><label>{{ champ.label }}</label>{{ champ }}</div>{% endfor %}</div>
+<div class="formulaire">{% for champ in t.form %}<div><label for="{{ champ.id_for_label }}">{{ champ.label }}</label>{{ champ }}</div>{% endfor %}</div>
 <button class="btn primaire" style="margin-top:12px">Ajouter</button></form></details>{% endif %}
-</div>{% endif %}{% endfor %}
-{% if r.pieces %}<h2>Pièces jointes</h2><div class="tableau"><table><tbody>
+</div></section>{% endif %}{% endfor %}
+{% if r.pieces %}<section class="feuillet" data-titre="Pièces jointes" data-nombre="{{ pieces|length }}"><h2>Pièces jointes <span class="nombre">({{ pieces|length }})</span></h2><div class="tableau"><table><tbody>
 {% for p in pieces %}<tr><td><a href="{% url 'piece_telecharger' p.pk %}">{{ p.libelle }}</a></td><td>{{ p.get_type_piece_display }}</td><td>{{ p.auteur|default:'—' }}</td><td>{{ p.date|date:'d/m/Y H:i' }}</td></tr>
 {% empty %}<tr><td class="vide">Aucune pièce jointe.</td></tr>{% endfor %}</tbody></table>
 {% if peut_agir %}<details class="ajout"><summary>Joindre un fichier</summary>
 <form method="post" enctype="multipart/form-data" action="{% url 'piece_ajouter' r.slug objet.pk %}" style="margin-top:12px">{% csrf_token %}
-<div class="formulaire"><div><label>Fichier ({{ formats }})</label><input type="file" name="fichier" required></div>
-<div><label>Libellé</label><input name="libelle" maxlength="120"></div>
-<div><label>Type de pièce</label><select name="type_piece">{% for v, l in types_piece %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div></div>
-<button class="btn primaire" style="margin-top:12px">Joindre</button></form></details>{% endif %}</div>{% endif %}
-{% if historique %}<h2>Historique</h2><div class="tableau"><table><tbody>{% for h in historique %}
-<tr><td style="white-space:nowrap">{{ h.date|date:'d/m/Y H:i' }}</td><td>{{ h.utilisateur|default:'—' }}</td><td>{{ h.action }}</td><td>{{ h.detail }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+<div class="formulaire"><div><label for="piece-fichier">Fichier ({{ formats }})</label><input type="file" name="fichier" id="piece-fichier" required></div>
+<div><label for="piece-libelle">Libellé</label><input name="libelle" id="piece-libelle" maxlength="120"></div>
+<div><label for="piece-type">Type de pièce</label><select name="type_piece" id="piece-type">{% for v, l in types_piece %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div></div>
+<button class="btn primaire" style="margin-top:12px">Joindre</button></form></details>{% endif %}</div></section>{% endif %}
+{% if historique %}<section class="feuillet" data-titre="Historique"><h2>Historique</h2>
+<ol class="fil">{% for h in historique %}<li><time datetime="{{ h.date|date:'c' }}">{{ h.date|date:'d/m/Y H:i' }}</time><span class="auteur">{{ h.utilisateur|default:'—' }}</span><b>{{ h.action }}</b>{% if h.detail %}<p>{{ h.detail }}</p>{% endif %}</li>{% endfor %}</ol></section>{% endif %}
 {% endblock %}

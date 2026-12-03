@@ -5,7 +5,7 @@
 {% if l.mouvement %}<td><span class="badge ok">Rapproché{% if l.manuel %} (manuel){% endif %}</span> {{ l.mouvement.reference }} — {{ l.mouvement.libelle }} du {{ l.mouvement.date|date:'d/m/Y' }}</td>
 <td>{% if peut_agir %}<form method="post" action="{% url 'releve_action' l.pk 'annuler' %}">{% csrf_token %}<button class="btn petit">Annuler</button></form>{% endif %}</td>
 {% else %}<td><span class="badge attente">En suspens</span></td><td>{% if peut_agir %}<form method="post" action="{% url 'releve_action' l.pk 'associer' %}" class="actions">{% csrf_token %}
-<select name="mouvement" required><option value="">— mouvement à associer —</option>
+<select name="mouvement" aria-label="Mouvement à associer" required><option value="">— mouvement à associer —</option>
 {% for m in proches %}<option value="{{ m.pk|id }}">★ {{ m.date|date:'d/m' }} · {{ m.reference }} · {{ m.montant|num }}</option>{% endfor %}
 {% for m in libres %}{% if m not in proches %}<option value="{{ m.pk|id }}">{{ m.date|date:'d/m' }} · {{ m.reference }} · {{ m.montant|num }}</option>{% endif %}{% endfor %}</select>
 <button class="btn petit">Associer</button></form>{% endif %}</td>{% endif %}</tr>{% endfor %}</table></div>

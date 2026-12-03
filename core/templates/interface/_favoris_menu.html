@@ -1,0 +1,3 @@
+{% for f in favoris %}<a href="{{ f.url }}">{{ f.titre }}</a>
+{% empty %}<p class="vide">Aucun favori pour l'instant.</p>
+{% endfor %}

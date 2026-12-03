@@ -8,7 +8,7 @@
 <p class="note" style="margin:4px 0 0">{{ a.collaborateur.get_mode_reglement_display }}{% if a.collaborateur.mode_reglement == 'MOBILE' and a.collaborateur.numero_mobile %} · {{ a.collaborateur.numero_mobile }}{% elif a.collaborateur.rib %} · {{ a.collaborateur.banque }} {{ a.collaborateur.rib }}{% endif %}</p></div>
 <div class="actions"><a class="btn primaire" href="{% url 'creer' 'remboursements-frais' %}?collaborateur={{ a.collaborateur.pk|id }}">Préparer le remboursement</a></div></div>
 <div class="tableau"><table class="serre"><thead><tr><th>Note</th><th>Date</th><th>Objet</th><th>Comptabilisée le</th><th>Remboursement</th><th class="num">Montant de la note</th><th class="num">Reste à rembourser</th></tr></thead>
-{% for n in a.notes %}<tr><td><a href="{% url 'detail' 'notes-frais' n.pk %}">{{ n.numero }}</a></td><td>{{ n.date|date:'d/m/Y' }}</td><td>{{ n.objet }}</td><td>{{ n.date_comptable|date:'d/m/Y' }}</td>
-<td>{% with r=n.en_preparation %}{% if r %}<a href="{% url 'detail' 'remboursements-frais' r.pk %}">{{ r.numero }}</a> en préparation{% else %}—{% endif %}{% endwith %}</td><td class="num">{{ n.total|montant }}</td><td class="num">{{ n.reste|montant }}</td></tr>{% endfor %}</table></div></div>
+{% for n in a.notes %}<tr><td class="code"><a href="{% url 'detail' 'notes-frais' n.pk %}">{{ n.numero }}</a></td><td>{{ n.date|date:'d/m/Y' }}</td><td>{{ n.objet }}</td><td>{{ n.date_comptable|date:'d/m/Y' }}</td>
+<td class="code">{% with r=n.en_preparation %}{% if r %}<a href="{% url 'detail' 'remboursements-frais' r.pk %}">{{ r.numero }}</a> en préparation{% else %}—{% endif %}{% endwith %}</td><td class="num">{{ n.total|montant }}</td><td class="num">{{ n.reste|montant }}</td></tr>{% endfor %}</table></div></div>
 {% empty %}<p class="note">Aucune note de frais en attente de remboursement.</p>{% endfor %}
 {% endblock %}

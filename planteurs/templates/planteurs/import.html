@@ -2,7 +2,7 @@
 {% block contenu %}
 <h1>Import des tickets de pesée</h1><p class="sous-titre">Fichier CSV ou Excel exporté par le logiciel du pont-bascule. Seules les pesées de fond de tasse sont reprises ; le lot est celui attribué à la pesée.</p>
 <div class="carte"><form method="post" enctype="multipart/form-data" class="actions" style="align-items:center">{% csrf_token %}
-<input type="file" name="fichier" accept=".csv,.xlsx,.txt" required><button class="btn primaire">Importer</button>
+<input type="file" name="fichier" aria-label="Fichier" accept=".csv,.xlsx,.txt" required><button class="btn primaire">Importer</button>
 <a class="btn" href="{% url 'modele_import' %}">Télécharger le modèle</a></form>
 <details style="margin-top:10px"><summary class="note">Colonnes attendues</summary><p class="note">{{ colonnes|join:' · ' }}</p></details></div>
 {% if bilan %}<div class="carte"><h2>Résultat de l'import {{ bilan.ref }}</h2>
@@ -11,7 +11,7 @@
 <div class="entete"><h2 style="margin:8px 0">Tickets à vérifier et valider ({{ en_attente|length }})</h2>
 {% if en_attente %}<form method="post">{% csrf_token %}<button class="btn primaire" name="valider_tout" value="1" onclick="return confirm('Valider tous les tickets ? Une commande d\'achat sera générée par ticket et les tickets seront figés.')">Tout valider et générer les commandes</button></form>{% endif %}</div>
 <div class="tableau"><table><thead><tr><th>Ticket</th><th>Date</th><th>Fournisseur</th><th>Lot</th><th>Lieu</th><th class="num">Poids net (kg)</th><th>EUDR</th><th>Statut</th><th>Import</th></tr></thead>
-{% for t in en_attente %}<tr><td>{% lien t %}</td><td>{{ t.date|date:'d/m/Y' }}</td><td>{{ t.tiers }}</td><td>{{ t.lot }}</td><td>{{ t.get_lieu_livraison_display }}</td><td class="num">{{ t.poids_net|num }}</td><td>{% badge_eudr t.eudr %}</td><td>{% valeur t 'statut' %}</td>
+{% for t in en_attente %}<tr><td>{% lien t %}</td><td>{{ t.date|date:'d/m/Y' }}</td><td>{{ t.tiers }}</td><td class="code">{{ t.lot }}</td><td>{{ t.get_lieu_livraison_display }}</td><td class="num">{{ t.poids_net|num }}</td><td>{% badge_eudr t.eudr %}</td><td>{% valeur t 'statut' %}</td>
 <td><form method="post">{% csrf_token %}<button class="btn petit danger" name="supprimer_import" value="{{ t.import_ref }}" onclick="return confirm('Supprimer tous les tickets non validés de l\'import {{ t.import_ref }} ?')">Supprimer l'import {{ t.import_ref }}</button></form></td></tr>
 {% empty %}<tr><td colspan="9" class="vide">Aucun ticket en attente.</td></tr>{% endfor %}</table></div>
 {% endblock %}

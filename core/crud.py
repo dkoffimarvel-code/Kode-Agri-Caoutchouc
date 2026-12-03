@@ -13,7 +13,10 @@ from django.db.models import ProtectedError, Q, prefetch_related_objects
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
+from django.utils.http import urlencode
 
+from . import grille, onglets
+from .fiche import panneaux_de_saisie
 from .models import Devise, Historique, PieceJointe, journaliser, param_texte
 
 REGISTRE = {}        # slug -> Ressource
@@ -212,7 +215,15 @@ def contexte_menu(request):
     for groupe, titre, nom_url, roles in PAGES:
         if roles(request.user) if callable(roles) else a_role(request.user, roles):
             menu[groupe].append((titre, reverse(nom_url)))
-    return {'menu': [(g, items) for g, items in menu.items() if items], 'chemin': request.path}
+    menu = [(g, items) for g, items in menu.items() if items]
+    return {'menu': menu, 'chemin': request.path, 'actif': entree_active(menu, request.path)}
+
+
+def entree_active(menu, chemin):
+    """L'adresse de l'entrée du menu à marquer : le plus long préfixe du chemin courant — la fiche et la saisie d'un
+    écran marquent son entrée. L'accueil n'en marque aucune."""
+    return max((url for _groupe, entrees in menu for _titre, url in entrees if url != '/' and chemin.startswith(url)),
+               key=len, default=None)
 
 
 # ---------------------------------------------------------------- Lecture des valeurs
@@ -473,9 +484,11 @@ def _erreurs(request, e):
 
 @login_required
 def liste(request, slug):
+    """La liste d'un écran : recherche globale, filtres déclarés, plage de dates, recherches de colonne, totaux, tri,
+    page. Une valeur incomprise ne filtre pas ; un filtre ou une colonne la signale (`invalide`)."""
     r = _trouver(slug, request)
     qs = r.queryset_liste(request)
-    q = request.GET.get('q', '').strip()
+    q = request.GET.get('q', '').replace('\x00', '').strip()
     if q and r.recherche:
         cond = Q()
         for c in r.recherche:
@@ -484,18 +497,25 @@ def liste(request, slug):
     filtres = []
     for nom in r.filtres:
         champ = champ_du_chemin(r.modele, nom)
-        valeur = request.GET.get(nom, '')
-        if champ.choices:
-            options = list(champ.choices)
-        elif isinstance(champ, models.BooleanField):
-            options = [('1', 'Oui'), ('0', 'Non')]
+        valeur, invalide, cherchees = request.GET.get(nom, '').strip(), False, None
+        if champ.choices or isinstance(champ, models.BooleanField):
+            choix = grille.choix(champ)
+            options, cherchees = [c[:2] for c in choix], {c[0]: c[2] for c in choix}
         else:
             limite = champ.get_limit_choices_to()
             cible = champ.related_model.objects.filter(**limite) if isinstance(limite, dict) else champ.related_model.objects.all()
             options = [(str(o.pk), str(o)) for o in cible[:300]]
         if valeur:
-            qs = qs.filter(**{nom: valeur})
-        filtres.append({'nom': nom, 'libelle': initiale(champ.verbose_name), 'options': options, 'valeur': valeur})
+            try:
+                if '\x00' in valeur:
+                    raise ValueError(valeur)
+                # Un lien se filtre par la clé du document lié : ce qui n'en est pas une n'est pas compris.
+                cherchee = champ.target_field.clean(valeur, None) if cherchees is None else cherchees[valeur]
+                qs = qs.filter(**{nom: cherchee})
+            except (KeyError, ValueError, ValidationError):
+                valeur, invalide = '', True
+        filtres.append({'nom': nom, 'libelle': initiale(champ.verbose_name), 'options': options, 'valeur': valeur,
+                        'invalide': invalide, 'colonne': nom in r.colonnes})
     plage = None
     if r.periode:
         plage = {'du': request.GET.get('du', ''), 'au': request.GET.get('au', '')}
@@ -507,18 +527,33 @@ def liste(request, slug):
                     qs = qs.filter(**{f'{jour}__{operateur}': date.fromisoformat(plage[borne])})
             except ValueError:
                 plage[borne] = ''
-    # Ramené au centime : SQLite additionne en flottants.
-    totaux = [(libelle_colonne(r.modele, c), Decimal(qs.aggregate(t=models.Sum(c))['t'] or 0).quantize(Decimal('0.01')))
-              for c in r.totaux]
+    qs, saisies = grille.rechercher(r, request, qs)
+    selection = qs
+    qs, tri = grille.trier(r, request, qs)
     if not qs.ordered:
         qs = qs.order_by('pk')
+    if request.GET.get('export') == 'csv':
+        return grille.exporter(r, qs)
+    # Ramené au centime : SQLite additionne en flottants.
+    totaux = [(libelle_colonne(r.modele, c),
+               Decimal(selection.aggregate(t=models.Sum(c))['t'] or 0).quantize(Decimal('0.01'))) for c in r.totaux]
     pagination = Paginator(joindre(qs, r.colonnes), 50).get_page(request.GET.get('page'))
-    params = request.GET.copy()
-    params.pop('page', None)
+    colonnes = grille.colonnes(r, request, filtres, tri, saisies)
+    vue = grille.vue(request)
+    filtre_actif = bool((q and r.recherche) or saisies or (plage and (plage['du'] or plage['au']))
+                        or any(f['valeur'] or f['invalide'] for f in filtres))
+    requete = grille.requete(request).urlencode()
+    gardes = urlencode([(nom, valeur) for nom, valeur in (('tri', tri), ('vue', vue)) if valeur not in ('', 'grille')])
     return render(request, 'liste.html', {
-        'r': r, 'page_obj': pagination, 'q': q, 'filtres': filtres, 'params': params.urlencode(), 'plage': plage,
-        'totaux': totaux,
-        'entetes': [libelle_colonne(r.modele, c) for c in r.colonnes],
+        'r': r, 'page_obj': pagination, 'q': q, 'filtres': filtres, 'plage': plage, 'totaux': totaux,
+        # Sans colonnes, tous les filtres déclarés se rangent dans la bande au-dessus des cartes.
+        'hors_colonnes': filtres if vue == 'cartes' else [f for f in filtres if not f['colonne']],
+        'colonnes': colonnes, 'entetes': [c['libelle'] for c in colonnes],
+        'tri': tri, 'vue': vue, 'carte': grille.carte(colonnes) if vue == 'cartes' else None,
+        'caches': grille.caches(tri, vue, saisies), 'bascule': grille.bascule(request),
+        'recherches': grille.recherches(colonnes, saisies, request) if vue == 'cartes' else [],
+        'requete': requete, 'url_export': f'?{requete}&export=csv' if requete else '?export=csv',
+        'filtre_actif': filtre_actif, 'url_sans_filtre': r.url() + (f'?{gardes}' if gardes else ''),
         'peut_creer': r.creation and r.champs and r.peut_agir(request.user)})
 
 
@@ -546,7 +581,8 @@ def _formulaire(request, r, obj=None):
             messages.success(request, 'Enregistré.')
             return redirect(r.url(objet))
     return render(request, 'formulaire.html', {'r': r, 'form': form, 'objet': obj,
-                                               'retour': r.url(obj) if obj else r.url()})
+                                               'panneaux': panneaux_de_saisie(r, form),
+                                               'retour': r.url(obj) if obj else onglets.url_liste(request, r)})
 
 
 @login_required
@@ -603,7 +639,7 @@ def detail(request, slug, pk):
                and (a.visible is None or a.visible(obj)) and r.autorise(a, obj, request.user)]
     ctx = {'r': r, 'objet': obj, 'tableaux': tableaux, 'actions': actions, 'liens': r.liens(obj),
            'sections': [(t, [(libelle_colonne(r.modele, c), c) for c in cs]) for t, cs in sections],
-           'peut_agir': peut,
+           'peut_agir': peut, 'peut_creer': bool(r.creation and r.champs and peut),
            'peut_modifier': peut and r.champs_pour(obj) and r.modifiable(obj) and r.peut_modifier(obj, request.user),
            'peut_supprimer': peut and r.suppression and r.modifiable(obj),
            'historique': Historique.objects.filter(objet_type=obj._meta.verbose_name.capitalize(), objet_id=str(obj.pk))
@@ -714,6 +750,7 @@ def ligne_modifier(request, slug, pk, attr, ligne_pk):
             messages.success(request, 'Ligne modifiée.')
             return redirect(r.url(obj))
     return render(request, 'formulaire.html', {'r': r, 'form': form, 'objet': obj, 'retour': r.url(obj),
+                                               'panneaux': [('', list(form))],
                                                'titre': f'{l.titre} — modifier une ligne'})
 
 

@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% load kode %}{% block titre %}Génération des ordres de paiement{% endblock %}
 {% block contenu %}
 <h1>Génération des ordres de paiement</h1><p class="sous-titre">Regroupe sur un seul ordre les nets à payer de la période pour un mode de règlement (virement multiple, chèques, caisse, mobile money).</p>
-<form method="post" class="carte">{% csrf_token %}<div class="formulaire">{% for c in form %}<div><label>{{ c.label }}</label>{{ c }}{{ c.errors }}</div>{% endfor %}</div>
+<form method="post" class="carte">{% csrf_token %}<div class="formulaire">{% for c in form %}<div><label for="{{ c.id_for_label }}">{{ c.label }}</label>{{ c }}{{ c.errors }}</div>{% endfor %}</div>
 <button class="btn primaire" style="margin-top:14px">Générer l'ordre</button></form>
 <div class="kpis">{% for mode, total in par_mode %}<div class="kpi"><div class="v">{{ total|num }}</div><div class="l">À payer — {{ mode }}</div></div>{% endfor %}</div>
 <h2>Décomptes à payer</h2><div class="tableau"><table><thead><tr><th>Décompte</th><th>Comptabilisé le</th><th>Fournisseur</th><th>Mode</th><th class="num">Net à payer</th></tr></thead>

@@ -3,12 +3,12 @@
 <div class="entete"><div><h1>Registre des absences</h1><p class="sous-titre">Congés, permissions et absences approuvés sur la période, avec leur motif, leur durée et leur justificatif.</p></div>
 <div class="actions"><a class="btn" href="{% url 'liste' 'demandes-absence' %}">Toutes les demandes</a></div></div>
 <form class="filtres" method="get"><label class="plage">Du <input type="date" name="du" value="{{ du|date:'Y-m-d' }}"></label><label class="plage">au <input type="date" name="au" value="{{ au|date:'Y-m-d' }}"></label>
-<select name="famille"><option value="">Congés, permissions et absences</option>{% for v, l in familles %}<option value="{{ v }}" {% if famille == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select><button class="btn">Afficher</button></form>
+<select name="famille" aria-label="Famille"><option value="">Congés, permissions et absences</option>{% for v, l in familles %}<option value="{{ v }}" {% if famille == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select><button class="btn">Afficher</button></form>
 <div class="tableau"><table><thead><tr><th>Employé</th><th>Type</th><th>Motif</th><th>Du</th><th>Au</th><th class="num">Jours sur la période</th><th>Salaire maintenu</th><th>Justificatif</th><th>Demande</th></tr></thead>
 {% for l in lignes %}<tr><td>{{ l.demande.salarie.nom }}</td><td>{{ l.demande.type_absence }}</td><td>{{ l.demande.motif|default:'—' }}</td><td>{{ l.demande.date_debut|date:'d/m/Y' }}</td><td>{{ l.demande.date_fin|date:'d/m/Y' }}</td>
 <td class="num">{{ l.jours }}</td><td>{% for taux, n in l.maintien.items %}{{ n }} j à {{ taux }} %{% if not forloop.last %} · {% endif %}{% empty %}—{% endfor %}</td>
 <td>{% if l.justificatif %}<span class="badge ok">Joint</span>{% elif l.demande.type_absence.justificatif %}<span class="badge ko">Manquant</span>{% else %}Non exigé{% endif %}</td>
-<td><a href="{% url 'detail' 'demandes-absence' l.demande.pk %}">{{ l.demande.numero }}</a></td></tr>
+<td class="code"><a href="{% url 'detail' 'demandes-absence' l.demande.pk %}">{{ l.demande.numero }}</a></td></tr>
 {% empty %}<tr><td colspan="9" class="vide">Aucune absence approuvée sur cette période.</td></tr>{% endfor %}
 {% if lignes %}<tfoot><tr><td colspan="5">Total</td><td class="num">{{ total }}</td><td colspan="3"></td></tr></tfoot>{% endif %}</table></div>
 {% endblock %}

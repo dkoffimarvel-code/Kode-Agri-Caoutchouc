@@ -1,11 +1,11 @@
 {% extends 'base.html' %}{% load kode %}{% block titre %}Soldes de congés{% endblock %}
 {% block contenu %}
 <div class="entete"><div><h1>Soldes de congés</h1><p class="sous-titre">Jours acquis, pris et restants par employé et par type de congé ; les demandes en attente sont comptées à part.</p></div>
-<div class="actions">{% if rh %}<form method="post" class="filtres" style="margin:0">{% csrf_token %}<input type="month" name="mois" value="{{ mois|date:'Y-m' }}" required><button class="btn primaire">Créditer l'acquisition du mois</button></form>{% endif %}
+<div class="actions">{% if rh %}<form method="post" class="filtres" style="margin:0">{% csrf_token %}<input type="month" name="mois" aria-label="Mois" value="{{ mois|date:'Y-m' }}" required><button class="btn primaire">Créditer l'acquisition du mois</button></form>{% endif %}
 <a class="btn" href="{% url 'liste' 'demandes-absence' %}">Congés et absences</a></div></div>
 <div class="tableau"><table><thead><tr><th rowspan="2">Employé</th>{% for t in types %}<th colspan="4" style="text-align:center;border-left:1px solid var(--trait)">{{ t }}</th>{% endfor %}</tr>
 <tr>{% for t in types %}<th class="num" style="border-left:1px solid var(--trait)">Acquis</th><th class="num">Pris</th><th class="num">Solde</th><th class="num">En attente</th>{% endfor %}</tr></thead>
-{% for l in lignes %}<tr><td>{% lien l.salarie %}</td>{% for x in l.soldes %}<td class="num" style="border-left:1px solid #efeadd">{{ x.acquis|jours }}</td><td class="num">{{ x.pris|jours }}</td><td class="num"><strong>{{ x.solde|jours }}</strong></td><td class="num">{% if x.en_attente %}{{ x.en_attente|jours }}{% else %}—{% endif %}</td>{% endfor %}</tr>
+{% for l in lignes %}<tr><td>{% lien l.salarie %}</td>{% for x in l.soldes %}<td class="num" style="border-left:1px solid var(--trait)">{{ x.acquis|jours }}</td><td class="num">{{ x.pris|jours }}</td><td class="num"><strong>{{ x.solde|jours }}</strong></td><td class="num">{% if x.en_attente %}{{ x.en_attente|jours }}{% else %}—{% endif %}</td>{% endfor %}</tr>
 {% empty %}<tr><td colspan="9" class="vide">Aucun salarié à afficher.</td></tr>{% endfor %}</table></div>
 <p class="note">L'acquisition se crédite une fois le mois écoulé, au prorata du travail effectif ; les jours supplémentaires d'ancienneté et de famille s'ajoutent le mois anniversaire de l'embauche. Un solde de reprise ou un ajustement se saisit depuis la fiche de l'employé.</p>
 {% endblock %}

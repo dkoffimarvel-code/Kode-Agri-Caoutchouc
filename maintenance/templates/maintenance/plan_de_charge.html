@@ -10,7 +10,7 @@
 {% empty %}<tr><td colspan="8" class="vide">Aucune intervention datée sur la période.</td></tr>{% endfor %}</table></div>
 <h2>Ordres de travail ouverts</h2>
 <div class="tableau"><table><thead><tr><th>OT</th><th>Équipement</th><th>Type</th><th>Priorité</th><th>Technicien</th><th>Date prévue</th><th class="num">Durée (h)</th><th>Statut</th></tr></thead>
-{% for ot in p.ordres %}<tr><td><a href="{% url 'detail' 'ordres-travail' ot.pk %}">{{ ot.numero }}</a></td><td>{{ ot.equipement.designation }}</td><td>{{ ot.type }}</td><td>{{ ot.get_priorite_display }}</td><td>{{ ot.technicien|default:'—' }}</td><td>{{ ot.date_prevue|date:'d/m/Y'|default:'—' }}</td><td class="num">{{ ot.duree_estimee|jours }}</td>
+{% for ot in p.ordres %}<tr><td class="code"><a href="{% url 'detail' 'ordres-travail' ot.pk %}">{{ ot.numero }}</a></td><td>{{ ot.equipement.designation }}</td><td>{{ ot.type }}</td><td>{{ ot.get_priorite_display }}</td><td>{{ ot.technicien|default:'—' }}</td><td>{{ ot.date_prevue|date:'d/m/Y'|default:'—' }}</td><td class="num">{{ ot.duree_estimee|jours }}</td>
 <td>{% valeur ot 'statut' %}</td></tr>
 {% empty %}<tr><td colspan="8" class="vide">Aucun ordre de travail ouvert.</td></tr>{% endfor %}</table></div>
 <div class="deux" style="margin-top:24px">
@@ -19,13 +19,13 @@
 {% empty %}<tr><td colspan="4" class="vide">Aucune échéance à date sur les six semaines.</td></tr>{% endfor %}</table>
 <p class="note">Les plans sur compteur se déclenchent au relevé qui franchit leur seuil.</p></div>
 <div class="carte"><h2>Arrêts négociés avec la production</h2><table><thead><tr><th>Équipement</th><th>Du</th><th>Au</th><th>OT</th></tr></thead>
-{% for ot in p.arrets %}<tr><td>{{ ot.equipement.designation }}</td><td>{{ ot.arret_prevu_debut|date:'d/m/Y H:i' }}</td><td>{{ ot.arret_prevu_fin|date:'d/m/Y H:i'|default:'—' }}</td><td><a href="{% url 'detail' 'ordres-travail' ot.pk %}">{{ ot.numero }}</a></td></tr>
+{% for ot in p.arrets %}<tr><td>{{ ot.equipement.designation }}</td><td>{{ ot.arret_prevu_debut|date:'d/m/Y H:i' }}</td><td>{{ ot.arret_prevu_fin|date:'d/m/Y H:i'|default:'—' }}</td><td class="code"><a href="{% url 'detail' 'ordres-travail' ot.pk %}">{{ ot.numero }}</a></td></tr>
 {% empty %}<tr><td colspan="4" class="vide">Aucun arrêt négocié sur la période.</td></tr>{% endfor %}</table></div>
 </div>
 <h2>Disponibilité des postes de charge</h2>
 <div class="tableau"><table><thead><tr><th>Site</th><th>Poste de charge</th><th>Équipement</th><th>État</th><th>Arrêts prévus</th></tr></thead>
-{% for l in postes %}<tr><td>{{ l.poste.centre.usine.code }}</td><td>{{ l.poste }}</td><td><a href="{% url 'detail' 'equipements' l.equipement.pk %}">{{ l.equipement.designation }}</a></td>
+{% for l in postes %}<tr><td class="code">{{ l.poste.centre.usine.code }}</td><td>{{ l.poste }}</td><td><a href="{% url 'detail' 'equipements' l.equipement.pk %}">{{ l.equipement.designation }}</a></td>
 <td><span class="badge {% if l.etat == 'En service' %}ok{% else %}ko{% endif %}">{{ l.etat }}</span></td>
-<td>{% for ot in l.arrets %}{{ ot.arret_prevu_debut|date:'d/m H:i' }} → {{ ot.arret_prevu_fin|date:'d/m H:i'|default:'?' }} ({{ ot.numero }}){% if not forloop.last %} ; {% endif %}{% empty %}—{% endfor %}</td></tr>
+<td>{% for ot in l.arrets %}{{ ot.arret_prevu_debut|date:'d/m H:i' }} → {{ ot.arret_prevu_fin|date:'d/m H:i'|default:'?' }} (<span class="code">{{ ot.numero }}</span>){% if not forloop.last %} ; {% endif %}{% empty %}—{% endfor %}</td></tr>
 {% empty %}<tr><td colspan="5" class="vide">Aucun équipement n'est rattaché à un poste de charge.</td></tr>{% endfor %}</table></div>
 {% endblock %}

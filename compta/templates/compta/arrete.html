@@ -3,12 +3,12 @@
 <h1>Arrêté mensuel</h1><p class="sous-titre">Routines de fin de période : abonnements, charges à répartir, régularisations, provisions, puis verrouillage.</p>
 <div class="deux">
 <form method="post" class="carte">{% csrf_token %}<h2>1. Abonnements et charges à répartir</h2><p class="note">Comptabilise la quote-part du mois de chaque plan en cours (une seule fois par mois).</p>
-<label>Mois</label><br><input type="month" name="mois" value="{{ mois }}" required> <button class="btn primaire" name="generer" value="1">Générer</button>
+<label for="arrete-mois">Mois</label><br><input type="month" name="mois" id="arrete-mois" value="{{ mois }}" required> <button class="btn primaire" name="generer" value="1">Générer</button>
 <p><a href="/e/abonnements/">Voir les abonnements et charges à répartir</a></p></form>
 <div class="carte"><h2>2. Régularisations et provisions</h2>
 <p><a href="/e/regularisations/">Charges et produits constatés d'avance, charges à payer, produits à recevoir</a> — extournés automatiquement à l'ouverture suivante.</p>
 <p><a href="/e/provisions/">Provisions pour risques, dépréciation des stocks et des créances</a> — à réexaminer à chaque clôture.</p>
 <p><a href="{% url 'balance_agee' %}">Balance âgée clients</a> · <a href="{% url 'receptions_a_facturer' %}">Biens reçus non facturés</a></p></div>
 <form method="post" class="carte">{% csrf_token %}<h2>3. Verrouillage de la période</h2><p class="note">Plus aucune écriture ne pourra être datée jusqu'à cette date incluse. Vide : lever le verrou.</p>
-<label>Verrouiller jusqu'au</label><br><input type="date" name="verrou" value="{{ verrou }}"> <button class="btn" name="verrouiller" value="1" onclick="return confirm('Modifier le verrou de période ?')">Appliquer</button></form>
+<label for="arrete-verrou">Verrouiller jusqu'au</label><br><input type="date" name="verrou" id="arrete-verrou" value="{{ verrou }}"> <button class="btn" name="verrouiller" value="1" onclick="return confirm('Modifier le verrou de période ?')">Appliquer</button></form>
 </div>{% endblock %}

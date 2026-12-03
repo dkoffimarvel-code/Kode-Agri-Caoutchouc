@@ -1,0 +1,1 @@
+{% for f in filtres %}<a href="{{ f.adresse }}">{{ f.nom }}{% if not f.sien %}<small>partagé par {{ f.auteur }}</small>{% endif %}</a>{% empty %}<p class="vide">Aucun filtre enregistré pour cet écran.</p>{% endfor %}

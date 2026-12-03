@@ -1,10 +1,15 @@
-{% extends 'base.html' %}{% block titre %}{{ r.nom }}{% endblock %}
+{% extends 'base.html' %}{% load interface %}{% block titre %}{{ r.nom }}{% endblock %}
 {% block contenu %}
-<h1>{% if titre %}{{ titre }}{% elif objet %}Modifier — {{ objet }}{% else %}{{ r.nom }} — nouveau{% endif %}</h1>
-<form method="post" class="carte" style="margin-top:16px"{% if form.is_multipart %} enctype="multipart/form-data"{% endif %}>{% csrf_token %}
-{% if form.non_field_errors %}<ul class="errorlist">{% for e in form.non_field_errors %}<li>{{ e }}</li>{% endfor %}</ul><br>{% endif %}
-<div class="formulaire">{% for champ in form %}<div>
+<form method="post" class="fiche-saisie"{% if form.is_multipart %} enctype="multipart/form-data"{% endif %}>{% csrf_token %}
+<div class="titre-fiche"><h1>{% if titre %}{{ titre }}{% elif objet %}Modifier — {{ objet }}{% else %}{{ r.nom }} — nouveau{% endif %}</h1>{% if objet %}{% barre_etat objet %}{% endif %}</div>
+{% if form.non_field_errors %}<ul class="errorlist generales">{% for e in form.non_field_errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+{% for intitule, champs in panneaux %}<div class="carte">{% if intitule %}<h2>{{ intitule }}</h2>{% endif %}
+<div class="formulaire">{% for champ in champs %}<div class="champ">
 <label for="{{ champ.id_for_label }}">{{ champ.label }}{% if champ.field.required %} *{% endif %}</label>{{ champ }}
-{% if champ.help_text %}<div class="aide">{{ champ.help_text }}</div>{% endif %}{{ champ.errors }}</div>{% endfor %}</div>
-<div class="actions" style="margin-top:20px"><button class="btn primaire">Enregistrer</button><a class="btn" href="{{ retour }}">Annuler</a></div>
+{% if champ.help_text %}<div class="aide">{{ champ.help_text }}</div>{% endif %}{{ champ.errors }}</div>{% endfor %}</div></div>{% endfor %}
+{# La barre s'écrit après les champs, pour la tabulation ; la feuille de style la remonte sous les onglets #}
+<div class="barre-outils">
+<button class="btn primaire"><i class="ic ic-valider" aria-hidden="true"></i>Enregistrer</button>
+<a class="btn" href="{{ retour }}"><i class="ic ic-retour" aria-hidden="true"></i>Annuler</a>
+</div>
 </form>{% endblock %}
