@@ -2261,3 +2261,24 @@ class Favori(models.Model):
 
     def __str__(self):
         return self.titre
+
+
+class FiltreEnregistre(models.Model):
+    """La recherche d'une liste, retenue sous un nom : l'écran et les paramètres de sa liste. Partagé, le filtre est
+    proposé à tous ceux qui voient l'écran ; seul son auteur le retire."""
+    utilisateur = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                                    related_name='filtres_enregistres', verbose_name='Utilisateur')
+    ecran = models.CharField('Écran', max_length=60, db_index=True)
+    nom = models.CharField('Nom', max_length=60)
+    requete = models.CharField('Recherche', max_length=500)
+    partage = models.BooleanField('Partagé', default=False)
+
+    class Meta:
+        verbose_name = 'Filtre enregistré'
+        verbose_name_plural = 'Filtres enregistrés'
+        ordering = ['nom', 'id']
+        constraints = [models.UniqueConstraint(fields=['utilisateur', 'ecran', 'nom'],
+                                               name='filtre_unique_par_utilisateur_et_ecran')]
+
+    def __str__(self):
+        return self.nom

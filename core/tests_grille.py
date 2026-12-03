@@ -26,6 +26,7 @@ from core.models import Historique, Souche, Tiers
 from parc.models import Plein
 
 INVALIDE = 'class="invalide" aria-invalid="true"'
+SAISIE = r'<(?:input|select|button)\b[^>]*>'
 
 
 def colonne(page, chemin):
@@ -549,7 +550,11 @@ class Barre(Demo):
     def test_chaque_saisie_se_rattache_au_formulaire_de_la_grille(self):
         contenu = self.client.get('/e/pleins/?q=a&tri=date').content.decode()
         barre_et_grille = contenu.split('<form id="grille"')[1].split('<div class="pied">')[0]
-        saisies = re.findall(r'<(?:input|select|button)\b[^>]*>', barre_et_grille)
+        # le menu « Filtres » porte son propre formulaire, « Enregistrer la recherche » : on le met à part
+        avant, menu = barre_et_grille.split('<details class="deroulant filtres-enregistres"')
+        menu, apres = menu.split('</details>', 1)
+        barre_et_grille = avant + apres
+        saisies = re.findall(SAISIE, barre_et_grille)
         self.assertEqual(len(saisies), 14, saisies)       # recherche, tri, plage (2), 8 colonnes, Actualiser, Filtrer
         for saisie in saisies:
             self.assertIn(' form="grille"', saisie)
@@ -559,6 +564,20 @@ class Barre(Demo):
             self.assertEqual(barre_et_grille.count(f'name="{nom}"'), 1, nom)
         self.assertIn('<button class="btn" form="grille">', barre_et_grille)
         self.assertNotIn('<form', barre_et_grille)
+
+    def test_les_saisies_du_menu_des_filtres_n_appartiennent_qu_a_son_formulaire(self):
+        contenu = self.client.get('/e/pleins/?q=a&tri=date').content.decode()
+        menu = contenu.split('<details class="deroulant filtres-enregistres"')[1].split('</details>')[0]
+        self.assertEqual(menu.count('<form'), 1)
+        avant, formulaire = menu.split('<form method="post" action="/interface/filtres/pleins/enregistrer/">')
+        formulaire, apres = formulaire.split('</form>')
+        self.assertEqual(re.findall(SAISIE, avant + apres), [])
+        saisies = re.findall(SAISIE, formulaire)
+        self.assertEqual([re.search(r' name="(\w+)"', saisie).group(1) for saisie in saisies if ' name=' in saisie],
+                         ['csrfmiddlewaretoken', 'requete', 'nom', 'partage'])
+        self.assertEqual([saisie for saisie in saisies if ' name=' not in saisie], ['<button>'])
+        for saisie in saisies:
+            self.assertNotIn(' form=', saisie)
 
     def test_les_entetes_restent_des_libelles(self):
         page = self.client.get('/e/souches/')

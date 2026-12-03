@@ -5,7 +5,16 @@
 <h1>{{ r.nom }}</h1>
 {% if peut_creer %}<a class="btn primaire" href="{% url 'creer' r.slug %}"><i class="ic ic-plus" aria-hidden="true"></i>Nouveau</a>{% endif %}
 <button class="btn" form="grille"><i class="ic ic-actualiser" aria-hidden="true"></i>Actualiser</button>
-{% if r.recherche %}<input type="search" form="grille" name="q" value="{{ q }}" placeholder="Rechercher…" aria-label="Rechercher dans la liste">{% endif %}
+<div class="recherche-liste">{% if r.recherche %}<input type="search" form="grille" name="q" value="{{ q }}" placeholder="Rechercher…" aria-label="Rechercher dans la liste">{% endif %}
+<details class="deroulant filtres-enregistres" data-distant="{% url 'filtres-menu' r.slug %}">
+<summary class="btn"><i class="ic ic-filtre" aria-hidden="true"></i>Filtres<i class="ic ic-chevron-bas" aria-hidden="true"></i></summary>
+<div class="volet"><div class="distant"></div>
+{% if requete %}<form method="post" action="{% url 'filtre-enregistrer' r.slug %}">{% csrf_token %}<input type="hidden" name="requete" value="{{ requete }}">
+<label for="nom-du-filtre">Nom du filtre</label><input type="text" id="nom-du-filtre" name="nom" maxlength="60" required>
+<label class="case"><input type="checkbox" name="partage"> Partager avec ceux qui voient cet écran</label>
+<button><i class="ic ic-plus" aria-hidden="true"></i>Enregistrer la recherche</button></form>
+{% else %}<p class="note">Filtrez ou triez la liste pour enregistrer cette recherche.</p>{% endif %}
+<a href="{% url 'filtres' r.slug %}">Gérer les filtres</a></div></details></div>
 {% for nom, valeur in caches %}<input type="hidden" form="grille" name="{{ nom }}" value="{{ valeur }}">{% endfor %}
 {% if filtre_actif %}<a class="btn" href="{{ url_sans_filtre }}">Effacer les filtres</a>{% endif %}
 <a class="btn" href="{{ url_export }}"><i class="ic ic-exporter" aria-hidden="true"></i>Exporter</a>

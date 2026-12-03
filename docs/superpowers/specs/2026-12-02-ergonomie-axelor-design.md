@@ -341,3 +341,15 @@ gabarits en fragments, les noms internes des fonctions tant qu'ils restent en fr
   confirmation. Le fragment du menu n'est jamais mis en cache. Sans script, le menu mène à « Mes favoris ».
   Sous 560 px, la barre du haut ne garde de « Favoris » que l'étoile, abrège le nom du compte et ouvre ses menus
   sur la largeur de l'écran.
+- **Filtres enregistrés** (§ 5.5) : le menu « Filtres » se tient à côté de la recherche de la liste et son volet
+  s'ouvre sous elle. Il porte, dans l'ordre, les filtres de l'écran par nom — les siens et ceux qu'on partage,
+  ceux d'un autre avec le nom de leur auteur —, chargés à l'ouverture ; puis « Enregistrer la recherche » (un nom,
+  et « Partager avec ceux qui voient cet écran ») ; puis « Gérer les filtres ». On n'enregistre qu'une liste
+  filtrée ou triée : sans recherche, le menu le dit à la place de la saisie. La recherche retenue est celle
+  qu'affiche la liste, sans la page ni l'export, recodée, 500 caractères au plus ; au-delà elle est refusée avec
+  son propre message et l'on revient à la liste telle qu'elle était. Le nom est nettoyé de ses caractères
+  invisibles et coupé à 60 caractères ; vide, il est refusé. Le même nom, pour le même écran, remplace le filtre.
+  La page « Filtres — <écran> » liste ces filtres et permet de retirer les siens, sans confirmation. La page, le
+  fragment et l'enregistrement exigent de voir l'écran (403), un écran inconnu répond 404 ; le fragment n'est
+  jamais mis en cache. Sans script, le menu mène à cette page. Sous 560 px, le volet prend la largeur de la barre
+  d'outils.

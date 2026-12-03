@@ -1,16 +1,23 @@
-"""Les favoris, à la manière d'Axelor : chacun retient les pages où il revient souvent.
+"""Les favoris et les filtres enregistrés, à la manière d'Axelor.
 
-Un favori est une adresse de cet ERP et le titre qu'on lui donne ; il n'appartient qu'à son auteur. Le menu de la barre
-du haut ne lit la base qu'à son ouverture : les pages ne paient rien pour lui.
+Un favori est une adresse de cet ERP et le titre qu'on lui donne ; il n'appartient qu'à son auteur. Un filtre
+enregistré est la recherche d'une liste, sous un nom ; partagé, il est proposé à tous ceux qui voient l'écran, et
+l'appliquer n'ouvre que la liste : chacun n'y voit que ses droits. Les deux menus ne lisent la base qu'à leur
+ouverture : les pages ne paient rien pour eux.
 """
+import re
+
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.db import IntegrityError, connection, transaction
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils.html import escape
 
-from core.models import Favori, Souche
+from core.crud import REGISTRE
+from core.interface import requete_de_filtre
+from core.models import Favori, FiltreEnregistre, Souche
 from core.onglets import TEMOIN
 
 MENU = '<details class="deroulant favoris" data-distant="/interface/favoris/menu/">'
@@ -266,3 +273,261 @@ class Favoris(Base):
             self.assertEqual(page.status_code, 302)
             self.assertTrue(page['Location'].startswith('/connexion/'), page['Location'])
         self.assertEqual(self.titres(), ['Souches'])
+
+
+MENU_FILTRES = '<details class="deroulant filtres-enregistres" data-distant="/interface/filtres/souches/menu/">'
+ENREGISTRE = '<li class="success">Filtre « Factures » enregistré.</li>'
+REMPLACE = '<li class="success">Filtre « Factures » remplacé par cette recherche.</li>'
+SANS_NOM = '<li class="error">Donnez un nom à cette recherche.</li>'
+RECHERCHE_LONGUE = ('<li class="error">Cette recherche est trop longue pour être enregistrée. Réduisez-la, puis '
+                    'enregistrez-la.</li>')
+RIEN = '<li class="error">Rien à enregistrer : filtrez ou triez la liste, puis enregistrez la recherche.</li>'
+
+
+class RequeteDeFiltre(SimpleTestCase):
+    """Ce qu'un filtre retient d'une recherche : ses paramètres remplis, sans la page ni l'export."""
+
+    def test_la_page_et_l_export_ne_sont_pas_retenus(self):
+        self.assertEqual(requete_de_filtre('q=fac&tri=code&page=3&export=csv'), 'q=fac&tri=code')
+
+    def test_les_parametres_vides_ne_sont_pas_retenus(self):
+        self.assertEqual(requete_de_filtre('q=&tri=code&statut=&r_code=+'), 'tri=code')
+        self.assertEqual(requete_de_filtre(''), '')
+        self.assertEqual(requete_de_filtre('page=2'), '')
+
+    def test_la_requete_est_recodee(self):
+        self.assertEqual(requete_de_filtre('q=café au lait'), 'q=caf%C3%A9+au+lait')
+        self.assertEqual(requete_de_filtre('q=a%00b'), 'q=a%00b')           # jamais de caractère invisible en base
+        self.assertEqual(requete_de_filtre('statut=a&statut=b'), 'statut=a&statut=b')
+        self.assertEqual(requete_de_filtre('x=1#/../../admin/'), 'x=1%23%2F..%2F..%2Fadmin%2F')
+        self.assertEqual(requete_de_filtre('https://ailleurs.example/?q=1'), 'https%3A%2F%2Failleurs.example%2F%3Fq=1')
+
+
+class FiltresEnregistres(Base):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.sans_profil = User.objects.create_user('sans-profil', password='x')
+        cls.ferme = next(slug for slug, r in REGISTRE.items() if not r.peut_voir(cls.sans_profil))
+
+    def enregistrer(self, requete, nom='Factures', ecran='souches', partage=False, **options):
+        """Enregistre la recherche et suit le retour à la liste, qui affiche le message et le fait ainsi disparaître."""
+        donnees = {'nom': nom, 'requete': requete}
+        if partage:
+            donnees['partage'] = 'on'
+        options.setdefault('follow', True)
+        return self.client.post(reverse('filtre-enregistrer', args=[ecran]), donnees, **options)
+
+    def filtres(self, utilisateur=None):
+        siens = FiltreEnregistre.objects.filter(utilisateur=utilisateur or self.chef)
+        return [(f.ecran, f.nom, f.requete, f.partage) for f in siens]
+
+    def test_enregistrer_la_recherche_courante(self):
+        page = self.enregistrer('q=fac&tri=code&page=3&export=csv', follow=True)
+        self.assertEqual(self.filtres(), [('souches', 'Factures', 'q=fac&tri=code', False)])
+        self.assertEqual(page.redirect_chain, [('/e/souches/?q=fac&tri=code', 302)])
+        self.assertContains(page, ENREGISTRE)
+
+    def test_le_meme_nom_remplace_le_filtre(self):
+        self.enregistrer('q=fac')
+        page = self.enregistrer('q=avoir&tri=-code', partage=True, follow=True)
+        self.assertEqual(self.filtres(), [('souches', 'Factures', 'q=avoir&tri=-code', True)])
+        self.assertContains(page, REMPLACE)
+        self.enregistrer('q=avoir&tri=-code')                      # réenregistré sans le partage : il redevient privé
+        self.assertEqual(self.filtres(), [('souches', 'Factures', 'q=avoir&tri=-code', False)])
+        self.enregistrer('q=x', ecran='centres-cout')              # le même nom, sur un autre écran : un autre filtre
+        self.client.force_login(self.autre)
+        self.assertContains(self.enregistrer('q=y', follow=True), ENREGISTRE)   # et pour un autre : le sien
+        self.assertEqual(self.filtres(self.autre), [('souches', 'Factures', 'q=y', False)])
+        self.assertEqual(self.filtres(), [('souches', 'Factures', 'q=avoir&tri=-code', False),
+                                          ('centres-cout', 'Factures', 'q=x', False)])
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            FiltreEnregistre.objects.create(utilisateur=self.autre, ecran='souches', nom='Factures', requete='q=z')
+
+    def test_un_nom_vide_ou_une_requete_trop_longue_sont_refuses(self):
+        for nom in ('', '   ', '\x00\n\t'):
+            page = self.enregistrer('q=fac&page=2', nom=nom, follow=True)
+            self.assertContains(page, SANS_NOM)
+            self.assertEqual(page.redirect_chain, [('/e/souches/?q=fac', 302)], repr(nom))   # la recherche est gardée
+        longue = 'q=' + 'x' * 499                                           # 501 caractères : un de trop
+        page = self.enregistrer(longue, follow=True)
+        self.assertContains(page, RECHERCHE_LONGUE)
+        self.assertEqual(page.redirect_chain, [(f'/e/souches/?{longue}', 302)])
+        accents = 'q=' + '%C3%A9' * 100                                    # « é » cent fois : 602 caractères recodés
+        page = self.enregistrer('q=' + 'é' * 100, follow=True)
+        self.assertContains(page, RECHERCHE_LONGUE)
+        self.assertEqual(page.redirect_chain, [(f'/e/souches/?{accents}', 302)])
+        self.assertEqual(FiltreEnregistre.objects.count(), 0)
+        juste = 'q=' + 'x' * 498
+        self.enregistrer(juste)
+        self.assertEqual(self.filtres(), [('souches', 'Factures', juste, False)])
+
+    def test_sans_recherche_il_n_y_a_rien_a_enregistrer(self):
+        for requete in ('', 'page=2', 'q=&export=csv'):
+            page = self.enregistrer(requete, follow=True)
+            self.assertContains(page, RIEN)
+            self.assertEqual(page.redirect_chain, [('/e/souches/', 302)], requete)
+        self.assertEqual(FiltreEnregistre.objects.count(), 0)
+
+    def test_le_nom_se_nettoie(self):
+        self.enregistrer('q=a', nom='  Factures\x00 de \n\t mars  ')
+        self.enregistrer('q=b', nom='N' * 200)
+        self.assertEqual([nom for _ecran, nom, _requete, _partage in self.filtres()],
+                         ['Factures de mars', 'N' * 60])
+
+    def test_une_requete_hostile_reste_une_recherche_de_la_liste(self):
+        self.enregistrer('q=%00%27%3B--&tri=;drop&r_code=%00&https://ailleurs.example/=1#x', nom='Hostile')
+        filtre = FiltreEnregistre.objects.get()
+        self.assertTrue(filtre.requete.isprintable() and filtre.requete.isascii(), filtre.requete)
+        fragment = self.client.get(reverse('filtres-menu', args=['souches']))
+        self.assertContains(fragment, f'<a href="/e/souches/?{escape(filtre.requete)}">Hostile</a>')
+        self.assertEqual(self.client.get(f'/e/souches/?{filtre.requete}').status_code, 200)
+
+    def test_un_filtre_partage_est_propose_aux_autres_un_filtre_prive_non(self):
+        self.enregistrer('q=fac', nom='Les factures', partage=True)
+        self.enregistrer('q=avoir', nom='Mes avoirs')
+        fragment = self.client.get(reverse('filtres-menu', args=['souches']))
+        self.assertContains(fragment, '<a href="/e/souches/?q=fac">Les factures</a>')
+        self.assertContains(fragment, '<a href="/e/souches/?q=avoir">Mes avoirs</a>')
+        self.client.force_login(self.autre)
+        for adresse in (reverse('filtres', args=['souches']), reverse('filtres-menu', args=['souches'])):
+            page = self.client.get(adresse)
+            self.assertContains(page, '<a href="/e/souches/?q=fac">Les factures', msg_prefix=adresse)
+            self.assertContains(page, 'partagé par chef', msg_prefix=adresse)
+            self.assertNotContains(page, 'Mes avoirs', msg_prefix=adresse)
+            self.assertNotContains(page, 'q=avoir', msg_prefix=adresse)
+
+    def test_les_filtres_d_un_autre_ecran_ne_sont_pas_proposes(self):
+        self.enregistrer('q=fac', nom='Les factures', partage=True)
+        for adresse in (reverse('filtres', args=['centres-cout']), reverse('filtres-menu', args=['centres-cout'])):
+            page = self.client.get(adresse)
+            self.assertNotContains(page, 'Les factures')
+            self.assertContains(page, '<p class="vide">Aucun filtre enregistré pour cet écran.</p>')
+
+    def test_seul_son_auteur_retire_un_filtre(self):
+        self.enregistrer('q=fac', partage=True)
+        filtre = FiltreEnregistre.objects.get()
+        retirer = reverse('filtre-retirer', args=[filtre.pk])
+        self.client.force_login(self.autre)
+        # pour un autre que son auteur : pas de bouton, et l'adresse lui répond qu'il n'y a rien
+        self.assertNotContains(self.client.get(reverse('filtres', args=['souches'])), retirer)
+        self.assertEqual(self.client.post(retirer).status_code, 404)
+        self.assertEqual(FiltreEnregistre.objects.count(), 1)
+        self.client.force_login(self.chef)
+        self.assertContains(self.client.get(reverse('filtres', args=['souches'])), f'action="{retirer}"')
+        page = self.client.post(retirer, follow=True)
+        self.assertEqual(page.redirect_chain, [('/interface/filtres/souches/', 302)])
+        self.assertContains(page, '<li class="success">Filtre « Factures » retiré.</li>')
+        self.assertEqual(FiltreEnregistre.objects.count(), 0)
+        self.assertEqual(self.client.post(retirer).status_code, 404)
+
+    def test_les_filtres_d_un_ecran_exigent_de_le_voir(self):
+        self.enregistrer('q=a', nom='Partagé', ecran=self.ferme, partage=True)
+        self.client.force_login(self.sans_profil)
+        for adresse in (reverse('filtres', args=[self.ferme]), reverse('filtres-menu', args=[self.ferme])):
+            self.assertEqual(self.client.get(adresse).status_code, 403, adresse)
+        self.assertEqual(self.enregistrer('q=a', nom='À moi', ecran=self.ferme).status_code, 403)
+        self.assertEqual(self.filtres(self.sans_profil), [])
+
+    def test_un_ecran_inconnu(self):
+        for adresse in (reverse('filtres', args=['nulle-part']), reverse('filtres-menu', args=['nulle-part'])):
+            self.assertEqual(self.client.get(adresse).status_code, 404, adresse)
+        self.assertEqual(self.enregistrer('q=a', ecran='nulle-part').status_code, 404)
+        self.assertEqual(FiltreEnregistre.objects.count(), 0)
+        self.assertLessEqual(max(map(len, REGISTRE)), FiltreEnregistre._meta.get_field('ecran').max_length)
+
+    def test_la_liste_ne_lit_pas_les_filtres(self):
+        self.enregistrer('q=fac', partage=True)
+        with CaptureQueriesContext(connection) as lues:
+            page = self.client.get('/e/souches/?q=fac')
+        self.assertContains(page, MENU_FILTRES)
+        self.assertFalse([q['sql'] for q in lues if 'core_filtreenregistre' in q['sql']])
+
+    def test_le_filtre_applique_ne_montre_que_ses_droits(self):
+        self.enregistrer('q=a', nom='Partagé', ecran=self.ferme, partage=True)
+        fragment = self.client.get(reverse('filtres-menu', args=[self.ferme]))
+        self.assertContains(fragment, f'<a href="/e/{self.ferme}/?q=a">Partagé</a>')     # rien qu'une adresse de liste
+        self.assertEqual(self.client.get(f'/e/{self.ferme}/?q=a').status_code, 200)
+        self.client.force_login(self.sans_profil)
+        self.assertEqual(self.client.get(f'/e/{self.ferme}/?q=a').status_code, 403)
+
+    def test_le_menu_de_la_liste(self):
+        page = self.client.get('/e/souches/?q=fac&tri=code&page=1')
+        menu = entre(page.content.decode(), MENU_FILTRES, '</details>')
+        self.assertIn('<summary class="btn"><i class="ic ic-filtre" aria-hidden="true"></i>Filtres', menu)
+        self.assertIn('<form method="post" action="/interface/filtres/souches/enregistrer/"', menu)
+        self.assertIn('<input type="hidden" name="requete" value="q=fac&amp;tri=code">', menu)
+        self.assertIn('<input type="text" id="nom-du-filtre" name="nom" maxlength="60" required>', menu)
+        self.assertIn('<input type="checkbox" name="partage">', menu)
+        self.assertIn('Enregistrer la recherche</button>', menu)
+        self.assertIn('<a href="/interface/filtres/souches/">Gérer les filtres</a>', menu)
+        # La liste d'abord (le script l'y charge), puis l'enregistrement, puis la page des filtres.
+        self.assertLess(menu.index('<div class="distant"></div>'), menu.index('<form'))
+        self.assertLess(menu.index('</form>'), menu.index('Gérer les filtres'))
+        barre = entre(page.content.decode(), '<div class="barre-outils">', '<div class="position">')
+        self.assertLess(barre.index('name="q"'), barre.index(MENU_FILTRES))
+        self.assertLess(barre.index(MENU_FILTRES), barre.index('Exporter'))
+
+    def test_sans_recherche_le_menu_ne_propose_pas_d_enregistrer(self):
+        for adresse in ('/e/souches/', '/e/souches/?page=1', '/e/souches/?q='):
+            menu = entre(self.client.get(adresse).content.decode(), MENU_FILTRES, '</details>')
+            self.assertNotIn('<form', menu, adresse)
+            self.assertIn('<p class="note">Filtrez ou triez la liste pour enregistrer cette recherche.</p>', menu)
+            self.assertIn('<a href="/interface/filtres/souches/">Gérer les filtres</a>', menu)
+
+    def test_la_page_des_filtres(self):
+        self.client.force_login(self.autre)
+        self.enregistrer('tri=-code', nom='Tri à rebours', partage=True)
+        self.client.force_login(self.chef)
+        self.enregistrer('q=avoir', nom='Mes avoirs')
+        self.enregistrer('q=fac', nom='Les factures', partage=True)
+        # par nom, et non dans l'ordre où on les a enregistrés — dans le menu comme sur la page
+        fragment = self.client.get(reverse('filtres-menu', args=['souches'])).content.decode()
+        self.assertEqual(re.findall(r'<a href="[^"]*">([^<]*)', fragment),
+                         ['Les factures', 'Mes avoirs', 'Tri à rebours'])
+        page = self.client.get(reverse('filtres', args=['souches']))
+        self.assertContains(page, '<title>Filtres — Souches de numérotation — ERP KODE</title>')
+        self.assertContains(page, '<h1>Filtres — Souches de numérotation</h1>')
+        # « Retour à la liste » ramène à la liste telle qu'on l'a laissée : ici, à la dernière recherche enregistrée
+        self.assertContains(page, '<a class="btn" href="/e/souches/?q=fac"><i class="ic ic-retour" aria-hidden="true">'
+                                  '</i>Retour à la liste</a>')
+        self.assertEqual([f.nom for f in page.context['filtres']], ['Les factures', 'Mes avoirs', 'Tri à rebours'])
+        contenu = page.content.decode()
+        partage = entre(contenu, '<a href="/e/souches/?q=fac">Les factures</a>', '</li>')
+        self.assertIn('<span class="note">partagé</span>', partage)
+        self.assertIn('Retirer</button>', partage)
+        prive = entre(contenu, '<a href="/e/souches/?q=avoir">Mes avoirs</a>', '</li>')
+        self.assertNotIn('partagé', prive)
+        self.assertIn('Retirer</button>', prive)
+        d_un_autre = entre(contenu, '<a href="/e/souches/?tri=-code">Tri à rebours</a>', '</li>')
+        self.assertIn('<span class="note">partagé par autre</span>', d_un_autre)
+        self.assertNotIn('Retirer', d_un_autre)
+
+    def test_le_fragment_est_sans_cadre_et_n_ouvre_pas_d_onglet(self):
+        self.enregistrer('q=fac')
+        self.client.get('/e/souches/')
+        avant = self.client.cookies[TEMOIN].value
+        fragment = self.client.get(reverse('filtres-menu', args=['souches']))
+        self.assertNotContains(fragment, '<html')
+        self.assertNotContains(fragment, 'class="haut"')
+        self.assertIn('no-store', fragment['Cache-Control'])
+        self.assertEqual(self.client.cookies[TEMOIN].value, avant)
+
+    def test_les_ecritures_exigent_un_post(self):
+        self.enregistrer('q=fac')
+        filtre = FiltreEnregistre.objects.get()
+        for adresse in (reverse('filtre-enregistrer', args=['souches']), reverse('filtre-retirer', args=[filtre.pk])):
+            self.assertEqual(self.client.get(adresse).status_code, 405, adresse)
+        self.assertEqual(FiltreEnregistre.objects.count(), 1)
+
+    def test_il_faut_etre_connecte(self):
+        self.enregistrer('q=fac')
+        filtre = FiltreEnregistre.objects.get()
+        self.client.logout()
+        for adresse in (reverse('filtres', args=['souches']), reverse('filtres-menu', args=['souches'])):
+            self.assertEqual(self.client.get(adresse).status_code, 302, adresse)
+        for adresse in (reverse('filtre-enregistrer', args=['souches']), reverse('filtre-retirer', args=[filtre.pk])):
+            reponse = self.client.post(adresse, {'nom': 'X', 'requete': 'q=a'})
+            self.assertEqual(reponse.status_code, 302, adresse)
+            self.assertIn('/connexion/', reponse['Location'])
+        self.assertEqual(self.filtres(), [('souches', 'Factures', 'q=fac', False)])

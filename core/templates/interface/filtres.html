@@ -1,0 +1,12 @@
+{% extends 'base.html' %}{% load interface %}{% block titre %}Filtres — {{ r.nom }}{% endblock %}
+{% block contenu %}
+<div class="barre-outils"><a class="btn" href="{% url_liste r %}"><i class="ic ic-retour" aria-hidden="true"></i>Retour à la liste</a></div>
+<h1>Filtres — {{ r.nom }}</h1>
+<p class="sous-titre">Les recherches enregistrées pour cet écran : les vôtres, et celles qu'on partage avec vous. Pour en enregistrer une, filtrez ou triez la liste, puis choisissez « Enregistrer la recherche » dans son menu « Filtres ».</p>
+{% if filtres %}<ol class="filtres-enregistres">{% for f in filtres %}<li><a href="{{ f.adresse }}">{{ f.nom }}</a>
+{% if f.sien %}{% if f.partage %}<span class="note">partagé</span>{% endif %}
+<div class="actions"><form method="post" action="{% url 'filtre-retirer' f.pk %}">{% csrf_token %}<button class="btn danger"><i class="ic ic-corbeille" aria-hidden="true"></i>Retirer</button></form></div>
+{% else %}<span class="note">partagé par {{ f.auteur }}</span>{% endif %}</li>
+{% endfor %}</ol>
+{% else %}<p class="vide">Aucun filtre enregistré pour cet écran.</p>{% endif %}
+{% endblock %}

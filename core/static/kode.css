@@ -61,6 +61,22 @@ details.deroulant .distant{max-height:min(50vh,340px);overflow-y:auto}
 details.deroulant .distant:empty+form{margin-top:0;padding-top:0;border-top:0}
 details.deroulant .distant .vide{margin:0;padding:7px 10px;text-align:left;font-size:14px}
 details.deroulant .distant a{overflow-wrap:anywhere}
+details.deroulant .distant a{flex-direction:column;align-items:flex-start;gap:0}
+details.deroulant .distant a small{font-size:13px;color:var(--doux)}
+/* Dans une barre d'outils, le menu s'ouvre par un bouton comme les autres */
+details.deroulant>summary.btn{height:auto;padding:5px 12px}
+details.deroulant>summary.btn:hover,details.deroulant[open]>summary.btn{background:var(--creux);border-color:#aeb7c6}
+/* La saisie qui accompagne une commande du volet (le nom d'un filtre), ou la remarque qui en tient lieu */
+details.deroulant>.volet form label{display:block;padding:2px 10px 3px;font-size:13.5px;color:var(--doux)}
+details.deroulant>.volet form input[type=text]{display:block;width:calc(100% - 20px);margin:0 10px 6px}
+details.deroulant>.volet form label.case{display:flex;align-items:center;gap:8px;padding:4px 10px 6px;
+  font-size:14px;color:var(--texte);cursor:pointer}
+details.deroulant>.volet p.note{margin:6px 0 0;padding:8px 10px;border-top:1px solid var(--trait)}
+details.deroulant .distant:empty+p.note{margin-top:0;padding-top:5px;border-top:0}
+/* Sous la saisie du menu « Filtres », un trait la sépare du lien qui mène à la page des filtres */
+details.filtres-enregistres>.volet form,details.filtres-enregistres>.volet p.note{margin-bottom:6px;
+  border-bottom:1px solid var(--trait)}
+details.filtres-enregistres>.volet form{padding-bottom:6px}
 details.saisie>.volet{min-width:290px;padding:14px}
 details.saisie .volet label{display:block;font-size:13.5px;color:var(--doux);margin-bottom:3px}
 details.saisie .volet input,details.saisie .volet select{width:100%;margin-bottom:10px}
@@ -189,6 +205,11 @@ table.serre tr.total td:first-child,table.serre tr.groupe td:first-child{backgro
 .barre-outils h1{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);
   white-space:nowrap}
 .barre-outils input[type=search]{flex:0 1 280px;min-width:140px}
+/* La recherche et son menu « Filtres » vont ensemble : le volet s'ouvre sous le champ, sur la largeur du groupe */
+.recherche-liste{position:relative;display:flex;align-items:center;gap:8px;min-width:0;max-width:100%}
+.recherche-liste input[type=search]{width:280px}
+.recherche-liste details.deroulant{position:static}
+.recherche-liste details.deroulant>.volet{left:0;right:0;min-width:300px}
 .barre-outils .position{display:flex;align-items:center;gap:6px;margin-left:auto;color:var(--doux);font-size:14px;
   font-variant-numeric:tabular-nums;white-space:nowrap}
 .barre-outils .position span:first-child{margin-right:4px}
@@ -300,12 +321,14 @@ section.feuillet>h2 .nombre{color:var(--doux);font-weight:400}
   background:var(--ko-f);color:#7d2a21;font-size:inherit}
 .fiche-saisie .carte>h2{font-size:15px}
 
-/* « Mes favoris » : une ligne par page retenue, qu'on ouvre, renomme, ordonne ou retire */
-ol.favoris{list-style:none;margin:0;padding:0;background:var(--papier);border:1px solid var(--trait);border-radius:6px}
-ol.favoris li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:8px 14px;
-  border-bottom:1px solid var(--trait)}
-ol.favoris li:last-child{border-bottom:0}
-ol.favoris li>a{flex:1 1 220px;min-width:0;font-weight:500;overflow-wrap:anywhere}
+/* « Mes favoris » : une ligne par page retenue, qu'on ouvre, renomme, ordonne ou retire ; les filtres enregistrés
+   d'un écran se présentent de même */
+:is(ol.favoris,ol.filtres-enregistres){list-style:none;margin:0;padding:0;background:var(--papier);
+  border:1px solid var(--trait);border-radius:6px}
+:is(ol.favoris,ol.filtres-enregistres) li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;
+  min-height:49px;padding:8px 14px;border-bottom:1px solid var(--trait)}
+:is(ol.favoris,ol.filtres-enregistres) li:last-child{border-bottom:0}
+:is(ol.favoris,ol.filtres-enregistres) li>a{flex:1 1 220px;min-width:0;font-weight:500;overflow-wrap:anywhere}
 ol.favoris .actions{position:relative}
 ol.favoris .actions>form{display:flex;gap:8px}
 /* Le panneau « Renommer » s'aligne sur le groupe des commandes, pour ne jamais sortir de l'écran */
@@ -368,8 +391,8 @@ nav.menu{position:static;width:auto;height:auto;border-right:0;border-bottom:1px
 nav.onglets a.accueil{padding:0 13px}
 nav.onglets a.accueil span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .onglet{min-width:116px}
-.barre-outils{position:static;margin:-14px -14px 12px;padding:8px 14px}
-.fiche-saisie>.barre-outils{position:sticky}
+.barre-outils{position:relative;top:0;margin:-14px -14px 12px;padding:8px 14px}
+.fiche-saisie>.barre-outils{position:sticky;top:calc(var(--haut) + var(--onglets))}
 }
 /* Écrans de téléphone : la barre du haut tient en largeur, et ses menus s'ouvrent sur toute la largeur */
 @media(max-width:560px){
@@ -378,6 +401,10 @@ nav.onglets a.accueil span{position:absolute;width:1px;height:1px;overflow:hidde
 .haut details.favoris{flex:none}
 .haut details.favoris>summary span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .haut details.compte>summary span{overflow:hidden;text-overflow:ellipsis}
+/* La recherche de la liste prend sa ligne, et le volet des filtres la largeur de la barre d'outils */
+.recherche-liste{position:static;flex:1 1 100%}
+.recherche-liste input[type=search]{flex:1 1 140px}
+.recherche-liste details.deroulant>.volet{left:14px;right:14px;top:auto;min-width:0;margin-top:4px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 /* À l'impression d'une page de l'ERP, le cadre disparaît */
