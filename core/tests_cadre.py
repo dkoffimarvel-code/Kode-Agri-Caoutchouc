@@ -122,6 +122,16 @@ class Menu(Base):
     def test_le_titre_de_la_page(self):
         self.assertContains(self.client.get('/e/souches/'), '<title>Souches de numérotation — ERP KODE</title>')
 
+    def test_le_cadre_charge_le_script_en_differe(self):
+        page = self.client.get('/e/souches/').content.decode()
+        entete = page[:page.index('</head>')]
+        # la classe `js` est posée avant le premier affichage, et retirée si le script ne se charge pas :
+        # la page est alors celle « sans script », où tout reste utilisable
+        self.assertIn("<script>document.documentElement.className='js'</script>", entete)
+        self.assertIn('<script src="/static/kode.js" defer onerror="document.documentElement.className=\'\'"></script>',
+                      entete)
+        self.assertEqual(page.count('<script'), 2)
+
 
 class Icones(SimpleTestCase):
     LIVREE = RACINE / 'core' / 'static' / 'icones.css'
@@ -205,6 +215,19 @@ class Icones(SimpleTestCase):
         with mock.patch.dict(icones.ICONES, {'maison': 'house'}, clear=True):
             with self.assertRaisesMessage(CommandError, 'house.svg'):
                 call_command('icones', str(dossier), sortie=str(sortie), verbosity=0)
+
+
+class Script(SimpleTestCase):
+    """`kode.js`, le script d'appoint : ses comportements sont essayés dans un navigateur (`tests_navigateur.py`)."""
+
+    def test_le_script_est_livre_et_seul_le_cadre_le_charge(self):
+        script = (RACINE / 'core' / 'static' / 'kode.js').read_text(encoding='utf-8')
+        self.assertIn("'use strict';", script)
+        self.assertNotRegex(script, r'\b(import|require)\b')              # aucune dépendance
+        self.assertIn("{% static 'kode.js' %}", (RACINE / 'core/templates/base.html').read_text(encoding='utf-8'))
+        for gabarit in ('core/templates/connexion.html', 'core/templates/impression.html',
+                        'rh/templates/rh/borne.html'):
+            self.assertNotIn('kode.js', (RACINE / gabarit).read_text(encoding='utf-8'), gabarit)
 
 
 class Feuilles(SimpleTestCase):

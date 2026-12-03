@@ -16,6 +16,7 @@
   --haut:48px;--onglets:36px;--menu:252px;--rail:52px;--rayon:4px;--ombre:0 8px 28px #111a2726,0 1px 3px #111a271a}
 
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;font:15px/1.45 "Source Sans 3",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--texte);
   background:var(--fond)}
@@ -63,6 +64,12 @@ details.deroulant .distant .vide{margin:0;padding:7px 10px;text-align:left;font-
 details.deroulant .distant a{overflow-wrap:anywhere}
 details.deroulant .distant a{flex-direction:column;align-items:flex-start;gap:0}
 details.deroulant .distant a small{font-size:13px;color:var(--doux)}
+/* Le menu qu'ouvre le clic droit sur un onglet : fermer celui-ci, les autres, ou tous */
+.menu-contextuel{position:fixed;z-index:60;min-width:190px;padding:6px;background:var(--papier);
+  border:1px solid var(--trait-2);border-radius:6px;box-shadow:var(--ombre)}
+.menu-contextuel button{display:block;width:100%;padding:7px 10px;border:0;border-radius:var(--rayon);
+  background:none;font:inherit;color:var(--texte);text-align:left;cursor:pointer}
+.menu-contextuel button:hover,.menu-contextuel button:focus-visible{background:var(--neutre-f)}
 /* Dans une barre d'outils, le menu s'ouvre par un bouton comme les autres */
 details.deroulant>summary.btn{height:auto;padding:5px 12px}
 details.deroulant>summary.btn:hover,details.deroulant[open]>summary.btn{background:var(--creux);border-color:#aeb7c6}
@@ -88,6 +95,7 @@ nav.menu{position:sticky;top:var(--haut);z-index:20;width:var(--menu);height:cal
   scrollbar-width:thin}
 .cherche-menu{display:none;width:calc(100% - 20px);margin:0 10px 8px}
 .js .cherche-menu{display:block}
+nav.menu .aucun{margin:6px 16px;color:var(--doux);font-size:14px}
 details.groupe>summary{display:flex;align-items:center;gap:11px;min-height:34px;padding:5px 14px 5px 17px;
   list-style:none;cursor:pointer;color:var(--texte);font-weight:600;font-size:14.5px}
 details.groupe>summary::-webkit-details-marker{display:none}
@@ -297,6 +305,17 @@ input[type=file]{padding:4px}
 section.feuillet{margin-top:22px}
 section.feuillet>h2{margin:0 0 10px}
 section.feuillet>h2 .nombre{color:var(--doux);font-weight:400}
+/* Avec le script, les volets deviennent des onglets : le titre du volet passe dans l'onglet */
+.volets{display:flex;gap:2px;margin-top:22px;overflow:auto hidden;box-shadow:inset 0 -1px 0 var(--trait-2);
+  scrollbar-width:thin}
+.volets [role=tab]{flex:none;min-height:36px;padding:7px 14px;border:0;border-bottom:2px solid transparent;
+  background:none;font:inherit;font-weight:500;color:var(--doux);white-space:nowrap;cursor:pointer}
+.volets [role=tab]:hover{color:var(--encre)}
+.volets [role=tab][aria-selected=true]{color:var(--accent-2);border-bottom-color:var(--accent)}
+.volets [role=tab]:focus-visible{outline-offset:-2px}
+.volets .nombre{font-weight:400;color:var(--doux)}
+section.feuillet.en-onglet{margin-top:14px}
+section.feuillet.en-onglet>h2{display:none}
 .fil{margin:0;padding:0;list-style:none;border:1px solid var(--trait);border-radius:6px;background:var(--papier)}
 .fil li{display:grid;grid-template-columns:8.5rem 10rem minmax(0,1fr);gap:2px 14px;padding:8px 14px;
   border-top:1px solid var(--trait)}
@@ -419,4 +438,8 @@ main,.page{padding:0}
 .barre-outils>:not(h1),.filtres,tr.recherche,.lateral,.ajout{display:none}
 .fiche-corps{display:block}
 table.grille{width:100%;max-width:100%}
+.volets,.menu-contextuel{display:none}
+section.feuillet[hidden]{display:block!important}
+section.feuillet.en-onglet{margin-top:22px}
+section.feuillet.en-onglet>h2{display:block}
 }

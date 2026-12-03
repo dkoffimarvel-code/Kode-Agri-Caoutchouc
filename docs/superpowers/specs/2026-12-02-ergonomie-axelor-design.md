@@ -353,3 +353,21 @@ gabarits en fragments, les noms internes des fonctions tant qu'ils restent en fr
   fragment et l'enregistrement exigent de voir l'écran (403), un écran inconnu répond 404 ; le fragment n'est
   jamais mis en cache. Sans script, le menu mène à cette page. Sous 560 px, le volet prend la largeur de la barre
   d'outils.
+- **Script d'appoint** (§ 5.8) : `kode.js`, sans dépendance, n'est chargé — en différé — que par le cadre
+  (`base.html`). La classe `js` est posée sur `<html>` avant le premier affichage et retirée si le fichier ne se
+  charge pas : la page est alors celle « sans script », où tout reste utilisable (liens, formulaires, `<details>`).
+  Le menu se replie en rail (témoin `kode_menu`) ; sous 900 px c'est un tiroir, fermé à chaque page — sans script
+  il reste empilé au-dessus de la page. La recherche du menu compare des textes, jamais des motifs, sans accents,
+  casse ni espaces ; le nom d'un groupe montre ses écrans ; Entrée ouvre le premier écran trouvé, Échap efface.
+  Un clic ailleurs ou Échap ferme menus, panneaux de saisie, menu d'un onglet et tiroir, et rend le clavier d'où
+  l'on venait. Les menus distants se lisent à chaque ouverture ; une panne, une erreur ou un renvoi vers la
+  connexion donnent « Liste indisponible pour le moment. », jamais la page de connexion dans le menu. Le clic
+  droit sur un onglet propose « Actualiser », « Fermer », « Fermer les autres » et « Tout fermer » — le nom du
+  bouton de la barre, préféré à « Fermer tout » —, au clavier aussi ; « Actualiser » recharge la page si l'onglet
+  est le courant, sinon mène à sa dernière adresse. Les volets de la fiche deviennent des onglets dès qu'il y en a
+  deux ; le volet choisi est retenu par écran le temps de la session du navigateur (après l'ajout d'une ligne, on
+  retrouve son volet) ; à l'impression ils reviennent tous sous leur titre. Une saisie modifiée — ou refusée —
+  avertit avant qu'on la quitte ; Ctrl+S (⌘S) enregistre par le bouton de la barre, avec les contrôles du
+  navigateur. L'envoi de la ligne de recherche au changement d'une liste reste porté par le gabarit de la liste
+  (tâche 3). Les essais de navigateur (`core/tests_navigateur.py`) demandent Playwright et son navigateur : sans
+  eux ils sont ignorés, et la suite ordinaire vérifie seulement que le script est livré et chargé par le cadre.
