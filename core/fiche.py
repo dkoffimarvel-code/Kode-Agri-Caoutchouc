@@ -1,8 +1,10 @@
-"""La fiche d'un document, à la manière d'Axelor : sa barre d'état.
+"""La fiche d'un document, à la manière d'Axelor : sa barre d'état, les panneaux de sa saisie.
 
 La barre montre où en est le document : les statuts que son modèle déclare, dans l'ordre de leur déclaration, le statut
 courant en évidence. Un statut d'échec (refusé, annulé, rejeté…) n'est pas une étape du parcours : il n'apparaît que
 lorsque le document s'y trouve.
+
+La saisie reprend les panneaux de la fiche : on saisit un champ là où on le lira.
 """
 from django.core.exceptions import FieldDoesNotExist
 
@@ -28,3 +30,29 @@ def etapes(objet):
 def etats(objet):
     """La barre d'état en clair : (libellé, courant) pour chaque statut montré."""
     return [(libelle, courant) for _code, libelle, courant, _ton in etapes(objet)]
+
+
+def panneaux_de_saisie(r, form):
+    """Les panneaux de l'écran de saisie : [(titre, [champs])], dans l'ordre des sections de la fiche.
+
+    Un champ se saisit dans la section de la fiche qui le nomme. Celui qu'aucune ne nomme — la fiche le montre sous
+    une autre forme — suit le champ saisi juste avant lui ; les tout premiers suivent celui qui vient après eux. Dans
+    un panneau, les champs gardent l'ordre du formulaire. Une section sans rien à saisir n'a pas de panneau ; si aucune
+    ne nomme un champ du formulaire, tout se saisit dans un seul panneau, sans titre.
+    """
+    sections = list(r.sections or [])
+    rang = {}
+    for i, (_titre, chemins) in enumerate(sections):
+        for chemin in chemins:
+            rang.setdefault(chemin, i)
+    places, voisin = [], None
+    for champ in form:
+        voisin = rang.get(champ.name, voisin)
+        places.append((voisin, champ))
+    premier = next((i for i, _champ in places if i is not None), None)
+    if premier is None:
+        return [('', [champ for _i, champ in places])] if places else []
+    panneaux = {}
+    for i, champ in places:
+        panneaux.setdefault(premier if i is None else i, []).append(champ)
+    return [(sections[i][0], panneaux[i]) for i in sorted(panneaux)]

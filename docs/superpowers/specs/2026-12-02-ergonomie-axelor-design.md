@@ -317,3 +317,17 @@ gabarits en fragments, les noms internes des fonctions tant qu'ils restent en fr
 - **Fiche, volets** (§ 5.3) : chaque tableau, les pièces jointes et l'historique sont des `section.feuillet`
   (`data-titre`, `data-nombre`) — la classe `.volet` désigne déjà les panneaux déroulants. Le nombre d'éléments est
   écrit dans le titre du volet ; l'historique, limité aux quinze derniers mouvements, n'en porte pas.
+- **Saisie, panneaux** (§ 5.4) : la saisie reprend les panneaux de la fiche, dans son ordre et sous ses titres. Un
+  champ qu'aucune section ne nomme — la fiche le montre sous une autre forme : le « débit » d'une règle comptable
+  pour son compte, le « tarif » d'un contrat pour ses trois montants — suit le champ saisi juste avant lui (le
+  suivant, pour les tout premiers) au lieu d'aller dans un dernier panneau : quatorze écrans y auraient relégué
+  leurs champs principaux sous « Autres informations ». Une section sans rien à saisir n'a pas de panneau ; si
+  aucune ne nomme un champ, un seul panneau sans titre. Les panneaux suivent toutes les sections déclarées
+  (`sections`), quel que soit l'état du document. La modification d'une ligne garde un seul panneau.
+- **Saisie, barre d'outils** (§ 5.4) : « Enregistrer » puis « Annuler ». La barre s'écrit après les champs — la
+  tabulation mène du dernier champ à « Enregistrer », comme avant la refonte — et la feuille de style la remonte
+  en haut, collée sous les onglets à toutes les largeurs (la liste et la fiche la laissent défiler sous 900 px).
+  « Annuler » sur une création revient à la liste telle qu'on l'a laissée, sur une modification à la fiche.
+- **Saisie, en-tête et erreurs** (§ 5.4) : la modification d'un document garde l'en-tête de sa fiche, barre d'état
+  comprise. L'erreur d'ensemble s'annonce dans un bandeau au-dessus des panneaux ; l'erreur et l'aide d'un champ
+  restent sous lui. Le formulaire porte la classe `fiche-saisie`, que le script de la tâche 9 reconnaît.

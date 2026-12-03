@@ -286,6 +286,14 @@ section.feuillet>h2 .nombre{color:var(--doux);font-weight:400}
 .formulaire input:not([type=checkbox]):not([type=radio]),.formulaire select,.formulaire textarea{width:100%}
 .formulaire .aide{font-size:13px;color:var(--doux);margin-top:2px}
 .erreur,.errorlist{color:var(--ko);font-size:13.5px;margin:3px 0 0;padding:0;list-style:none}
+/* La saisie : les panneaux sont ceux de la fiche. Sa barre d'outils s'écrit après les champs — la tabulation les
+   parcourt puis arrive sur « Enregistrer » — et se montre en haut, collée sous les onglets, à toutes les largeurs.
+   L'erreur d'ensemble s'annonce au-dessus des panneaux */
+.fiche-saisie{display:flex;flex-direction:column}
+.fiche-saisie>.barre-outils{order:-1}
+.errorlist.generales{margin:0 0 14px;padding:9px 13px;border:1px solid #ecc4be;border-radius:5px;
+  background:var(--ko-f);color:#7d2a21;font-size:inherit}
+.fiche-saisie .carte>h2{font-size:15px}
 
 /* Messages */
 .messages{list-style:none;margin:14px 24px 0;padding:0}
@@ -343,6 +351,7 @@ nav.onglets a.accueil{padding:0 13px}
 nav.onglets a.accueil span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .onglet{min-width:116px}
 .barre-outils{position:static;margin:-14px -14px 12px;padding:8px 14px}
+.fiche-saisie>.barre-outils{position:sticky}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 /* À l'impression d'une page de l'ERP, le cadre disparaît */

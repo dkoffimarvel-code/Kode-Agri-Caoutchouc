@@ -15,7 +15,8 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
 from django.utils.http import urlencode
 
-from . import grille
+from . import grille, onglets
+from .fiche import panneaux_de_saisie
 from .models import Devise, Historique, PieceJointe, journaliser, param_texte
 
 REGISTRE = {}        # slug -> Ressource
@@ -580,7 +581,8 @@ def _formulaire(request, r, obj=None):
             messages.success(request, 'Enregistré.')
             return redirect(r.url(objet))
     return render(request, 'formulaire.html', {'r': r, 'form': form, 'objet': obj,
-                                               'retour': r.url(obj) if obj else r.url()})
+                                               'panneaux': panneaux_de_saisie(r, form),
+                                               'retour': r.url(obj) if obj else onglets.url_liste(request, r)})
 
 
 @login_required
@@ -748,6 +750,7 @@ def ligne_modifier(request, slug, pk, attr, ligne_pk):
             messages.success(request, 'Ligne modifiée.')
             return redirect(r.url(obj))
     return render(request, 'formulaire.html', {'r': r, 'form': form, 'objet': obj, 'retour': r.url(obj),
+                                               'panneaux': [('', list(form))],
                                                'titre': f'{l.titre} — modifier une ligne'})
 
 

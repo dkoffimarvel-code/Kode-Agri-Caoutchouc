@@ -1,12 +1,14 @@
 """La fiche d'un document, à la manière d'Axelor : barre d'outils, barre d'état, panneaux, actions sur le côté, volets.
 
 La fiche ne propose que ce que le profil peut faire, revient à la liste telle qu'on l'a laissée, et ne lit rien de plus
-qu'avant dans la base.
+qu'avant dans la base. Sa saisie reprend ses panneaux, sans perdre un champ.
 """
 from html.parser import HTMLParser
 from types import SimpleNamespace
+from unittest import mock
 
 from django.contrib.auth.models import User
+from django.contrib.staticfiles import finders
 from django.core.management import call_command
 from django.db import connection
 from django.test import TestCase
@@ -16,7 +18,7 @@ from django.utils.html import escape
 
 from achats.models import AvenantCommande, CommandeAchat, DemandeAchat
 from core import fiche
-from core.crud import REGISTRE
+from core.crud import REGISTRE, fabrique
 from core.models import Historique, Souche
 from frais.models import NoteFrais
 
@@ -26,6 +28,11 @@ COURANT = '<li class="courant" aria-current="step">{}</li>'
 ECHEC = '<li class="courant ko" aria-current="step">{}</li>'
 LATERAL = '<aside class="lateral">'
 FEUILLET = '<section class="feuillet" data-titre="{0}" data-nombre="{1}"><h2>{0} <span class="nombre">({1})</span></h2>'
+SAISIE = '<form method="post" class="fiche-saisie"'
+ENREGISTRER = '<button class="btn primaire"><i class="ic ic-valider" aria-hidden="true"></i>Enregistrer</button>'
+ANNULER = '<a class="btn" href="{}"><i class="ic ic-retour" aria-hidden="true"></i>Annuler</a>'
+PANNEAU = '<div class="carte">'
+CHAMP = '<div class="champ">'
 
 
 def entre(contenu, debut, fin):
@@ -351,3 +358,240 @@ class ToutesLesFiches(Base):
             self.assertLessEqual(contenu.count('aria-current="step"'), 1, slug)
             self.assertEqual(Plan(contenu).defauts, [], slug)       # aucun bloc mal refermé
         self.assertGreater(vues, 100)
+
+
+class Saisie(Base):
+    """L'écran de saisie : une barre d'outils qui reste sous la main, les champs rangés dans les panneaux de la
+    fiche."""
+
+    def saisie(self, nom, *arguments, utilisateur=None):
+        """(la page, le contenu de son formulaire) d'un écran de saisie."""
+        if utilisateur is not None:
+            self.client.force_login(utilisateur)
+        page = self.client.get(reverse(nom, args=arguments))
+        self.assertEqual(page.status_code, 200, arguments)
+        return page, self.formulaire(page)
+
+    def formulaire(self, page):
+        contenu = page.content.decode()
+        self.assertEqual(contenu.count(SAISIE), 1)
+        return entre(contenu, SAISIE, '</form>')
+
+    def panneaux(self, page):
+        self.assertIn('panneaux', page.context)
+        return [(titre, [champ.name for champ in champs]) for titre, champs in page.context['panneaux']]
+
+    def test_les_champs_se_regroupent_par_section(self):
+        page, saisie = self.saisie('creer', 'centres-cout')
+        self.assertEqual(self.panneaux(page), [
+            ('Centre de coûts', ['code', 'libelle', 'type', 'activite', 'centre_gestion', 'actif']),
+            ('Axes croisés et répartition', ['usine', 'zone', 'unite_oeuvre', 'achats_stockes'])])
+        # chaque panneau est une carte que son titre ouvre, ses champs dans l'ordre du formulaire
+        self.assertEqual(saisie.count(PANNEAU), 2)
+        self.assertEqual(saisie.count(CHAMP), 10)
+        premier = entre(saisie, PANNEAU + '<h2>Centre de coûts</h2>', PANNEAU + '<h2>Axes croisés et répartition</h2>')
+        self.assertEqual([premier.count(f'name="{nom}"') for nom in ('code', 'actif', 'usine')], [1, 1, 0])
+        self.assertLess(premier.index('name="centre_gestion"'), premier.index('name="actif"'))
+        second = saisie[saisie.index(PANNEAU + '<h2>Axes croisés et répartition</h2>'):]
+        self.assertEqual([second.count(f'name="{nom}"') for nom in ('usine', 'achats_stockes', 'code')], [1, 1, 0])
+
+    def test_une_section_sans_champ_a_saisir_n_a_pas_de_panneau(self):
+        # la commande : sa seconde section, « Frais logistiques (module 5) », ne montre que des liens calculés
+        page, saisie = self.saisie('creer', 'commandes-achat')
+        self.assertEqual(self.panneaux(page), [('', ['fournisseur', 'date', 'entrepot', 'devise', 'taux_change',
+                                                     'conditions', 'bon_capex'])])
+        self.assertEqual((saisie.count(PANNEAU), saisie.count('<h2>')), (1, 0))
+        self.assertNotIn('Frais logistiques', saisie)
+
+    def test_sans_section_un_seul_panneau(self):
+        page, saisie = self.saisie('creer', 'souches')
+        self.assertEqual(self.panneaux(page), [('', ['code', 'libelle', 'prefixe', 'annee', 'longueur', 'prochain',
+                                                     'raz', 'active'])])
+        self.assertEqual((saisie.count(PANNEAU), saisie.count('<h2>'), saisie.count(CHAMP)), (1, 0, 8))
+
+    def test_un_champ_que_la_fiche_montre_autrement_suit_son_voisin(self):
+        # la fiche d'une règle montre « débit » et « crédit », calculés : les comptes se saisissent après le journal
+        page, _saisie = self.saisie('creer', 'regles-comptables')
+        self.assertEqual(self.panneaux(page), [
+            ('', ['evenement', 'journal', 'compte_debit', 'compte_credit']),
+            ('Imputation analytique par défaut', ['centre_debit', 'centre_credit'])])
+        # les premiers champs, sans voisin avant eux, rejoignent le suivant ; les panneaux gardent l'ordre de la fiche
+        sections = [('Compteur', ['prochain', 'exemple', 'longueur']), ('Numéro', ['prefixe'])]
+        with mock.patch.object(REGISTRE['souches'], 'sections', sections):
+            page, saisie = self.saisie('creer', 'souches')
+        self.assertEqual(self.panneaux(page), [('Compteur', ['longueur', 'prochain', 'raz', 'active']),
+                                               ('Numéro', ['code', 'libelle', 'prefixe', 'annee'])])
+        self.assertLess(saisie.index('<h2>Compteur</h2>'), saisie.index('<h2>Numéro</h2>'))
+
+    def test_des_sections_sans_rien_a_saisir_laissent_un_seul_panneau(self):
+        sections = [('Aperçu', ['exemple']), ('Suivi', ['periode_courante'])]
+        with mock.patch.object(REGISTRE['souches'], 'sections', sections):
+            page, saisie = self.saisie('creer', 'souches')
+        self.assertEqual(self.panneaux(page), [('', ['code', 'libelle', 'prefixe', 'annee', 'longueur', 'prochain',
+                                                     'raz', 'active'])])
+        self.assertEqual((saisie.count(PANNEAU), saisie.count('<h2>')), (1, 0))
+
+    def test_la_modification_d_une_ligne_garde_un_panneau(self):
+        ligne = self.commande.lignes.order_by('pk').first()
+        page, saisie = self.saisie('ligne_modifier', 'commandes-achat', self.commande.pk, 'lignes', ligne.pk)
+        self.assertEqual(self.panneaux(page), [('', ['article', 'quantite', 'prix_unitaire', 'precision',
+                                                     'centre_cout'])])
+        self.assertEqual((saisie.count(PANNEAU), saisie.count('<h2>'), saisie.count(CHAMP)), (1, 0, 5))
+        self.assertIn('<h1>Lignes de commande — modifier une ligne</h1>', saisie)
+        self.assertIn(ANNULER.format(reverse('detail', args=['commandes-achat', self.commande.pk])), saisie)
+
+    def test_aucun_champ_n_est_perdu_ni_double_sur_aucun_ecran(self):
+        ecrans = 0
+        for slug, r in REGISTRE.items():
+            if not r.champs:
+                continue
+            form = fabrique(r.modele, r.champs)()
+            panneaux = fiche.panneaux_de_saisie(r, form)
+            rendus = [champ.name for _titre, champs in panneaux for champ in champs]
+            self.assertEqual(sorted(rendus), sorted(form.fields), slug)
+            self.assertNotIn([], [champs for _titre, champs in panneaux], slug)       # pas de panneau vide
+            titres = [titre for titre, _champs in panneaux]
+            self.assertEqual(len(titres), len(set(titres)), slug)
+            declares = [titre for titre, _champs in r.sections or []]
+            self.assertEqual(titres, [titre for titre in declares if titre in titres] or [''], slug)
+            ecrans += 1
+        self.assertGreater(ecrans, 100)
+
+    def test_un_formulaire_sans_champ_n_a_pas_de_panneau(self):
+        vide = fabrique(Souche, [])()
+        self.assertEqual(fiche.panneaux_de_saisie(REGISTRE['souches'], vide), [])
+
+    def test_la_barre_d_outils_de_la_saisie(self):
+        _page, saisie = self.saisie('creer', 'souches')
+        self.assertEqual(saisie.count(OUTILS), 1)
+        barre = entre(saisie, OUTILS, '</div>')
+        self.assertLess(barre.index(ENREGISTRER), barre.index(ANNULER.format(reverse('liste', args=['souches']))))
+        self.assertEqual((barre.count('<button'), barre.count('<a ')), (1, 1))
+        self.assertEqual(saisie.count('<button'), 1)                  # un seul « Enregistrer »
+        self.assertIn('<div class="titre-fiche"><h1>Souches de numérotation — nouveau</h1></div>', saisie)
+        # la barre s'écrit après les champs : la tabulation les parcourt, puis arrive sur « Enregistrer » ; la feuille
+        # de style la remonte sous les onglets, où elle reste pendant qu'on fait défiler la saisie
+        self.assertLess(saisie.index('<h1>'), saisie.index(PANNEAU))
+        self.assertLess(saisie.rindex(CHAMP), saisie.index(OUTILS))
+        self.assertTrue(saisie.rstrip().endswith('Annuler</a>\n</div>'), saisie[-120:])
+        with open(finders.find('kode.css'), encoding='utf-8') as feuille:
+            styles = feuille.read()
+        self.assertIn('.fiche-saisie{display:flex;flex-direction:column}', styles)
+        self.assertIn('.fiche-saisie>.barre-outils{order:-1}', styles)
+
+    def test_la_modification_garde_l_en_tete_de_la_fiche(self):
+        _page, saisie = self.saisie('modifier', 'commandes-achat', self.commande.pk)
+        self.assertIn(ANNULER.format(reverse('detail', args=['commandes-achat', self.commande.pk])), saisie)
+        entete = entre(saisie, '<div class="titre-fiche">', PANNEAU)
+        self.assertIn(f'<h1>Modifier — {escape(str(self.commande))}</h1>', entete)
+        self.assertIn(ETATS, entete)
+        self.assertIn(COURANT.format('Brouillon'), entete)
+        _page, saisie = self.saisie('modifier', 'souches', self.souche.pk)     # sans statut : pas de barre d'état
+        self.assertNotIn('class="etats"', saisie)
+
+    def test_annuler_une_creation_revient_a_la_liste_telle_qu_on_l_a_laissee(self):
+        self.client.get(reverse('liste', args=['souches']), {'q': 'fac', 'tri': '-code'})
+        _page, saisie = self.saisie('creer', 'souches')
+        self.assertIn(ANNULER.format(reverse('liste', args=['souches']) + '?q=fac&amp;tri=-code'), saisie)
+
+    def test_les_erreurs_et_les_aides_restent_a_leur_place(self):
+        page = self.client.post(reverse('creer', args=['souches']), {
+            'code': '', 'libelle': 'Souche d\'essai', 'longueur': '4', 'prochain': '1', 'raz': 'ANNUELLE', 'annee': ''})
+        self.assertEqual(page.status_code, 200)
+        saisie = self.formulaire(page)
+        # l'erreur d'ensemble au-dessus des panneaux, celle d'un champ dans son bloc
+        generale = ('<ul class="errorlist generales"><li>Avec une remise à zéro, l&#x27;année doit figurer dans le '
+                    'numéro.</li></ul>')
+        self.assertIn(generale, saisie)
+        self.assertLess(saisie.index('<h1>'), saisie.index(generale))
+        self.assertLess(saisie.index(generale), saisie.index(PANNEAU))
+        bloc = entre(saisie, '<label for="id_code">', '<label for="id_libelle">')
+        self.assertIn('<li>Ce champ est obligatoire.</li>', bloc)
+        self.assertEqual(saisie.count('Ce champ est obligatoire.'), 1)
+        self.assertIn('value="Souche d&#x27;essai"', saisie)          # la saisie n'est pas perdue
+        self.assertIn('<label for="id_code">Code souche *</label>', saisie)
+        self.assertIn('<label for="id_prefixe">Préfixe</label>', saisie)
+        # le texte d'aide d'un champ reste sous lui
+        _page, saisie = self.saisie('creer', 'vehicules')
+        aide = escape('Kilométrage, ou heures-moteur pour un engin : base de l\'entretien et du coût de revient.')
+        bloc = entre(saisie, '<label for="id_compteur">', '<label for="id_carburant">')
+        self.assertIn(f'</select>\n<div class="aide">{aide}</div></div>', bloc)
+
+    def test_une_saisie_enregistre_toujours(self):
+        page = self.client.post(reverse('creer', args=['souches']), {
+            'code': 'ESSAI', 'libelle': 'Souche d\'essai', 'prefixe': 'ES-', 'annee': '', 'longueur': '4',
+            'prochain': '1', 'raz': 'JAMAIS', 'active': 'on'})
+        souche = Souche.objects.filter(code='ESSAI').first()
+        self.assertIsNotNone(souche)
+        self.assertRedirects(page, reverse('detail', args=['souches', souche.pk]))
+        page = self.client.post(reverse('modifier', args=['souches', souche.pk]), {
+            'code': 'ESSAI', 'libelle': 'Souche renommée', 'prefixe': 'ES-', 'annee': '', 'longueur': '4',
+            'prochain': '1', 'raz': 'JAMAIS', 'active': 'on'})
+        self.assertRedirects(page, reverse('detail', args=['souches', souche.pk]))
+        souche.refresh_from_db()
+        self.assertEqual(souche.libelle, 'Souche renommée')
+
+    def test_la_saisie_ne_lit_rien_de_plus(self):
+        # relevé sur le code d'avant la refonte : les panneaux ne doivent rien coûter à la base
+        releve = []
+        for utilisateur, nom, *arguments in (
+                (self.chef, 'creer', 'commandes-achat'), (self.acheteuse, 'creer', 'commandes-achat'),
+                (self.chef, 'modifier', 'commandes-achat', self.commande.pk),
+                (self.acheteuse, 'modifier', 'commandes-achat', self.commande.pk),
+                (self.chef, 'modifier', 'souches', self.souche.pk)):
+            self.client.force_login(utilisateur)
+            self.client.get(reverse(nom, args=arguments))                  # la connexion et la première lecture
+            with CaptureQueriesContext(connection) as requetes:
+                page = self.client.get(reverse(nom, args=arguments))
+            self.assertEqual(page.status_code, 200, (nom, arguments))
+            releve.append(len(requetes))
+        self.assertEqual(releve, [10, 19, 10, 19, 4])
+
+
+class ToutesLesSaisies(Base):
+    def essayer(self, adresse, slug):
+        """Le formulaire rendu à cette adresse montre chaque champ une fois ; False si la page n'est pas offerte."""
+        page = self.client.get(adresse)
+        if page.status_code != 200:
+            self.assertIn(page.status_code, (302, 403, 404), adresse)
+            return False
+        contenu = page.content.decode()
+        self.assertEqual((contenu.count(SAISIE), contenu.count(OUTILS), contenu.count('<h1>')), (1, 1, 1), adresse)
+        saisie = entre(contenu, SAISIE, '</form>')
+        form = page.context['form']
+        rendus = [champ.name for _titre, champs in page.context['panneaux'] for champ in champs]
+        self.assertEqual(sorted(rendus), sorted(form.fields), adresse)
+        self.assertEqual(saisie.count(CHAMP), len(form.fields), adresse)
+        for champ in form:
+            self.assertEqual(saisie.count(f'<label for="{champ.id_for_label}">'), 1, (adresse, champ.name))
+            self.assertIn(f'name="{champ.html_name}"', saisie, adresse)
+        self.assertEqual(saisie.count(PANNEAU), len(page.context['panneaux']), adresse)
+        self.assertEqual(saisie.count(ENREGISTRER), 1, adresse)
+        self.assertEqual(Plan(contenu).defauts, [], adresse)              # aucun bloc mal refermé
+        return True
+
+    def test_la_saisie_de_chaque_ecran_montre_tous_ses_champs(self):
+        creations = modifications = 0
+        for slug, r in REGISTRE.items():
+            if r.creation and r.champs:
+                creations += self.essayer(reverse('creer', args=[slug]), slug)
+            objet = r.modele.objects.order_by('pk').first()
+            if objet is not None and r.champs:
+                modifications += self.essayer(reverse('modifier', args=[slug, objet.pk]), slug)
+        self.assertGreater(creations, 100)
+        self.assertGreater(modifications, 60)
+
+    def test_la_saisie_de_chaque_ligne_montre_tous_ses_champs(self):
+        vues = 0
+        for slug, r in REGISTRE.items():
+            for l in r.lignes:
+                if not l.champs:
+                    continue
+                for objet in r.modele.objects.order_by('pk')[:6]:
+                    ligne = getattr(objet, l.attr).order_by('pk').first()
+                    if ligne is None:
+                        continue
+                    if self.essayer(reverse('ligne_modifier', args=[slug, objet.pk, l.attr, ligne.pk]), slug):
+                        vues += 1
+                        break
+        self.assertGreater(vues, 15)
