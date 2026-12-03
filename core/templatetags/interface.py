@@ -2,9 +2,9 @@
 import html
 
 from django import template
-from django.utils.html import strip_tags
+from django.utils.html import format_html, format_html_join, strip_tags
 
-from core import icones, onglets
+from core import fiche, icones, onglets
 
 register = template.Library()
 
@@ -52,3 +52,17 @@ def barre_d_onglets(context):
 def url_liste(context, r):
     """L'adresse de la liste de l'écran `r`, avec la recherche que l'utilisateur y a laissée."""
     return onglets.url_liste(context['request'], r)
+
+
+@register.simple_tag
+def barre_etat(objet):
+    """La barre d'état d'une fiche : les statuts du document en étapes, l'étape courante marquée. Rien pour un document
+    sans statut à choix."""
+    etapes = fiche.etapes(objet)
+    if not etapes:
+        return ''
+    attributs = {(False, False): '', (False, True): '',
+                 (True, False): format_html(' class="courant" aria-current="step"'),
+                 (True, True): format_html(' class="courant ko" aria-current="step"')}
+    return format_html('<ol class="etats" aria-label="Statut">{}</ol>', format_html_join(
+        '', '<li{}>{}</li>', ((attributs[courant, ton == 'ko'], libelle) for _code, libelle, courant, ton in etapes)))

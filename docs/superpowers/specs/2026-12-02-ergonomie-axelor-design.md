@@ -307,3 +307,13 @@ gabarits en fragments, les noms internes des fonctions tant qu'ils restent en fr
   comme ceux qui commencent par `=`, `+`, `-` ou `@` ; un nombre négatif reste un nombre.
 - **Paramètres `vue` et `export`** (§ 5.2) : toute autre valeur que `cartes` et `csv` est ignorée et ne suit ni dans
   les liens ni dans l'onglet.
+- **Fiche, barre d'état** (§ 5.3) : elle est sur la ligne du titre, à droite, et non dans la barre d'outils — celle-ci
+  reste collée en haut et quatre à six statuts aux libellés longs la feraient passer sur plusieurs lignes. Un statut
+  d'échec courant garde la place que lui donnent les choix et s'affiche en rouge ; un statut inconnu des choix
+  s'ajoute en dernier ; un statut vide ne désigne aucune étape.
+- **Fiche, barre d'outils et actions** (§ 5.3) : « Modifier » est un bouton ordinaire ; le bouton mis en avant est
+  l'action principale du circuit, dans le panneau « Actions ». Sous 1 100 px le panneau passe sous les sections.
+  À l'impression, le panneau et les formulaires d'ajout disparaissent.
+- **Fiche, volets** (§ 5.3) : chaque tableau, les pièces jointes et l'historique sont des `section.feuillet`
+  (`data-titre`, `data-nombre`) — la classe `.volet` désigne déjà les panneaux déroulants. Le nombre d'éléments est
+  écrit dans le titre du volet ; l'historique, limité aux quinze derniers mouvements, n'en porte pas.

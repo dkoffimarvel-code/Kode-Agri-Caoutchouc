@@ -637,7 +637,7 @@ def detail(request, slug, pk):
                and (a.visible is None or a.visible(obj)) and r.autorise(a, obj, request.user)]
     ctx = {'r': r, 'objet': obj, 'tableaux': tableaux, 'actions': actions, 'liens': r.liens(obj),
            'sections': [(t, [(libelle_colonne(r.modele, c), c) for c in cs]) for t, cs in sections],
-           'peut_agir': peut,
+           'peut_agir': peut, 'peut_creer': bool(r.creation and r.champs and peut),
            'peut_modifier': peut and r.champs_pour(obj) and r.modifiable(obj) and r.peut_modifier(obj, request.user),
            'peut_supprimer': peut and r.suppression and r.modifiable(obj),
            'historique': Historique.objects.filter(objet_type=obj._meta.verbose_name.capitalize(), objet_id=str(obj.pk))
