@@ -2243,3 +2243,21 @@ class EchangeFNE(models.Model):
 
     def __str__(self):
         return f'{self.get_operation_display()} — {self.document}'
+
+
+class Favori(models.Model):
+    """Une page de l'ERP que l'utilisateur veut retrouver d'un clic : son adresse, et le titre qu'il lui donne."""
+    utilisateur = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='favoris',
+                                    verbose_name='Utilisateur')
+    titre = models.CharField('Titre', max_length=80)
+    url = models.CharField('Adresse', max_length=300)
+    ordre = models.PositiveIntegerField('Ordre', default=0)
+
+    class Meta:
+        verbose_name = 'Favori'
+        verbose_name_plural = 'Favoris'
+        ordering = ['ordre', 'id']
+        constraints = [models.UniqueConstraint(fields=['utilisateur', 'url'], name='favori_unique_par_utilisateur')]
+
+    def __str__(self):
+        return self.titre

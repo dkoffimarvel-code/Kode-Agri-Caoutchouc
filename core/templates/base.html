@@ -7,6 +7,14 @@
   <button type="button" class="bascule" aria-label="Replier ou déployer le menu" aria-controls="menu"><i class="ic ic-menu" aria-hidden="true"></i></button>
   <a class="marque" href="{% url 'accueil' %}">ERP KODE<small>Caoutchouc naturel — fond de tasse</small></a>
   <span class="ressort"></span>
+  <details class="deroulant favoris" data-distant="{% url 'favoris-menu' %}">
+    <summary title="Favoris"><i class="ic ic-etoile" aria-hidden="true"></i><span>Favoris</span><i class="ic ic-chevron-bas" aria-hidden="true"></i></summary>
+    <div class="volet">
+      <div class="distant"></div>
+      <form method="post" action="{% url 'favori-ajouter' %}">{% csrf_token %}<input type="hidden" name="titre" value="{% titre_retenu %}"><input type="hidden" name="url" value="{% adresse_page %}"><button><i class="ic ic-plus" aria-hidden="true"></i>Ajouter cette page</button></form>
+      <a href="{% url 'favoris' %}">Mes favoris</a>
+    </div>
+  </details>
   <details class="deroulant compte">
     <summary><i class="ic ic-compte" aria-hidden="true"></i><span>{{ request.user.get_full_name|default:request.user.username }}</span><i class="ic ic-chevron-bas" aria-hidden="true"></i></summary>
     <div class="volet">

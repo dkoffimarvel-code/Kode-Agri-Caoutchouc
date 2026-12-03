@@ -1,4 +1,4 @@
-"""Balises du cadre de l'écran : icônes, onglets, barre d'état."""
+"""Balises du cadre de l'écran : icônes, onglets, titre et adresse de la page, barre d'état."""
 import html
 
 from django import template
@@ -34,6 +34,19 @@ def titre_page(parser, token):
     contenu = parser.parse(('endtitre_page',))
     parser.delete_first_token()
     return TitreDePage(contenu)
+
+
+@register.simple_tag(takes_context=True)
+def titre_retenu(context):
+    """Le titre de la page en cours, tel que `{% titre_page %}` l'a retenu."""
+    return context.render_context.get(TITRE_DE_PAGE, '')
+
+
+@register.simple_tag(takes_context=True)
+def adresse_page(context):
+    """L'adresse où retrouver la page en cours (voir `onglets.adresse_de_la_page`)."""
+    request = context.get('request')
+    return onglets.adresse_de_la_page(request) if request is not None else ''
 
 
 @register.inclusion_tag('_onglets.html', takes_context=True, name='onglets')

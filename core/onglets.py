@@ -119,18 +119,26 @@ def remplis(parametres):
     return garde
 
 
+def adresse_de_la_page(request):
+    """L'adresse où retrouver la page en cours. Pour une liste : ses seuls paramètres remplis — la grille les envoie
+    tous — et sans l'export, qui n'est pas une page où revenir."""
+    adresse = request.get_full_path()
+    trouve = getattr(request, 'resolver_match', None)
+    if trouve is not None and trouve.url_name == 'liste':
+        parametres = remplis(request.GET)
+        parametres.pop('export', None)
+        recherche = parametres.urlencode()
+        adresse = adresse.partition('?')[0] + (f'?{recherche}' if recherche else '')
+    return adresse
+
+
 def suivre(request, titre_page=''):
     """Note l'écran de la page en cours parmi les onglets ; rend (les onglets, la clé de l'onglet courant ou None)."""
     ouverts = lire(request)
     cle, titre = _ecran(request, titre_page)
     if cle is None:
         return ouverts, None
-    adresse = request.get_full_path()
-    if request.resolver_match.url_name == 'liste':             # la grille envoie tous ses champs : seuls les remplis
-        parametres = remplis(request.GET)
-        parametres.pop('export', None)                         # un export n'est pas une page où revenir
-        recherche = parametres.urlencode()
-        adresse = adresse.partition('?')[0] + (f'?{recherche}' if recherche else '')
+    adresse = adresse_de_la_page(request)
     chemin, _, recherche = adresse.partition('?')
     if len(adresse) > MAX_ADRESSE:
         adresse, recherche = chemin, ''

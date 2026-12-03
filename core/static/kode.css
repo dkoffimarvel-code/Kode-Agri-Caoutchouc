@@ -56,6 +56,11 @@ details.deroulant>.volet a,details.deroulant>.volet button{display:flex;align-it
 details.deroulant>.volet a:hover,details.deroulant>.volet button:hover{background:var(--neutre-f);text-decoration:none}
 details.deroulant>.volet form{margin:6px 0 0;padding-top:6px;border-top:1px solid var(--trait)}
 details.deroulant>.volet .ic{color:var(--doux)}
+/* Un menu « distant » montre d'abord ce qu'il charge à son ouverture (favoris, filtres), puis ses commandes */
+details.deroulant .distant{max-height:min(50vh,340px);overflow-y:auto}
+details.deroulant .distant:empty+form{margin-top:0;padding-top:0;border-top:0}
+details.deroulant .distant .vide{margin:0;padding:7px 10px;text-align:left;font-size:14px}
+details.deroulant .distant a{overflow-wrap:anywhere}
 details.saisie>.volet{min-width:290px;padding:14px}
 details.saisie .volet label{display:block;font-size:13.5px;color:var(--doux);margin-bottom:3px}
 details.saisie .volet input,details.saisie .volet select{width:100%;margin-bottom:10px}
@@ -295,6 +300,19 @@ section.feuillet>h2 .nombre{color:var(--doux);font-weight:400}
   background:var(--ko-f);color:#7d2a21;font-size:inherit}
 .fiche-saisie .carte>h2{font-size:15px}
 
+/* « Mes favoris » : une ligne par page retenue, qu'on ouvre, renomme, ordonne ou retire */
+ol.favoris{list-style:none;margin:0;padding:0;background:var(--papier);border:1px solid var(--trait);border-radius:6px}
+ol.favoris li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:8px 14px;
+  border-bottom:1px solid var(--trait)}
+ol.favoris li:last-child{border-bottom:0}
+ol.favoris li>a{flex:1 1 220px;min-width:0;font-weight:500;overflow-wrap:anywhere}
+ol.favoris .actions{position:relative}
+ol.favoris .actions>form{display:flex;gap:8px}
+/* Le panneau « Renommer » s'aligne sur le groupe des commandes, pour ne jamais sortir de l'écran */
+ol.favoris details.saisie{position:static}
+ol.favoris details.saisie>.volet{left:0;right:0;min-width:0}
+ol.favoris details.saisie>.volet button{width:100%}
+
 /* Messages */
 .messages{list-style:none;margin:14px 24px 0;padding:0}
 .messages li{padding:9px 13px;border-radius:5px;margin-bottom:6px;background:var(--ok-f);color:#14573a;
@@ -352,6 +370,14 @@ nav.onglets a.accueil span{position:absolute;width:1px;height:1px;overflow:hidde
 .onglet{min-width:116px}
 .barre-outils{position:static;margin:-14px -14px 12px;padding:8px 14px}
 .fiche-saisie>.barre-outils{position:sticky}
+}
+/* Écrans de téléphone : la barre du haut tient en largeur, et ses menus s'ouvrent sur toute la largeur */
+@media(max-width:560px){
+.haut details.deroulant{position:static;min-width:0}
+.haut details.deroulant>.volet{left:8px;right:8px;top:calc(var(--haut) - 4px);min-width:0}
+.haut details.favoris{flex:none}
+.haut details.favoris>summary span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.haut details.compte>summary span{overflow:hidden;text-overflow:ellipsis}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 /* À l'impression d'une page de l'ERP, le cadre disparaît */

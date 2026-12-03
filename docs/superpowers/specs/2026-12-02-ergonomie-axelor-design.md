@@ -331,3 +331,13 @@ gabarits en fragments, les noms internes des fonctions tant qu'ils restent en fr
 - **Saisie, en-tête et erreurs** (§ 5.4) : la modification d'un document garde l'en-tête de sa fiche, barre d'état
   comprise. L'erreur d'ensemble s'annonce dans un bandeau au-dessus des panneaux ; l'erreur et l'aide d'un champ
   restent sous lui. Le formulaire porte la classe `fiche-saisie`, que le script de la tâche 9 reconnaît.
+- **Favoris** (§ 5.5) : le volet du menu « Favoris » porte, dans l'ordre, la liste — chargée à l'ouverture par le
+  script, dans son élément `.distant` —, « Ajouter cette page », puis « Mes favoris ». L'adresse retenue pour une
+  liste est celle que retient son onglet : ses seuls paramètres remplis, sans l'export. Une adresse de plus de 300
+  caractères est refusée avec son propre message, et l'on reste sur la page ; une adresse qui mène hors de l'ERP,
+  ou qui porte un caractère invisible, est refusée. Le titre est nettoyé de ses caractères invisibles et coupé à
+  80 caractères ; vide, l'adresse en tient lieu. Une page déjà retenue ne l'est pas deux fois. Sur « Mes
+  favoris », renommer passe par un panneau, monter et descendre par deux boutons ; retirer ne demande pas de
+  confirmation. Le fragment du menu n'est jamais mis en cache. Sans script, le menu mène à « Mes favoris ».
+  Sous 560 px, la barre du haut ne garde de « Favoris » que l'étoile, abrège le nom du compte et ouvre ses menus
+  sur la largeur de l'écran.
