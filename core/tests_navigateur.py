@@ -928,7 +928,7 @@ class Navigateur(StaticLiveServerTestCase):
 
     def test_si_le_script_ne_se_charge_pas_la_page_reste_celle_sans_script(self):
         page = self.ouvrir('/', largeur=600)
-        page.route('**/kode.js', lambda route: route.abort())
+        page.route(re.compile(r'/kode\.js(\?|$)'), lambda route: route.abort())    # l'adresse porte une empreinte
         self.aller(page, '/e/souches/')
         expect(page.locator('html')).not_to_have_class(re.compile(r'\bjs\b'))
         expect(page.locator('nav.menu')).to_be_visible()                 # pas de tiroir sans rien pour l'ouvrir

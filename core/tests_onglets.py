@@ -406,6 +406,27 @@ class Temoin(Onglets):
             self.assertEqual(self.client.get('/e/usines/').cookies[onglets.TEMOIN]['max-age'], '')
 
 
+    def test_la_deconnexion_retire_le_temoin(self):
+        # signé mais lisible sans la clé, il porte des titres et des recherches : il ne reste pas sur un poste partagé
+        self.client.get('/e/souches/?q=confidentiel')
+        self.assertTrue(self.client.cookies[onglets.TEMOIN].value)
+        reponse = self.client.post('/deconnexion/')
+        self.assertIn(onglets.TEMOIN, reponse.cookies)
+        temoin = reponse.cookies[onglets.TEMOIN]
+        self.assertEqual((temoin.value, temoin['max-age'], temoin['path'], temoin['samesite']), ('', 0, '/', 'Lax'))
+        self.assertEqual(self.client.cookies[onglets.TEMOIN].value, '')
+
+    def test_une_session_finie_retire_le_temoin(self):
+        self.client.get('/e/souches/')
+        visiteur = Client()                                        # le même poste, la session en moins
+        visiteur.cookies[onglets.TEMOIN] = self.client.cookies[onglets.TEMOIN].value
+        reponse = visiteur.get('/e/souches/')
+        self.assertRedirects(reponse, '/connexion/?next=/e/souches/')
+        self.assertIn(onglets.TEMOIN, reponse.cookies)
+        self.assertEqual((reponse.cookies[onglets.TEMOIN].value, reponse.cookies[onglets.TEMOIN]['max-age']), ('', 0))
+        self.assertNotIn(onglets.TEMOIN, Client().get('/connexion/').cookies)     # sans témoin, rien à retirer
+
+
 class Fermeture(Onglets):
     def fermer(self, **champs):
         return self.client.post(FERMER, champs)

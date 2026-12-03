@@ -79,7 +79,12 @@ def retenir(request, ouverts):
 
 
 def poser(reponse, request):
-    """Écrit le témoin si la requête a changé les onglets. S'il dépasse sa taille, les moins récents sont fermés."""
+    """Écrit le témoin si la requête a changé les onglets. S'il dépasse sa taille, les moins récents sont fermés.
+    Sans utilisateur connecté — déconnexion, session finie —, le témoin est retiré : signé mais lisible sans la clé,
+    il porte des titres et des recherches qui n'ont pas à rester sur un poste partagé."""
+    if TEMOIN in request.COOKIES and not request.user.is_authenticated:
+        reponse.delete_cookie(TEMOIN, samesite='Lax')
+        return
     if not getattr(request, '_onglets_a_ecrire', False):
         return
     ouverts = request._onglets

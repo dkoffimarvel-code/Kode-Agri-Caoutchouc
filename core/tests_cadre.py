@@ -3,6 +3,7 @@
 Le cadre ne coûte aucune requête et n'écrit aucun mot dont un autre essai vérifie l'absence : une commande que
 l'utilisateur ne peut pas employer n'est pas affichée.
 """
+import hashlib
 import re
 import tempfile
 from pathlib import Path
@@ -17,7 +18,7 @@ from django.test import RequestFactory, SimpleTestCase, TestCase
 from core import icones
 from core.crud import GROUPES, entree_active
 from core.models import Souche
-from core.templatetags.interface import icone_groupe
+from core.templatetags.interface import icone_groupe, statique
 
 RACINE = Path(__file__).resolve().parent.parent
 MOTS_RESERVES = ('Approuver', 'Modifier', 'Annuler', 'Comptabiliser', 'Recalculer', 'Régulariser', 'Soumettre', 'FCFA',
@@ -139,9 +140,34 @@ class Menu(Base):
         # la classe `js` est posée avant le premier affichage, et retirée si le script ne se charge pas :
         # la page est alors celle « sans script », où tout reste utilisable
         self.assertIn("<script>document.documentElement.className='js'</script>", entete)
-        self.assertIn('<script src="/static/kode.js" defer onerror="document.documentElement.className=\'\'"></script>',
-                      entete)
+        self.assertRegex(entete, r'<script src="/static/kode\.js\?v=[0-9a-f]{10}" defer '
+                                 r'onerror="document\.documentElement\.className=\'\'"></script>')
         self.assertEqual(page.count('<script'), 2)
+
+    def test_les_fichiers_du_cadre_portent_l_empreinte_de_leur_contenu(self):
+        """Un navigateur garde une feuille en cache sous son adresse : l'adresse change quand le fichier change, et
+        la page d'après la mise à jour ne s'habille pas de l'ancienne feuille."""
+        def adresse(nom):
+            empreinte = hashlib.sha1((RACINE / 'core' / 'static' / nom).read_bytes()).hexdigest()[:10]
+            return f'/static/{nom}?v={empreinte}'
+        page = self.client.get('/e/souches/').content.decode()
+        entete = page[:page.index('</head>')]
+        self.assertIn(f'<link rel="stylesheet" href="{adresse("kode.css")}">'
+                      f'<link rel="stylesheet" href="{adresse("icones.css")}">', entete)
+        self.assertIn(f'<script src="{adresse("kode.js")}" defer', entete)
+        self.client.logout()
+        self.assertContains(self.client.get('/connexion/'), f'<link rel="stylesheet" href="{adresse("kode.css")}">')
+
+    def test_l_empreinte_d_un_fichier_suit_son_contenu(self):
+        with tempfile.TemporaryDirectory() as dossier, self.settings(STATICFILES_DIRS=[dossier]):
+            feuille = Path(dossier) / 'essai-empreinte.css'
+            feuille.write_text('a{color:red}', encoding='utf-8')
+            avant = statique('essai-empreinte.css')
+            self.assertRegex(avant, r'^/static/essai-empreinte\.css\?v=[0-9a-f]{10}$')
+            self.assertEqual(statique('essai-empreinte.css'), avant)             # stable tant que le fichier l'est
+            feuille.write_text('a{color:blue}', encoding='utf-8')
+            self.assertNotEqual(statique('essai-empreinte.css'), avant)
+        self.assertEqual(statique('introuvable.css'), '/static/introuvable.css')  # servi d'ailleurs : l'adresse seule
 
 
 class Icones(SimpleTestCase):
@@ -235,7 +261,7 @@ class Script(SimpleTestCase):
         script = (RACINE / 'core' / 'static' / 'kode.js').read_text(encoding='utf-8')
         self.assertIn("'use strict';", script)
         self.assertNotRegex(script, r'\b(import|require)\b')              # aucune dépendance
-        self.assertIn("{% static 'kode.js' %}", (RACINE / 'core/templates/base.html').read_text(encoding='utf-8'))
+        self.assertIn("{% statique 'kode.js' %}", (RACINE / 'core/templates/base.html').read_text(encoding='utf-8'))
         for gabarit in ('core/templates/connexion.html', 'core/templates/impression.html',
                         'rh/templates/rh/borne.html'):
             self.assertNotIn('kode.js', (RACINE / gabarit).read_text(encoding='utf-8'), gabarit)

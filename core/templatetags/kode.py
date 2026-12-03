@@ -4,7 +4,7 @@ from decimal import Decimal
 from django import template
 from django.db import models
 from django.utils.html import conditional_escape, format_html, strip_tags
-from django.utils.safestring import mark_safe
+from django.utils.safestring import SafeData, mark_safe
 
 from core.crud import formater, nombre, ressource_de, valeur_cellule
 
@@ -92,7 +92,9 @@ def cellule(context, obj, chemin, lien=False):
     if isinstance(brute, (Decimal, int, float)) and not isinstance(brute, bool):
         classe = 'num'
     else:
-        texte = strip_tags(rendu)
+        # seul un balisage rendu ici (lien, badge) a des balises à retirer ; le texte d'un document se lit tel quel :
+        # s'il en imite trop, Django refuserait de les retirer et la page entière répondrait 400
+        texte = strip_tags(rendu) if isinstance(rendu, SafeData) else str(rendu)
         badge = str(rendu).startswith('<span class="badge')
         if est_un_code(texte) and not badge:
             classe = 'code'

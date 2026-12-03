@@ -332,8 +332,10 @@ note suffisent, comme avant.
 À l'arrivée de la nouvelle interface, `migrate` crée deux tables, vides : les favoris et les filtres enregistrés.
 Aucune donnée existante n'est touchée et `initialiser` n'a rien à ajouter. Les adresses des écrans n'ont pas
 changé : les liens gardés dans un courriel ou un signet restent valables. Le navigateur de chaque utilisateur
-reçoit deux témoins : `kode_onglets` (ses onglets ouverts — signé, lié à son compte) et `kode_menu` (menu replié
-ou non).
+reçoit deux témoins : `kode_onglets` (ses onglets ouverts — signé, lié à son compte, retiré à la déconnexion) et
+`kode_menu` (menu replié ou non). Les feuilles de style et le script de l'interface sont demandés sous une adresse
+qui porte l'empreinte de leur contenu (`kode.css?v=…`) : après la mise à jour, aucun navigateur ne garde l'ancienne
+présentation en cache.
 
 ```bash
 python manage.py test
@@ -370,7 +372,7 @@ et les adresses n'ont pas changé.
 - **Barre d'outils** — « Nouveau », « Actualiser », la recherche de la liste, le menu « Filtres », « Exporter », puis
   la position (« 1 – 50 sur 213 ») avec la page précédente et la suivante, et le choix entre la grille et les cartes.
 - **Tri** — cliquer un en-tête trie par cette colonne, recliquer inverse le sens, une troisième fois rend l'ordre de
-  l'écran. Les colonnes calculées ne se trient pas.
+  l'écran. Les cases vides viennent en dernier, dans les deux sens. Les colonnes calculées ne se trient pas.
 - **Recherche par colonne** — une ligne de saisie sous les en-têtes : un texte se cherche par ce qu'il contient, une
   liste de choix par sa valeur, une date par son jour, un nombre par comparaison (`1500`, `>1000`, `<=2000`,
   `1000..2000`), un document lié par son numéro, son code ou son nom. Une saisie incomprise ne filtre pas et le champ
@@ -404,8 +406,8 @@ Le tri, la recherche et l'export passent par la sélection de l'écran : ils ne 
 ### Favoris
 
 « Favoris → Ajouter cette page » retient l'adresse courante sous le titre de la page — une liste avec ses filtres,
-par exemple. « Mes favoris » permet de les renommer, de les ordonner et de les retirer. Favoris et filtres sont
-propres à chaque utilisateur.
+par exemple. « Mes favoris » permet de les renommer, de les ordonner et de les retirer. Les favoris sont propres à
+chaque utilisateur ; un filtre enregistré l'est aussi, tant que son auteur ne le partage pas.
 
 ### Ce qui est écarté
 

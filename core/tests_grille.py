@@ -16,7 +16,7 @@ from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.db import connection
 from django.db.models import Q
-from django.db.models.lookups import IsNull
+from django.db.models.lookups import Exact, IsNull
 from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -34,6 +34,8 @@ from planteurs.models import TicketPesee
 from production.models import Colis, ControleReception
 
 INVALIDE = 'class="invalide" aria-invalid="true"'
+# plus de cinquante balises imbriquées : Django refuse de les retirer (SuspiciousOperation, la page répondrait 400)
+PIEGE = '<' * 51 + 's>' * 51
 SAISIE = r'<(?:input|select|button)\b[^>]*>'
 
 
@@ -211,6 +213,24 @@ class Codes(Demo):
                          'alert(&quot;<span class="code">A-2</span>&quot;)&lt;/script&gt; '
                          '&lt;span class=&quot;code&quot;&gt;</td>')
 
+    def test_un_texte_qui_imite_trop_de_balises_reste_un_texte(self):
+        self.a.libelle = PIEGE
+        self.assertEqual(self.cellule(self.a, 'libelle'), f'<td class="">{escape(PIEGE)}</td>')
+        self.assertEqual(self.cellule(self.a, 'libelle', True),
+                         f'<td class=""><a href="/e/souches/{self.a.pk}/">{escape(PIEGE)}</a></td>')
+
+    def test_un_texte_piege_ne_ferme_ni_la_liste_ni_la_fiche_ni_l_historique(self):
+        """Quiconque écrit un champ de texte, ou motive un refus, ne ferme pas la page aux autres."""
+        commande = Reception.objects.exclude(commande=None).order_by('pk').first().commande
+        Tiers.objects.filter(pk=commande.fournisseur_id).update(localite=PIEGE)
+        commande.lignes.update(precision=PIEGE)
+        Historique.objects.create(utilisateur=self.chef, objet_type='Commande', objet_id=str(commande.pk),
+                                  objet_repr=str(commande), action='Refus', detail=PIEGE)
+        for adresse in (f'/e/fournisseurs/?q={commande.fournisseur.code}', f'/e/commandes-achat/{commande.pk}/',
+                        '/e/historique/'):
+            with self.subTest(adresse=adresse):
+                self.assertContains(self.client.get(adresse), escape(PIEGE))
+
     def test_un_renvoi_garde_son_libelle_tel_quel(self):
         # son libellé a déjà sa place (classe « renvoi ») : « FRN-0002 — CFAO Équipement » reste un seul texte
         reception = Reception.objects.exclude(commande=None).order_by('pk').first()
@@ -299,6 +319,19 @@ class Tri(Demo):
         inverse = [o.date_besoin for o in self.client.get('/e/demandes-achat/?tri=-date_besoin').context['page_obj']]
         self.assertEqual(inverse, dates[::-1] + vides * [None])
 
+    def test_un_texte_laisse_vide_vient_en_dernier_dans_les_deux_sens(self):
+        """Un texte laissé vide vaut '' dans la base, non NULL : à l'écran, c'est la même case vide."""
+        Souche.objects.filter(pk=self.a.pk).update(prefixe='ZB')
+        Souche.objects.filter(pk=self.c.pk).update(prefixe='ZA')
+        self.assertEqual(self.souches('&tri=prefixe')[1], ['C', 'A', 'B'])
+        self.assertEqual(self.souches('&tri=-prefixe')[1], ['A', 'C', 'B'])
+
+    def test_un_choix_qui_nomme_sa_valeur_vide_se_trie_comme_les_autres(self):
+        # « Année dans le numéro » : '' s'y lit « Non » — ce n'est pas une case vide
+        self.assertEqual([o.annee for o in (self.a, self.b, self.c)], ['AAAA', 'AAAAMM', ''])
+        self.assertEqual(self.souches('&tri=annee')[1], ['C', 'A', 'B'])
+        self.assertEqual(self.souches('&tri=-annee')[1], ['B', 'A', 'C'])
+
     def test_des_valeurs_egales_gardent_l_ordre_de_l_ecran(self):
         Souche.objects.create(code='ZZT-0', libelle='Essai pareil')         # créée en dernier, première par son code
         Souche.objects.filter(code__startswith='ZZT-').update(libelle='Essai pareil')
@@ -351,6 +384,9 @@ class Tri(Demo):
             return self.client.get(adresse).context['page_obj'].paginator.object_list.query.order_by
         self.assertEqual(termes('/e/souches/?tri=code')[0], 'code')
         self.assertIsInstance(termes('/e/demandes-achat/?tri=date_besoin')[0], IsNull)
+        self.assertEqual(termes('/e/souches/?tri=libelle')[0], 'libelle')          # un texte obligatoire non plus
+        self.assertEqual(termes('/e/souches/?tri=annee')[0], 'annee')              # ni un choix qui nomme son vide
+        self.assertIsInstance(termes('/e/souches/?tri=prefixe')[0], Exact)
 
     def test_un_tri_finit_toujours_par_la_cle(self):
         """Des lignes que ni la colonne ni l'ordre de l'écran ne départagent gardent leur place de page en page."""
@@ -646,6 +682,12 @@ class Recherche(Demo):
         self.assertTrue(0 < finis.count() < Article.objects.count())
         filtre = next(f for f in self.client.get('/e/grille-grades/').context['filtres'] if f['nom'] == 'article')
         self.assertEqual(filtre['options'], [(str(a.pk), str(a)) for a in finis])
+
+    def test_un_filtre_par_lien_propose_au_plus_trois_cents_documents(self):
+        Article.objects.bulk_create(Article(code=f'ZZ-{n:03d}', designation=f'Grade d\'essai {n}', categorie='PF')
+                                    for n in range(320))
+        filtre = next(f for f in self.client.get('/e/grille-grades/').context['filtres'] if f['nom'] == 'article')
+        self.assertEqual(len(filtre['options']), 300)
 
     def test_sans_recherche_la_liste_ne_pose_aucun_critere(self):
         """Une liste ouverte sans rien chercher lit sa table telle quelle : ni recherche vide, ni jointure."""
@@ -1205,6 +1247,29 @@ class TousLesEcrans(Demo):
                         cherchees += 1
         self.assertGreater(tries, 1500)                    # plus de sept cent cinquante colonnes, dans les deux sens
         self.assertGreater(cherchees, 600)
+
+    def test_un_texte_piege_s_affiche_dans_chaque_colonne_de_texte(self):
+        """Le pendant, pour l'affichage, de la recherche hostile : aucune cellule ne lève, quel que soit le texte."""
+        contexte, rendues = {'request': self.requete()}, 0
+
+        def rendre(objet, colonnes):
+            textes = [c for c in colonnes if '__' not in c and grille.nature(type(objet), c) == 'texte']
+            for chemin in textes:
+                setattr(objet, chemin, PIEGE)
+                for lien in (False, True):
+                    self.assertIn(escape(PIEGE), cellule(contexte, objet, chemin, lien), chemin)
+            return len(textes)
+        for slug, r in REGISTRE.items():
+            objet = r.queryset_liste(self.requete()).first()
+            if objet is None:
+                continue
+            with self.subTest(ecran=slug):
+                rendues += rendre(objet, r.colonnes)
+                for l in r.lignes:
+                    ligne = getattr(objet, l.attr).first()
+                    if ligne is not None:
+                        rendues += rendre(ligne, l.colonnes)
+        self.assertGreater(rendues, 150)
 
     def test_chaque_ecran_s_affiche_trie_et_cherche(self):
         for slug, r in REGISTRE.items():
