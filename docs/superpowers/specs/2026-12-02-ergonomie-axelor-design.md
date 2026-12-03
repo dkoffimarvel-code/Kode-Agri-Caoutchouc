@@ -282,11 +282,14 @@ gabarits en fragments, les noms internes des fonctions tant qu'ils restent en fr
   dont il sortirait (`position: sticky`) ; les autres onglets se resserrent jusqu'à 128 px, pas en deçà.
 - **Témoin des onglets** (§ 5.1) : il dure autant que le témoin de session, suit son réglage `Secure`, et n'est renvoyé
   que si l'état a changé ; vide, il est retiré. Une seule entrée d'une forme inattendue fait ignorer le témoin entier.
+  Sans utilisateur connecté — déconnexion, session finie —, il est retiré : signé mais lisible sans la clé, il porte
+  des titres et des recherches qui n'ont pas à rester sur un poste partagé (revue d'ensemble).
 - **Adresse locale** : un chemin de l'ERP (`/…`), jamais une adresse complète, même vers le même hôte ;
   `adresse_locale(url)` n'a donc pas besoin de la requête.
 - **Liste, départage du tri** (§ 5.2) : à valeurs égales, l'ordre propre à l'écran départage, puis la clé ; les
-  valeurs vides viennent en dernier dans les deux sens. Une colonne qui lie un document sans ordre propre (un
-  utilisateur) se trie par son nom.
+  valeurs vides — nulles, ou texte laissé vide — viennent en dernier dans les deux sens ; un choix qui nomme sa
+  valeur vide (« Non ») se trie comme les autres. Une colonne qui lie un document sans ordre propre (un utilisateur)
+  se trie par son nom.
 - **Liste, paramètres vides** (§ 5.2) : l'onglet d'une liste, ses liens de tri et de page ne retiennent que les
   paramètres remplis ; les autres pages gardent les leurs tels quels.
 - **Liste, saisies incomprises** (§ 5.2) : la règle « ne filtre pas et se signale » vaut aussi pour les filtres
@@ -416,3 +419,11 @@ gabarits en fragments, les noms internes des fonctions tant qu'ils restent en fr
   menu et les barres collées y restent à leur place —, à la densité 2, dans un navigateur réglé en français ; le
   suivi des prestations externes, qui défile à cette largeur, est pris à 1 600 px. Le `README` reçoit une section
   « Interface » et montre trois de ces captures ; il n'en montrait aucune.
+- **Revue d'ensemble** : quatre corrections. La cellule d'un tableau ne retire de balises que du balisage qu'elle a
+  rendu (lien, badge) : le texte d'un document se lit tel quel et s'affiche échappé — un texte imitant plus de
+  cinquante balises imbriquées faisait répondre 400 à la liste, à la fiche ou à l'historique. Le témoin des onglets
+  est retiré dès qu'aucun utilisateur n'est connecté. Un texte laissé vide se trie comme une valeur nulle. Les
+  fichiers de l'interface (`kode.css`, `icones.css`, `kode.js`) sont demandés sous une adresse qui porte l'empreinte
+  de leur contenu (`?v=` et dix chiffres) : `kode.css` garde son nom alors que son contenu est réécrit, et un
+  navigateur qui gardait l'ancienne feuille en cache aurait habillé la nouvelle page avec elle. `papier.css`, figée,
+  garde son adresse.

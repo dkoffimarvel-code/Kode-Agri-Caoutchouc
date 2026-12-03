@@ -17,8 +17,8 @@ from itertools import islice
 from django.conf import settings
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models
-from django.db.models import F, Q
-from django.db.models.lookups import IsNull
+from django.db.models import F, Q, Value
+from django.db.models.lookups import Exact, IsNull
 from django.http import StreamingHttpResponse
 from django.utils import timezone
 
@@ -203,6 +203,13 @@ def _peut_etre_vide(modele, chemin):
     return False
 
 
+def _texte_vide(champ):
+    """Vrai si la colonne est un texte qu'on peut laisser vide : '' s'y lit comme une case vide, au même titre qu'une
+    valeur nulle — sauf si un choix lui donne un nom (« Non »)."""
+    return (isinstance(champ, (models.CharField, models.TextField, models.FileField)) and champ.blank
+            and '' not in dict(champ.flatchoices))
+
+
 def _ordre_de_l_ecran(qs):
     """L'ordre que la liste a sans tri : il départage les lignes que la colonne triée ne distingue pas."""
     if qs.query.order_by:
@@ -213,8 +220,8 @@ def _ordre_de_l_ecran(qs):
 def trier(r, request, qs):
     """Trie par la colonne que nomme le paramètre `tri` (« code », ou « -code » pour l'ordre inverse). Rend (le jeu
     d'objets, le tri retenu) ; le tri est '' si le paramètre ne nomme pas une colonne de l'écran qui soit un champ de
-    la base. Les valeurs nulles viennent en dernier dans les deux sens ; un lien se trie dans l'ordre propre au
-    document lié, à défaut par son nom."""
+    la base. Les valeurs vides — nulles, ou texte laissé vide — viennent en dernier dans les deux sens ; un lien se
+    trie dans l'ordre propre au document lié, à défaut par son nom."""
     demande = request.GET.get('tri', '')
     chemin = demande.removeprefix('-')
     champ = champ_de_colonne(r.modele, chemin) if chemin in r.colonnes else None
@@ -224,6 +231,8 @@ def trier(r, request, qs):
     if _est_un_lien(champ) and not champ.related_model._meta.ordering:
         cle = '__'.join([chemin, *champs_de_nom(champ.related_model)[:1]])
     termes = [IsNull(F(chemin), True)] if _peut_etre_vide(r.modele, chemin) else []     # faux, puis vrai
+    if _texte_vide(champ):
+        termes.append(Exact(F(chemin), Value('')))                                      # de même
     termes.append('-' + cle if demande.startswith('-') else cle)
     return qs.order_by(*termes, *_ordre_de_l_ecran(qs), 'pk'), demande
 

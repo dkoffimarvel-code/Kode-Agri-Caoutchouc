@@ -1,7 +1,12 @@
 """Balises du cadre de l'écran : icônes, onglets, titre et adresse de la page, barre d'état."""
+import hashlib
 import html
+import os
+from functools import lru_cache
 
 from django import template
+from django.contrib.staticfiles import finders
+from django.templatetags.static import static
 from django.utils.html import format_html, format_html_join, strip_tags
 
 from core import fiche, icones, onglets
@@ -13,6 +18,25 @@ register = template.Library()
 def icone_groupe(groupe):
     """Le nom de l'icône d'un groupe du menu."""
     return icones.GROUPES.get(groupe, icones.DEFAUT)
+
+
+@lru_cache(maxsize=32)
+def _empreinte(chemin, _modifie, _taille):
+    """Les dix premiers chiffres de l'empreinte du fichier ; relue seulement quand sa date ou sa taille change."""
+    with open(chemin, 'rb') as fichier:
+        return hashlib.sha1(fichier.read()).hexdigest()[:10]
+
+
+@register.simple_tag
+def statique(nom):
+    """L'adresse d'un fichier statique, suivie de l'empreinte de son contenu (« /static/kode.css?v=… »). Un navigateur
+    garde une feuille en cache sous son adresse ; celle-ci change dès que le fichier change : après une mise à jour,
+    la page ne s'habille pas de l'ancienne feuille. Fichier introuvable ici (servi d'ailleurs) : l'adresse seule."""
+    adresse, chemin = static(nom), finders.find(nom)
+    if not chemin:
+        return adresse
+    etat = os.stat(chemin)
+    return f'{adresse}?v={_empreinte(chemin, etat.st_mtime_ns, etat.st_size)}'
 
 
 TITRE_DE_PAGE = 'kode_titre_page'      # le titre rendu dans <title>, que la barre d'onglets reprend plus bas

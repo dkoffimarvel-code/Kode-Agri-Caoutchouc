@@ -1,9 +1,9 @@
-{% load static interface %}<!doctype html>
+{% load interface %}<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% titre_page %}{% block titre %}ERP KODE{% endblock %}{% endtitre_page %} — ERP KODE</title>
-<link rel="stylesheet" href="{% static 'kode.css' %}"><link rel="stylesheet" href="{% static 'icones.css' %}">
+<link rel="stylesheet" href="{% statique 'kode.css' %}"><link rel="stylesheet" href="{% statique 'icones.css' %}">
 <script>document.documentElement.className='js'</script>
-<script src="{% static 'kode.js' %}" defer onerror="document.documentElement.className=''"></script></head>
+<script src="{% statique 'kode.js' %}" defer onerror="document.documentElement.className=''"></script></head>
 <body{% if request.COOKIES.kode_menu == 'replie' %} class="menu-replie"{% endif %}>
 <a class="evitement" href="#contenu">Aller au contenu</a>
 <header class="haut">
