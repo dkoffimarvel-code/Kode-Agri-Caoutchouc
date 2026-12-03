@@ -647,6 +647,12 @@ class Recherche(Demo):
         filtre = next(f for f in self.client.get('/e/grille-grades/').context['filtres'] if f['nom'] == 'article')
         self.assertEqual(filtre['options'], [(str(a.pk), str(a)) for a in finis])
 
+    def test_un_filtre_par_lien_propose_au_plus_trois_cents_documents(self):
+        Article.objects.bulk_create(Article(code=f'ZZ-{n:03d}', designation=f'Grade d\'essai {n}', categorie='PF')
+                                    for n in range(320))
+        filtre = next(f for f in self.client.get('/e/grille-grades/').context['filtres'] if f['nom'] == 'article')
+        self.assertEqual(len(filtre['options']), 300)
+
     def test_sans_recherche_la_liste_ne_pose_aucun_critere(self):
         """Une liste ouverte sans rien chercher lit sa table telle quelle : ni recherche vide, ni jointure."""
         self.assertFalse(self.client.get('/e/souches/').context['page_obj'].paginator.object_list.query.where)

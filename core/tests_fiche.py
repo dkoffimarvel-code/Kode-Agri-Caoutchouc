@@ -19,7 +19,7 @@ from django.utils.html import escape
 from achats.models import AvenantCommande, CommandeAchat, DemandeAchat
 from core import fiche
 from core.crud import REGISTRE, fabrique
-from core.models import Historique, Souche, Tiers
+from core.models import Historique, PieceJointe, Souche, Tiers
 from frais.models import NoteFrais
 
 OUTILS = '<div class="barre-outils">'
@@ -221,6 +221,42 @@ class Fiche(Base):
         for libelle, url in liens:
             self.assertIn(f'<a class="btn" href="{escape(url)}">{escape(libelle)}</a>', barre)
 
+    def test_supprimer_ne_s_offre_que_la_ou_la_suppression_est_permise(self):
+        page, contenu = self.fiche()                               # un écran sans suppression : rien, même au chef
+        self.assertFalse(page.context['peut_supprimer'])
+        self.assertNotIn('Supprimer</button>', contenu)
+        note = NoteFrais.objects.exclude(statut='BROUILLON').order_by('pk').first()
+        page, contenu = self.fiche(note, 'notes-frais')            # un document qui n'est plus modifiable : rien
+        self.assertFalse(page.context['peut_supprimer'])
+        self.assertNotIn('Supprimer</button>', contenu)
+        r = REGISTRE['bareme-missions']                            # qui lit l'écran sans y agir ne supprime pas
+        self.assertTrue(r.suppression)
+        page, contenu = self.fiche(r.modele.objects.order_by('pk').first(), 'bareme-missions', self.lecteur)
+        self.assertFalse(page.context['peut_agir'])
+        self.assertFalse(page.context['peut_supprimer'])
+        self.assertNotIn('Supprimer</button>', contenu)
+
+    def actions_de_ligne(self, objet, slug, volet, utilisateur):
+        """Les libellés des actions offertes sur les lignes d'un volet de la fiche, à ce profil."""
+        page, _contenu = self.fiche(objet, slug, User.objects.get(username=utilisateur))
+        tableau = next(t for t in page.context['tableaux'] if t['l'].titre == volet)
+        self.assertTrue(tableau['objets'], volet)
+        return {a.libelle for _ligne, offertes in tableau['objets'] for a in offertes}
+
+    def test_une_action_de_ligne_suit_ses_roles_a_defaut_ceux_de_l_ecran(self):
+        # sans rôles propres, ceux de l'écran : qui lit l'ordre de fabrication sans y agir n'a aucune action de ligne
+        ordre = REGISTRE['of-production'].modele.objects.order_by('pk').first()
+        ordre.paniers.update(statut='BROUILLON')
+        paniers = 'Déclaration des paniers'
+        self.assertEqual(self.actions_de_ligne(ordre, 'of-production', paniers, 'production'),
+                         {'Passer au contrôle', 'Valider'})
+        self.assertEqual(self.actions_de_ligne(ordre, 'of-production', paniers, 'compta'), set())
+        # avec ses rôles propres, eux seuls : la note de frais s'ouvre à qui l'approuve, pas ses corrections comptables
+        note = NoteFrais.objects.filter(statut='APPROUVEE').exclude(approbateur=None).order_by('pk').first()
+        self.assertEqual(self.actions_de_ligne(note, 'notes-frais', 'Dépenses', 'compta'),
+                         {'Catégorie et TVA', 'Imputation'})
+        self.assertEqual(self.actions_de_ligne(note, 'notes-frais', 'Dépenses', note.approbateur.username), set())
+
     def test_les_actions_du_circuit_sont_dans_le_panneau_lateral(self):
         page, contenu = self.fiche(utilisateur=self.acheteuse)
         self.assertEqual([a.libelle for a in page.context['actions']], ['Envoyer en validation'])
@@ -257,6 +293,16 @@ class Fiche(Base):
         for _titre, champs in sections:
             for libelle, _chemin in champs:
                 self.assertIn(f'<dt>{escape(libelle)}</dt>', principal)
+
+    def test_sans_section_la_fiche_montre_tous_les_champs_de_l_ecran(self):
+        r = REGISTRE['souches']
+        self.assertFalse(r.sections)
+        page, contenu = self.fiche(self.souche, 'souches')
+        sections = [(titre, [chemin for _libelle, chemin in champs]) for titre, champs in page.context['sections']]
+        self.assertEqual(sections, [('', list(r.champs))])
+        self.assertEqual((contenu.count('<dl class="fiche">'), contenu.count('<dt>')), (1, len(r.champs)))
+        for libelle in ('Code souche', 'Libellé', 'Préfixe', 'Longueur du compteur'):
+            self.assertIn(f'<dt>{libelle}</dt>', contenu)
 
     def test_le_gabarit_de_l_ecran_reste_en_pleine_largeur(self):
         avenant = AvenantCommande.objects.order_by('pk').first()
@@ -298,6 +344,36 @@ class Fiche(Base):
         self.assertIn('<b>Essai</b>', fil)
         self.assertIn('Un détail &lt;i&gt;brut&lt;/i&gt;', fil)
 
+    def test_les_justificatifs_d_une_ligne_ne_sont_que_les_siens(self):
+        note = NoteFrais.objects.filter(depenses__isnull=False).order_by('pk').first()
+        depense = note.depenses.order_by('pk').first()
+        PieceJointe.objects.create(objet_type=depense._meta.label, objet_id=depense.pk, fichier='pieces/ticket.pdf',
+                                   libelle='ticket.pdf')
+        # la pièce d'un autre document qui porte le même identifiant ne s'y mêle pas
+        PieceJointe.objects.create(objet_type=self.commande._meta.label, objet_id=depense.pk,
+                                   fichier='pieces/intrus.pdf', libelle='intrus.pdf')
+        # ni celle d'une dépense d'une autre note, que la fiche ne lit même pas
+        ailleurs = type(depense).objects.exclude(note=note).order_by('pk').first()
+        PieceJointe.objects.create(objet_type=depense._meta.label, objet_id=ailleurs.pk, fichier='pieces/autre.pdf',
+                                   libelle='autre.pdf')
+        page, contenu = self.fiche(note, 'notes-frais')
+        pieces = next(t['pieces'] for t in page.context['tableaux'] if t['pieces'] is not None)
+        self.assertEqual({cle: [p.libelle for p in liste] for cle, liste in pieces.items()},
+                         {depense.pk: ['ticket.pdf']})
+        self.assertIn('ticket.pdf</a>', contenu)
+        self.assertNotIn('intrus.pdf', contenu)
+        self.assertNotIn('autre.pdf', contenu)
+
+    def test_l_historique_est_celui_du_document(self):
+        genre = self.commande._meta.verbose_name.capitalize()
+        ailleurs = CommandeAchat.objects.exclude(pk=self.commande.pk).order_by('pk').first()
+        Historique.objects.create(objet_type=genre, objet_id=str(self.commande.pk), action='Ici')
+        Historique.objects.create(objet_type=genre, objet_id=str(ailleurs.pk), action='Ailleurs')
+        page = self.client.get(reverse('detail', args=['commandes-achat', self.commande.pk]))
+        self.assertEqual({h.objet_id for h in page.context['historique']}, {str(self.commande.pk)})
+        self.assertContains(page, '<b>Ici</b>')
+        self.assertNotContains(page, '<b>Ailleurs</b>')
+
     def test_un_tableau_vide_sans_saisie_n_a_pas_de_volet(self):
         _page, contenu = self.fiche(self.souche, 'souches')        # ni lignes, ni pièces jointes, ni historique
         self.assertNotIn('<section', contenu)
@@ -321,6 +397,12 @@ class Fiche(Base):
         sans_creation = next(slug for slug, r in REGISTRE.items() if not r.creation and r.modele.objects.exists())
         r = REGISTRE[sans_creation]
         page, contenu = self.fiche(r.modele.objects.order_by('pk').first(), sans_creation, self.chef)
+        self.assertFalse(page.context['peut_creer'])
+        self.assertNotIn('Nouveau</a>', contenu)
+        # ni sur un écran qui n'a rien à saisir : sa page de création n'existe pas
+        with mock.patch.object(REGISTRE['souches'], 'champs', None):
+            page, contenu = self.fiche(self.souche, 'souches')
+            self.assertEqual(self.client.get(reverse('creer', args=['souches'])).status_code, 404)
         self.assertFalse(page.context['peut_creer'])
         self.assertNotIn('Nouveau</a>', contenu)
 
@@ -453,6 +535,22 @@ class Saisie(Base):
         page = self.client.get(adresse)
         self.assertContains(page, '<div class="onglet courant" data-cle="e:commandes-achat" ')
         self.assertEqual(page.content.decode().count('data-cle='), 1)
+
+    def test_la_modification_d_une_ligne_enregistre_et_le_dit(self):
+        ligne = self.commande.lignes.order_by('pk').first()
+        adresse = reverse('ligne_modifier', args=['commandes-achat', self.commande.pk, 'lignes', ligne.pk])
+        saisie = {'article': ligne.article_id, 'quantite': '7', 'prix_unitaire': '1250', 'precision': 'Essai',
+                  'centre_cout': ligne.centre_cout_id or ''}
+        page = self.client.post(adresse, {**saisie, 'quantite': 'sept'})     # une saisie refusée : rien ne change
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'Saisissez un nombre.')
+        self.assertContains(page, 'value="Essai"')                           # … et rien n'est perdu
+        self.assertNotEqual(self.commande.lignes.get(pk=ligne.pk).precision, 'Essai')
+        page = self.client.post(adresse, saisie, follow=True)
+        self.assertRedirects(page, reverse('detail', args=['commandes-achat', self.commande.pk]))
+        self.assertContains(page, '<li class="success">Ligne modifiée.</li>')
+        ligne.refresh_from_db()
+        self.assertEqual((ligne.quantite, ligne.prix_unitaire, ligne.precision), (7, 1250, 'Essai'))
 
     def test_aucun_champ_n_est_perdu_ni_double_sur_aucun_ecran(self):
         ecrans = 0
