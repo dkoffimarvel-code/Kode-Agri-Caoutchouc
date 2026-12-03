@@ -69,14 +69,32 @@ class Favoris(Base):
         self.assertEqual([(f.titre, f.ordre) for f in Favori.objects.all()],
                          [('Souches de numérotation', 1), ('Usines', 2)])
 
+    def test_le_rang_d_un_favori_ne_compte_que_ceux_de_son_utilisateur(self):
+        Favori.objects.create(utilisateur=self.autre, titre='Chez l\'autre', url='/e/usines/', ordre=7)
+        self.ajouter('/e/souches/', 'Souches')
+        self.assertEqual(Favori.objects.get(utilisateur=self.chef).ordre, 1)
+
     def test_le_titre_se_coupe_a_sa_longueur(self):
         self.ajouter('/e/souches/', 'T' * 200)
         self.assertEqual(self.titres(), ['T' * 80])
+        self.ajouter('/e/usines/', 79 * 'U' + ' suite')                  # coupé sur un blanc, qui ne reste pas
+        self.assertEqual(self.titres(), ['T' * 80, 'U' * 79])
+
+    def test_un_favori_ajoute_apres_des_retraits_se_range_le_dernier(self):
+        for n, url in enumerate(('/e/souches/', '/e/usines/', '/e/articles/'), 1):
+            self.ajouter(url, f'Page {n}')
+        for favori in Favori.objects.filter(utilisateur=self.chef)[:2]:
+            self.operer(favori, 'retirer')
+        self.ajouter('/e/entrepots/', 'Page 4')
+        self.assertEqual(self.titres(), ['Page 3', 'Page 4'])
 
     def test_le_titre_se_nettoie(self):
         self.ajouter('/e/souches/', '  Souches \n de\tnumérotation\x00 ')
         self.ajouter('/e/usines/', ' \n ')                         # sans titre : l'adresse en tient lieu
         self.assertEqual(self.titres(), ['Souches de numérotation', '/e/usines/'])
+        longue = '/e/articles/?q=' + 100 * 'a'
+        self.ajouter(longue, '')                                   # … coupée à la longueur d'un titre
+        self.assertEqual(self.titres()[2:], [longue[:80]])
 
     def test_une_adresse_qui_n_est_pas_locale_est_refusee(self):
         for url in ('https://ailleurs.example/', '//ailleurs.example/', '/\\ailleurs.example', 'javascript:alert(1)',
@@ -129,6 +147,7 @@ class Favoris(Base):
         un, deux, trois = Favori.objects.filter(utilisateur=self.chef)
         self.assertRedirects(self.operer(trois, 'monter'), reverse('favoris'), fetch_redirect_response=False)
         self.assertEqual(self.titres(), ['Page 1', 'Page 3', 'Page 2'])
+        self.assertEqual([f.ordre for f in Favori.objects.filter(utilisateur=self.chef)], [1, 2, 3])
         self.operer(trois, 'monter')
         self.assertEqual(self.titres(), ['Page 3', 'Page 1', 'Page 2'])
         self.operer(trois, 'monter')                                # déjà le premier
@@ -153,6 +172,14 @@ class Favoris(Base):
         self.assertEqual(self.titres(), ['Page 3', 'Page 1'])
         autre = Favori.objects.get(utilisateur=self.autre)                  # rien n'a bougé chez l'autre
         self.assertEqual((autre.titre, autre.ordre), ('À l\'autre', 7))
+
+    def test_renommer_et_retirer_le_disent(self):
+        self.ajouter('/e/souches/', 'Souches')
+        adresse = reverse('favori-modifier', args=[Favori.objects.get(utilisateur=self.chef).pk])
+        page = self.client.post(adresse, {'operation': 'renommer', 'titre': 'Les souches'}, follow=True)
+        self.assertContains(page, '<li class="success">Favori renommé.</li>')
+        page = self.client.post(adresse, {'operation': 'retirer'}, follow=True)
+        self.assertContains(page, '<li class="success">Favori retiré.</li>')
 
     def test_on_ne_touche_pas_au_favori_d_un_autre(self):
         favori = Favori.objects.create(utilisateur=self.autre, titre='À l\'autre', url='/e/usines/', ordre=1)
@@ -403,6 +430,14 @@ class FiltresEnregistres(Base):
             page = self.client.get(adresse)
             self.assertNotContains(page, 'Les factures')
             self.assertContains(page, '<p class="vide">Aucun filtre enregistré pour cet écran.</p>')
+
+    def test_un_filtre_partage_porte_le_nom_de_son_auteur(self):
+        """Le nom de la personne quand son compte le porte ; à défaut, son identifiant de connexion."""
+        User.objects.filter(pk=self.chef.pk).update(first_name='Awa', last_name='Koné')
+        self.enregistrer('q=fac', nom='Les factures', partage=True)
+        self.client.force_login(self.autre)
+        for adresse in (reverse('filtres', args=['souches']), reverse('filtres-menu', args=['souches'])):
+            self.assertContains(self.client.get(adresse), 'partagé par Awa Koné', msg_prefix=adresse)
 
     def test_seul_son_auteur_retire_un_filtre(self):
         self.enregistrer('q=fac', partage=True)

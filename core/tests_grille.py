@@ -10,11 +10,13 @@ from datetime import date, datetime, time
 from decimal import Decimal as D
 from pathlib import Path
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.db import connection
 from django.db.models import Q
+from django.db.models.lookups import IsNull
 from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -24,12 +26,12 @@ from achats.models import CommandeAchat, DemandeAchat, Reception
 from compta.models import LigneFacture
 from core import grille
 from core.crud import REGISTRE, libelle_colonne, valeur_cellule
-from core.models import Historique, Souche, Tiers
+from core.models import Article, Historique, Souche, Tiers
 from core.templatetags.kode import cellule, lien
 from immobilisations.models import Immobilisation
 from parc.models import Plein
 from planteurs.models import TicketPesee
-from production.models import Colis
+from production.models import Colis, ControleReception
 
 INVALIDE = 'class="invalide" aria-invalid="true"'
 SAISIE = r'<(?:input|select|button)\b[^>]*>'
@@ -165,6 +167,15 @@ class Codes(Demo):
         self.a.libelle = 'Un libellé de plus de vingt caractères'        # un texte n'est pas un renvoi
         self.assertEqual(self.cellule(self.a, 'libelle'), '<td class="">Un libellé de plus de vingt caractères</td>')
 
+    def test_un_renvoi_de_vingt_caracteres_garde_deja_sa_place(self):
+        reception = Reception.objects.exclude(commande=None).order_by('pk').first()
+        fournisseur = valeur_cellule(reception, 'fournisseur')[0]
+        for longueur, classe in ((20, 'renvoi'), (19, '')):
+            fournisseur.nom = (longueur - len(f'{fournisseur.code} — ')) * 'N'
+            self.assertEqual(len(str(fournisseur)), longueur)
+            self.assertEqual(self.cellule(reception, 'fournisseur'),
+                             f'<td class="{classe}"><a href="/e/fournisseurs/{fournisseur.pk}/">{fournisseur}</a></td>')
+
     def test_dans_un_texte_un_numero_accompagne_reste_d_un_seul_tenant(self):
         # sur la fiche d'une facture, « CDA-2026-0001 / RCP-2026-0001 » se coupait au trait d'union dans sa colonne
         ligne = LigneFacture.objects.exclude(ligne_reception=None).order_by('pk').first()
@@ -176,6 +187,10 @@ class Codes(Demo):
         self.assertEqual(self.cellule(self.a, 'libelle'),
                          '<td class="">Prestation pour l&#x27;<span class="code">OT-2026-0011</span> — Presse à '
                          'balles (<span class="code">2025-2026</span>)</td>')
+        self.a.libelle = 'Livraison du lot-2026-07 — pneus 315-80'             # un chiffre suffit, même en minuscules
+        self.assertEqual(self.cellule(self.a, 'libelle'),
+                         '<td class="">Livraison du <span class="code">lot-2026-07</span> — pneus '
+                         '<span class="code">315-80</span></td>')
         self.a.libelle = 'PREST-GARAGE — Réparation de véhicule en garage'     # une référence sans chiffre
         self.assertEqual(self.cellule(self.a, 'libelle'),
                          '<td class=""><span class="code">PREST-GARAGE</span> — Réparation de véhicule en garage</td>')
@@ -185,7 +200,7 @@ class Codes(Demo):
 
     def test_un_mot_compose_se_coupe_comme_avant(self):
         for libelle in ('Camion Mercedes-Benz Actros 1840, sous contrat-cadre', 'Tournée - Bassin de Bonoua',
-                        'Colis_A-1 et -2 ou 3-', 'Un reste à payer : -12'):
+                        'Colis_A-1 et -2 ou 3-', 'Un reste à payer : -12', 'Fichier A-1_bis', 'Séries B-2- et C-'):
             self.a.libelle = libelle
             self.assertEqual(self.cellule(self.a, 'libelle'), f'<td class="">{libelle}</td>')
 
@@ -321,6 +336,41 @@ class Tri(Demo):
             self.assertEqual(noms, sorted(noms, reverse=sens), tri)
             self.assertTrue(len(set(noms)) > 1, tri)
 
+    def test_une_colonne_atteinte_par_un_lien_se_trie(self):
+        """Le contrôle à la réception montre le poids net de son ticket de pesée (« ticket__poids_net »)."""
+        poids = sorted(ControleReception.objects.values_list('ticket__poids_net', flat=True))
+        self.assertTrue(len(set(poids)) > 2, 'la démonstration les confond')
+        for tri, attendus in (('ticket__poids_net', poids), ('-ticket__poids_net', poids[::-1])):
+            page = self.client.get('/e/controles-reception/?tri=' + tri)
+            self.assertEqual([o.ticket.poids_net for o in page.context['page_obj']], attendus, tri)
+            self.assertEqual(page.context['tri'], tri)
+
+    def test_seule_une_colonne_qui_peut_etre_vide_porte_le_terme_des_valeurs_nulles(self):
+        """Une colonne toujours remplie se trie par elle seule : la base peut se servir de son index."""
+        def termes(adresse):
+            return self.client.get(adresse).context['page_obj'].paginator.object_list.query.order_by
+        self.assertEqual(termes('/e/souches/?tri=code')[0], 'code')
+        self.assertIsInstance(termes('/e/demandes-achat/?tri=date_besoin')[0], IsNull)
+
+    def test_un_tri_finit_toujours_par_la_cle(self):
+        """Des lignes que ni la colonne ni l'ordre de l'écran ne départagent gardent leur place de page en page."""
+        for adresse in ('/e/souches/?tri=libelle', '/e/demandes-achat/?tri=-date_besoin',
+                        '/e/historique/?tri=utilisateur'):
+            termes = self.client.get(adresse).context['page_obj'].paginator.object_list.query.order_by
+            self.assertEqual(termes[-1], 'pk', adresse)
+
+
+class Colonnes(SimpleTestCase):
+    """Ce que la grille tient pour un champ de la base : lui seul se trie et se cherche."""
+
+    def test_seul_un_lien_porte_par_le_document_mene_a_un_champ(self):
+        """Du contrôle à la réception au ticket : un lien à valeur unique, que le contrôle porte. Ses contaminants
+        (plusieurs valeurs) et, vu du ticket, son contrôle (lien inverse) ne mènent à rien : colonnes calculées."""
+        self.assertEqual(grille.champ_de_colonne(ControleReception, 'ticket__poids_net'),
+                         TicketPesee._meta.get_field('poids_net'))
+        self.assertIsNone(grille.champ_de_colonne(ControleReception, 'contaminants__poids'))
+        self.assertIsNone(grille.champ_de_colonne(TicketPesee, 'controle_reception__observations'))
+
 
 class Comparaison(SimpleTestCase):
     def test_une_saisie_de_nombre_se_lit(self):
@@ -333,14 +383,15 @@ class Comparaison(SimpleTestCase):
                                ('1000..2000', [('gte', D(1000)), ('lte', D(2000))]),
                                ('-5 .. 5,5', [('gte', D(-5)), ('lte', D('5.5'))]),
                                ('1.5..2.5', [('gte', D('1.5')), ('lte', D('2.5'))]),
-                               ('999999999999999', [('exact', D(999999999999999))])):
+                               ('999999999999999', [('exact', D(999999999999999))]),
+                               (59 * '0' + '7', [('exact', D(7))])):        # soixante caractères : la limite
             self.assertEqual(grille.comparaison(texte), attendu, texte)
 
     def test_une_saisie_incomprise_ne_se_lit_pas(self):
         for texte in ('', ' ', 'abc', '>', '>=', '5..', '..5', '..', '1..2..3', '1...5', '1e5', 'nan', 'inf', '-inf',
                       'Infinity', '1.2.3', '1,2,3', '>>5', '=>5', '5>', '+', '+5', '-', '--5', '0x10', '5\x00', '１２',
                       '٣', '1000000000000000', '-1000000000000000', '99999999999999999999999',
-                      '1..1000000000000000', '0,' + '1' * 100, '5' * 5000):
+                      '1..1000000000000000', '0,' + '1' * 100, '5' * 5000, 60 * '0' + '7'):
             self.assertIsNone(grille.comparaison(texte), texte[:30])
 
 
@@ -382,7 +433,8 @@ class Recherche(Demo):
                                 (str(seuil).replace('.', ','), {'montant': seuil}),
                                 (f'{montants[0]}..{seuil}', {'montant__lte': seuil}),
                                 (f'>{fin}', {'montant__gte': seuil}), (f'>={fin}', {'montant__gte': seuil}),
-                                (f'<{fin}', {'montant__lt': seuil}), (f'<={fin}', {'montant__lt': seuil})):
+                                (f'<{fin}', {'montant__lt': seuil}), (f'<={fin}', {'montant__lt': seuil}),
+                                (f'<{seuil + D("0.01")}', {'montant__lte': seuil})):     # au centime près
             page = self.client.get('/e/pleins/', {'c_montant': saisie})
             self.assertEqual(compte(page), Plein.objects.filter(**critere).count(), saisie)
             self.assertTrue(0 < compte(page) < len(montants), saisie)
@@ -471,6 +523,13 @@ class Recherche(Demo):
         self.assertIn(commande.pk, cles(self.client.get('/e/commandes-achat/?c_fournisseur=visible')))
         for fragment in ('SECRET', 'CACHE', 'Introuvable', 'discret', 'RESERVE'):
             self.assertEqual(cles(self.client.get('/e/commandes-achat/?c_fournisseur=' + fragment)), [], fragment)
+
+    def test_une_colonne_atteinte_par_un_lien_se_cherche(self):
+        poids = sorted(ControleReception.objects.values_list('ticket__poids_net', flat=True))
+        seuil = poids[len(poids) // 2]
+        page = self.client.get('/e/controles-reception/', {'c_ticket__poids_net': f'>={seuil}'})
+        self.assertEqual(sorted(o.ticket.poids_net for o in page.context['page_obj']), [p for p in poids if p >= seuil])
+        self.assertTrue(0 < compte(page) < len(poids))
 
     def test_une_colonne_calculee_n_a_pas_de_saisie(self):
         page, ordre = self.souches('&c_exemple=x')
@@ -580,6 +639,18 @@ class Recherche(Demo):
         avant_la_grille = page.content.decode().split('<table class="grille"')[0]
         self.assertIn('name="du"', avant_la_grille)
         self.assertNotIn('<select', avant_la_grille)                        # les trois filtres sont des colonnes
+
+    def test_un_lien_declare_en_filtre_ne_propose_que_les_documents_permis(self):
+        """La grille des grades ne porte que sur des produits finis : son filtre ne propose qu'eux."""
+        finis = Article.objects.filter(categorie='PF')
+        self.assertTrue(0 < finis.count() < Article.objects.count())
+        filtre = next(f for f in self.client.get('/e/grille-grades/').context['filtres'] if f['nom'] == 'article')
+        self.assertEqual(filtre['options'], [(str(a.pk), str(a)) for a in finis])
+
+    def test_sans_recherche_la_liste_ne_pose_aucun_critere(self):
+        """Une liste ouverte sans rien chercher lit sa table telle quelle : ni recherche vide, ni jointure."""
+        self.assertFalse(self.client.get('/e/souches/').context['page_obj'].paginator.object_list.query.where)
+        self.assertTrue(self.client.get('/e/souches/?q=ZZT').context['page_obj'].paginator.object_list.query.where)
 
     def test_les_recherches_se_combinent(self):
         page = self.client.get('/e/fournisseurs/?q=FRN&type=FRAIS_GENERAUX&etranger=0&c_nom=a&c_actif=1&tri=-nom')
@@ -797,6 +868,12 @@ class Cartes(Demo):
         vide = self.client.get('/e/souches/?vue=cartes&q=introuvable')
         self.assertContains(vide, '<div class="cartes"><p class="vide">Aucun élément.</p></div>')
         self.assertNotContains(vide, '<article')
+
+    def test_un_statut_en_premiere_colonne_reste_le_titre_de_la_carte(self):
+        """Le titre d'une carte n'est pas repris en pastille : il ne s'y lirait que deux fois."""
+        statut, date_ = {'chemin': 'statut'}, {'chemin': 'date'}
+        self.assertEqual(grille.carte([statut, date_]), {'titre': 'statut', 'statut': None, 'details': [date_]})
+        self.assertEqual(grille.carte([date_, statut]), {'titre': 'date', 'statut': 'statut', 'details': []})
 
     def test_la_bascule_et_les_pages_gardent_la_vue(self):
         Souche.objects.bulk_create(Souche(code=f'PAG-{i:02d}', libelle='Pagination') for i in range(1, 61))
@@ -1037,6 +1114,13 @@ class Export(Demo):
         self.assertEqual(len(lignes) - 1, Historique.objects.count())
         horodatages = {l[colonnes.index('date')] for l in lignes[1:]}
         self.assertIn(f'{timezone.localtime(trace.date):%d/%m/%Y %H:%M}', horodatages)
+
+    def test_un_horodatage_s_exporte_a_l_heure_de_la_societe(self):
+        """L'export écrit l'heure que la liste affiche, non l'heure universelle où la base la garde."""
+        instant = datetime(2026, 3, 1, 22, 30, tzinfo=ZoneInfo('UTC'))
+        with timezone.override('Asia/Tokyo'):                                # neuf heures d'avance
+            self.assertEqual(grille.valeur_d_export(instant), '02/03/2026 07:30')
+        self.assertEqual(grille.valeur_d_export(datetime(2026, 3, 1, 22, 30)), '01/03/2026 22:30')
 
     def test_exporter_est_propose_avec_la_selection(self):
         bouton = '<a class="btn" href="{}"><i class="ic ic-exporter" aria-hidden="true"></i>Exporter</a>'

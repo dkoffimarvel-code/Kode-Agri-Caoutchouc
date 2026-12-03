@@ -19,7 +19,7 @@ from django.utils.html import escape
 from achats.models import AvenantCommande, CommandeAchat, DemandeAchat
 from core import fiche
 from core.crud import REGISTRE, fabrique
-from core.models import Historique, Souche
+from core.models import Historique, Souche, Tiers
 from frais.models import NoteFrais
 
 OUTILS = '<div class="barre-outils">'
@@ -423,6 +423,13 @@ class Saisie(Base):
                                                ('Numéro', ['code', 'libelle', 'prefixe', 'annee'])])
         self.assertLess(saisie.index('<h2>Compteur</h2>'), saisie.index('<h2>Numéro</h2>'))
 
+    def test_un_champ_que_deux_sections_nomment_se_saisit_dans_la_premiere(self):
+        sections = [('Numéro', ['code', 'prefixe']), ('Compteur', ['prefixe', 'prochain'])]
+        with mock.patch.object(REGISTRE['souches'], 'sections', sections):
+            page, _saisie = self.saisie('creer', 'souches')
+        self.assertEqual(self.panneaux(page), [('Numéro', ['code', 'libelle', 'prefixe', 'annee', 'longueur']),
+                                               ('Compteur', ['prochain', 'raz', 'active'])])
+
     def test_des_sections_sans_rien_a_saisir_laissent_un_seul_panneau(self):
         sections = [('Aperçu', ['exemple']), ('Suivi', ['periode_courante'])]
         with mock.patch.object(REGISTRE['souches'], 'sections', sections):
@@ -439,6 +446,13 @@ class Saisie(Base):
         self.assertEqual((saisie.count(PANNEAU), saisie.count('<h2>'), saisie.count(CHAMP)), (1, 0, 5))
         self.assertIn('<h1>Lignes de commande — modifier une ligne</h1>', saisie)
         self.assertIn(ANNULER.format(reverse('detail', args=['commandes-achat', self.commande.pk])), saisie)
+
+    def test_la_modification_d_une_ligne_reste_dans_l_onglet_de_son_ecran(self):
+        ligne = self.commande.lignes.order_by('pk').first()
+        adresse = reverse('ligne_modifier', args=['commandes-achat', self.commande.pk, 'lignes', ligne.pk])
+        page = self.client.get(adresse)
+        self.assertContains(page, '<div class="onglet courant" data-cle="e:commandes-achat" ')
+        self.assertEqual(page.content.decode().count('data-cle='), 1)
 
     def test_aucun_champ_n_est_perdu_ni_double_sur_aucun_ecran(self):
         ecrans = 0
@@ -520,16 +534,42 @@ class Saisie(Base):
     def test_une_saisie_enregistre_toujours(self):
         page = self.client.post(reverse('creer', args=['souches']), {
             'code': 'ESSAI', 'libelle': 'Souche d\'essai', 'prefixe': 'ES-', 'annee': '', 'longueur': '4',
-            'prochain': '1', 'raz': 'JAMAIS', 'active': 'on'})
+            'prochain': '1', 'raz': 'JAMAIS', 'active': 'on'}, follow=True)
         souche = Souche.objects.filter(code='ESSAI').first()
         self.assertIsNotNone(souche)
         self.assertRedirects(page, reverse('detail', args=['souches', souche.pk]))
+        self.assertContains(page, '<li class="success">Enregistré.</li>')        # et le dit, sur la fiche
         page = self.client.post(reverse('modifier', args=['souches', souche.pk]), {
             'code': 'ESSAI', 'libelle': 'Souche renommée', 'prefixe': 'ES-', 'annee': '', 'longueur': '4',
-            'prochain': '1', 'raz': 'JAMAIS', 'active': 'on'})
+            'prochain': '1', 'raz': 'JAMAIS', 'active': 'on'}, follow=True)
         self.assertRedirects(page, reverse('detail', args=['souches', souche.pk]))
+        self.assertContains(page, '<li class="success">Enregistré.</li>')
         souche.refresh_from_db()
         self.assertEqual(souche.libelle, 'Souche renommée')
+
+    def test_le_journal_retient_la_creation_et_ce_qu_une_modification_change(self):
+        donnees = {'code': 'ESSAI', 'libelle': 'Souche d\'essai', 'prefixe': 'ES-', 'annee': '', 'longueur': '4',
+                   'prochain': '1', 'raz': 'JAMAIS', 'active': 'on'}
+        self.client.post(reverse('creer', args=['souches']), donnees)
+        souche = Souche.objects.get(code='ESSAI')
+        adresse = reverse('modifier', args=['souches', souche.pk])
+        self.client.post(adresse, donnees)                                   # enregistrée telle quelle : rien à noter
+        self.client.post(adresse, {**donnees, 'libelle': 'Souche renommée', 'longueur': '5'})
+        journal = Historique.objects.filter(objet_type=Souche._meta.verbose_name.capitalize(), objet_id=str(souche.pk))
+        self.assertEqual([(h.action, h.detail, h.utilisateur) for h in journal.order_by('pk')], [
+            ('Création', '', self.chef),
+            ('Modification', 'Libellé : Souche d\'essai → Souche renommée ; Longueur du compteur : 4 → 5', self.chef)])
+
+    def test_ce_que_le_modele_refuse_a_l_enregistrement_se_lit_sur_la_saisie(self):
+        # sans souche active, un fournisseur ne reçoit pas de code : la règle s'affiche et la saisie n'est pas perdue
+        Souche.objects.filter(code=Tiers.SOUCHES['FRAIS_GENERAUX']).update(active=False)
+        page = self.client.post(reverse('creer', args=['fournisseurs']), {
+            'type': 'FRAIS_GENERAUX', 'nom': 'Garage d\'essai', 'mode_reglement': 'VIREMENT', 'actif': 'on'})
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, '<li class="error">La souche « FRN » est inactive : aucun numéro ne peut être '
+                                  'attribué.</li>')
+        self.assertContains(page, 'value="Garage d&#x27;essai"')
+        self.assertFalse(Tiers.objects.filter(nom='Garage d\'essai').exists())
 
     def test_la_saisie_ne_lit_rien_de_plus(self):
         # relevé sur le code d'avant la refonte : les panneaux ne doivent rien coûter à la base

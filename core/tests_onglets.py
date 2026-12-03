@@ -5,12 +5,13 @@ altéré, d'un autre utilisateur ou d'une autre forme est ignoré ; une fermetur
 """
 import base64
 import hashlib
+from unittest import mock
 
-from django.contrib.auth.models import User
+from django.contrib.auth.models import AnonymousUser, User
 from django.core import signing
 from django.db import connection
 from django.http import HttpResponse
-from django.template import RequestContext, Template
+from django.template import Context, RequestContext, Template
 from django.test import Client, RequestFactory
 from django.test.utils import CaptureQueriesContext
 from django.urls import resolve
@@ -167,6 +168,14 @@ class Suivi(Onglets):
             self.assertNotIn('{% onglets %}', source, gabarit)
             self.assertNotIn('base.html', source, gabarit)
 
+    def test_sans_requete_sans_utilisateur_ou_sans_connexion_la_barre_ne_s_affiche_pas(self):
+        """Une page rendue hors d'une requête, avant l'authentification ou pour un visiteur : pas d'onglets."""
+        gabarit = Template('{% load interface %}{% onglets %}')
+        nue, visiteur = RequestFactory().get('/e/souches/'), RequestFactory().get('/e/souches/')
+        visiteur.user = AnonymousUser()
+        for contexte in ({}, {'request': nue}, {'request': visiteur}):
+            self.assertEqual(gabarit.render(Context(contexte)).strip(), '', list(contexte))
+
     def test_une_page_revue_a_l_identique_ne_renvoie_pas_le_temoin(self):
         self.assertIn(onglets.TEMOIN, self.client.get('/e/souches/').cookies)
         self.assertNotIn(onglets.TEMOIN, self.client.get('/e/souches/').cookies)
@@ -219,6 +228,34 @@ class Suivi(Onglets):
         self.assertEqual([o['cle'] for o in gardes], [f'e:{slug}' for slug in ECRANS[10 - len(gardes):10]])
         self.assertEqual([o['rang'] for o in gardes], list(range(1, len(gardes) + 1)))
 
+    def test_un_temoin_qui_pese_juste_sa_taille_garde_tous_ses_onglets(self):
+        ouverts = [{'cle': f'e:{slug}', 'titre': slug, 'url': f'/e/{slug}/', 'liste': '', 'rang': rang}
+                   for rang, slug in enumerate(ECRANS[:5], 1)]
+
+        def pose():
+            requete, reponse = self.requete(), HttpResponse()
+            onglets.retenir(requete, ouverts)
+            onglets.poser(reponse, requete)
+            return reponse.cookies[onglets.TEMOIN].value
+
+        with mock.patch.object(onglets, 'MAX_OCTETS', len(pose())):          # la taille permise est juste atteinte
+            self.assertEqual([o['cle'] for o in onglets.lire(self.requete(temoin=pose()))],
+                             [f'e:{slug}' for slug in ECRANS[:5]])
+
+    def test_dix_listes_filtrees_de_la_meme_facon_tiennent_dans_le_temoin(self):
+        """Des adresses longues qui se ressemblent — le même filtre d'une liste à l'autre : le témoin se comprime."""
+        filtre = ('c_date=2026-01-01..2026-12-31&c_statut=VALIDE&c_libelle=caoutchouc+naturel&c_montant=%3E1000000'
+                  '&tri=-date&vue=cartes&q=plantation+de+Bonoua')
+        ouverts = [{'cle': f'e:{slug}', 'titre': REGISTRE[slug].nom, 'url': f'/e/{slug}/?{filtre}', 'liste': filtre,
+                    'rang': rang} for rang, slug in enumerate(ECRANS[:10], 1)]
+        requete, reponse = self.requete(), HttpResponse()
+        onglets.retenir(requete, ouverts)
+        onglets.poser(reponse, requete)
+        en_clair = signing.dumps({'u': self.chef.pk, 'o': [list(o.values()) for o in ouverts]}, salt=onglets.SEL)
+        self.assertGreater(len(en_clair), onglets.MAX_OCTETS)                # écrits tels quels : trop lourds
+        gardes = onglets.lire(self.requete(temoin=reponse.cookies[onglets.TEMOIN].value))
+        self.assertEqual([(o['cle'], o['liste']) for o in gardes], [(f'e:{slug}', filtre) for slug in ECRANS[:10]])
+
     def test_un_titre_se_coupe(self):
         requete = self.requete(chemin='/notifications/')
         requete.resolver_match = resolve('/notifications/')
@@ -226,6 +263,31 @@ class Suivi(Onglets):
         self.assertEqual(courant, 'p:mes-notifications')
         self.assertEqual([o['titre'] for o in ouverts], ['Un titre ' + 51 * 'é'])
         self.assertEqual(len(ouverts[0]['titre']), onglets.MAX_TITRE)
+
+    def test_une_page_hors_menu_et_sans_titre_porte_le_nom_de_son_adresse(self):
+        requete = self.requete(chemin='/notifications/')
+        requete.resolver_match = resolve('/notifications/')
+        ouverts, courant = onglets.suivre(requete)
+        self.assertEqual(courant, 'p:mes-notifications')
+        self.assertEqual([(o['cle'], o['titre']) for o in ouverts], [('p:mes-notifications', 'mes-notifications')])
+
+    def test_le_nom_d_un_ecran_se_coupe_aussi(self):
+        with mock.patch.object(REGISTRE['souches'], 'titre', 70 * 'N'):
+            self.client.get('/e/souches/')
+        self.assertEqual([(o['cle'], o['titre']) for o in self.onglets()], [('e:souches', onglets.MAX_TITRE * 'N')])
+
+    def test_ce_que_rend_la_lecture_se_modifie_sans_toucher_aux_onglets_de_la_requete(self):
+        self.ouvrir('souches')
+        requete = self.requete()
+        lus = onglets.lire(requete)
+        lus[0]['titre'] = 'Autre'
+        del lus[:]
+        self.assertEqual([o['titre'] for o in onglets.lire(requete)], ['Souches de numérotation'])
+
+    def test_le_titre_retenu_perd_les_balises_de_la_page(self):
+        gabarit = Template('{% load interface %}{% titre_page %}<b>Achats</b> &amp; <i>ventes</i>{% endtitre_page %}'
+                           '|{% titre_retenu %}')
+        self.assertEqual(gabarit.render(Context({})), '<b>Achats</b> &amp; <i>ventes</i>|Achats &amp; ventes')
 
     def test_un_titre_s_echappe(self):
         compte = Compte.objects.order_by('pk').first()
