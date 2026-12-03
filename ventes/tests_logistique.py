@@ -115,6 +115,17 @@ class Contrats(TestCase):
         clore_contrat(c, self.log)
         self.assertIsNone(tarif(self.kone, 'VOYAGE_SIMPLE', self.j))
 
+    def test_un_contrat_echu_ne_tarife_plus(self):
+        """Passé son terme, un contrat resté signé ne couvre plus rien ; le contrat qui lui succède prend le relais."""
+        c = self.contrat(self.j, self.jours(30), VOYAGE_SIMPLE=140000)
+        signer_contrat(c, self.dg)
+        self.assertEqual(tarif(self.kone, 'VOYAGE_SIMPLE', self.jours(30)), (c, 140000))     # le dernier jour compte
+        self.assertIsNone(tarif(self.kone, 'VOYAGE_SIMPLE', self.jours(31)))                 # le lendemain du terme
+        suivant = self.contrat(self.jours(40), self.jours(70), VOYAGE_SIMPLE=150000)
+        signer_contrat(suivant, self.dg)
+        self.assertIsNone(tarif(self.kone, 'VOYAGE_SIMPLE', self.jours(35)))                 # entre les deux contrats
+        self.assertEqual(tarif(self.kone, 'VOYAGE_SIMPLE', self.jours(40)), (suivant, 150000))
+
     def test_un_tarif_est_positif(self):
         with self.assertRaises(ValidationError):
             TarifLogistique(contrat=self.contrat(self.j, self.j), prestation='TRANSIT', prix_unitaire=0).full_clean()
@@ -555,6 +566,26 @@ class MiseAJour(Demo):
         ContratLogistique.objects.all().delete()        # sans ancien tarif ni contrat : rien n'est repris
         self.assertEqual(reprendre_anciens_tarifs(), [])
         self.assertFalse(ContratLogistique.objects.exists())
+
+    def test_un_ancien_tarif_nul_n_est_pas_repris(self):
+        """Un forfait laissé à zéro dans les anciens paramètres ne devient pas un tarif : un tarif est positif."""
+        ContratLogistique.objects.all().delete()
+        for cle, valeur in (('TARIF_VOYAGE_SIMPLE', '160000'), ('FORFAIT_FRANCHISE', '0')):
+            Parametre.objects.create(cle=cle, libelle=cle, valeur=valeur)
+        reprendre_anciens_tarifs()
+        transport = ContratLogistique.objects.get(prestataire=self.transporteur)
+        self.assertEqual(dict(transport.tarifs.values_list('prestation', 'prix_unitaire')),
+                         {'VOYAGE_SIMPLE': 160000, 'VOYAGE_BITRAIN': 250000, 'TRANSFERT_PORT': 75000,
+                          'HORS_FRANCHISE': 5000})
+
+    def test_la_reprise_garde_les_autres_parametres(self):
+        """Seuls les anciens tarifs quittent les paramètres généraux : un réglage de la société garde sa valeur."""
+        ContratLogistique.objects.all().delete()
+        Parametre.objects.create(cle='TARIF_VOYAGE_SIMPLE', libelle='TARIF_VOYAGE_SIMPLE', valeur='160000')
+        Parametre.objects.update_or_create(cle='TAUX_DUS', defaults={'libelle': PARAMS_DEFAUT['TAUX_DUS'][0],
+                                                                     'valeur': '2,75'})
+        self.assertTrue(reprendre_anciens_tarifs())
+        self.assertEqual(list(Parametre.objects.filter(cle='TAUX_DUS').values_list('valeur', flat=True)), ['2,75'])
 
     def test_le_contrat_repris_court_un_an_jusqu_a_la_veille_du_meme_jour(self):
         from ventes.contrats import _veille_du_meme_jour_l_an_prochain as fin
