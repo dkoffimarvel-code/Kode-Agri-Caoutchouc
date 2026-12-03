@@ -185,6 +185,15 @@ class Favoris(Base):
         self.assertIn('name="operation" value="descendre" aria-label="Descendre" title="Descendre" disabled>', ligne)
         self.assertLess(contenu.index(f'<li data-favori="{un.pk}">'), contenu.index(f'<li data-favori="{deux.pk}">'))
 
+    def test_au_dela_de_999_la_cle_d_un_favori_s_ecrit_sans_separateur(self):
+        favori = Favori.objects.create(pk=1234, utilisateur=self.chef, titre='Souches', url='/e/souches/', ordre=1)
+        contenu = self.client.get(reverse('favoris')).content.decode()
+        self.assertIn('<li data-favori="1234">', contenu)
+        self.assertIn('<label for="titre-1234">Titre</label><input type="text" id="titre-1234" name="titre"', contenu)
+        self.assertEqual(contenu.count('action="/interface/favoris/1234/"'), 2)
+        self.assertEqual(self.operer(favori, 'retirer').status_code, 302)
+        self.assertEqual(Favori.objects.count(), 0)
+
     def test_le_fragment_est_sans_cadre_et_n_ouvre_pas_d_onglet(self):
         self.ajouter('/e/souches/', 'Souches <b>')
         page = self.client.get(reverse('favoris-menu'))
@@ -215,7 +224,7 @@ class Favoris(Base):
         self.assertEqual(ordre, sorted(ordre))
         self.assertLess(contenu.index(MENU), contenu.index('<details class="deroulant compte">'))
         # une liste se retient comme son onglet : ses seuls paramètres remplis, sans l'export
-        contenu = self.client.get('/e/souches/?q=fac&tri=&c_code=&c_libelle=+').content.decode()
+        contenu = self.client.get('/e/souches/?q=fac&tri=&c_code=&c_libelle=+&export=xls').content.decode()
         self.assertIn('<input type="hidden" name="url" value="/e/souches/?q=fac">', entre(contenu, MENU, '</details>'))
         # sur une fiche, le titre retenu est celui du document
         Souche.objects.filter(pk=self.souche.pk).update(libelle='Bons <b> & "Cie"')
