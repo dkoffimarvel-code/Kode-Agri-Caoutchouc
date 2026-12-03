@@ -5,7 +5,7 @@
 <form method="post">{% csrf_token %}<input type="hidden" name="mois" value="{{ mois|date:'Y-m' }}"><input type="hidden" name="operation" value="recalculer"><button class="btn">Tout recalculer</button></form>{% endif %}
 <a class="btn" href="{% url 'liste' 'feuilles-pointage' %}">Toutes les feuilles</a></div></div>
 <form class="filtres" method="get"><label class="plage">Mois <input type="month" name="mois" value="{{ mois|date:'Y-m' }}"></label>
-<select name="site"><option value="">Tous les sites</option>{% for u in sites %}<option value="{{ u.pk|id }}" {% if site == u %}selected{% endif %}>{{ u }}</option>{% endfor %}</select><button class="btn">Afficher</button></form>
+<select name="site" aria-label="Site"><option value="">Tous les sites</option>{% for u in sites %}<option value="{{ u.pk|id }}" {% if site == u %}selected{% endif %}>{{ u }}</option>{% endfor %}</select><button class="btn">Afficher</button></form>
 <div class="kpis"><div class="kpi"><div class="v">{{ lignes|length }}</div><div class="l">Feuille{{ lignes|length|pluralize }} de pointage</div></div>
 <div class="kpi"><div class="v">{{ totaux.travaillees|jours }} h</div><div class="l">Travaillées sur {{ totaux.theoriques|jours }} h théoriques</div></div>
 <div class="kpi"><div class="v">{{ totaux.sup|jours }} h</div><div class="l">Heures supplémentaires</div></div>

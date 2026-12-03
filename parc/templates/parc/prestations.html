@@ -2,12 +2,12 @@
 {% block contenu %}
 <div class="entete"><div><h1>Prestations externes du parc</h1><p class="sous-titre">Véhicules confiés à un garage et tournées confiées à un transporteur : demande d'achat approuvée d'office et appel d'offres, ou commande d'appel d'un contrat-cadre ; la clôture vaut réception ; la facture est rapprochée de la commande et de la réception, et un écart est signalé à l'acheteur (RG-11.2, RG-11.3).</p></div>
 <div class="actions"><a class="btn" href="{% url 'liste' 'contrats-maintenance' %}">Contrats-cadres</a></div></div>
-<form class="filtres" method="get">Du <input type="date" name="du" value="{{ du|date:'Y-m-d' }}"> au <input type="date" name="au" value="{{ au|date:'Y-m-d' }}"><button class="btn">Afficher</button></form>
+<form class="filtres" method="get">Du <input type="date" name="du" aria-label="Du" value="{{ du|date:'Y-m-d' }}"> au <input type="date" name="au" aria-label="Au" value="{{ au|date:'Y-m-d' }}"><button class="btn">Afficher</button></form>
 <h2>Factures bloquées par un écart</h2>
 <div class="tableau"><table><thead><tr><th>Facture</th><th>Prestataire</th><th>Référence</th><th>Date</th><th class="num">Montant HT</th><th class="num">Écart</th><th>Validation</th></tr></thead>
-{% for f in s.bloquees %}<tr><td>{% if voir_factures %}<a href="{% url 'detail' 'factures-fournisseurs' f.pk %}">{{ f.numero }}</a>{% else %}{{ f.numero }}{% endif %}</td><td>{{ f.fournisseur.nom }}</td><td>{{ f.reference }}</td><td>{{ f.date|date:'d/m/Y' }}</td>
+{% for f in s.bloquees %}<tr><td class="code">{% if voir_factures %}<a href="{% url 'detail' 'factures-fournisseurs' f.pk %}">{{ f.numero }}</a>{% else %}{{ f.numero }}{% endif %}</td><td>{{ f.fournisseur.nom }}</td><td>{{ f.reference }}</td><td>{{ f.date|date:'d/m/Y' }}</td>
 <td class="num">{{ f.total_ht|montant }}</td><td class="num">{{ f.ecart|montant }}</td>
-<td>{% if acheteur %}<form method="post" class="ligne-action">{% csrf_token %}<input type="hidden" name="facture" value="{{ f.pk|id }}"><input type="text" name="motif" placeholder="Ce qui justifie l'écart" required><button class="btn primaire">Valider l'écart</button></form>{% else %}<span class="badge attente">Signalée à l'acheteur</span>{% endif %}</td></tr>
+<td>{% if acheteur %}<form method="post" class="ligne-action">{% csrf_token %}<input type="hidden" name="facture" value="{{ f.pk|id }}"><input type="text" name="motif" aria-label="Ce qui justifie l'écart" placeholder="Ce qui justifie l'écart" required><button class="btn primaire">Valider l'écart</button></form>{% else %}<span class="badge attente">Signalée à l'acheteur</span>{% endif %}</td></tr>
 {% for l in f.lignes.all %}<tr class="detail"><td></td><td colspan="3">{{ l.origine }} — {{ l.libelle }}</td><td class="num">{{ l.montant|montant }}</td><td class="num">{{ l.ecart|montant }}</td><td class="note">Attendu : {{ l.attendu|montant }} (commande × reçu)</td></tr>{% endfor %}
 {% empty %}<tr><td colspan="7" class="vide">Aucune facture du parc n'est bloquée.</td></tr>{% endfor %}</table></div>
 <h2>Prestations confiées</h2>

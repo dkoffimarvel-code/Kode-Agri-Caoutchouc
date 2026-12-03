@@ -2,7 +2,7 @@
 {% block contenu %}
 <h1>Import des tickets de pesée</h1><p class="sous-titre">Fichier CSV ou Excel exporté par le logiciel du pont-bascule. Seules les pesées de fond de tasse sont reprises ; le lot est celui attribué à la pesée.</p>
 <div class="carte"><form method="post" enctype="multipart/form-data" class="actions" style="align-items:center">{% csrf_token %}
-<input type="file" name="fichier" accept=".csv,.xlsx,.txt" required><button class="btn primaire">Importer</button>
+<input type="file" name="fichier" aria-label="Fichier" accept=".csv,.xlsx,.txt" required><button class="btn primaire">Importer</button>
 <a class="btn" href="{% url 'modele_import' %}">Télécharger le modèle</a></form>
 <details style="margin-top:10px"><summary class="note">Colonnes attendues</summary><p class="note">{{ colonnes|join:' · ' }}</p></details></div>
 {% if bilan %}<div class="carte"><h2>Résultat de l'import {{ bilan.ref }}</h2>

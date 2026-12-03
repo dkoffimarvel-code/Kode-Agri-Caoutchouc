@@ -11,7 +11,7 @@
 /* Jetons. Changer --accent (et ses deux nuances) suffit à reteinter l'ERP. */
 :root{--fond:#f2f4f7;--papier:#fff;--creux:#f6f7fa;--trait:#dde2ea;--trait-2:#c9d0db;--texte:#1d2633;--encre:#111a27;
   --doux:#5a6577;--accent:#3447c4;--accent-2:#27369b;--accent-f:#e8ebfb;
-  --ok:#1b7a4b;--ok-f:#e1f3e8;--att:#8a5a06;--att-f:#fbedc9;--ko:#b3372b;--ko-f:#fae2de;--neutre-f:#e9edf2;
+  --ok:#1a7447;--ok-f:#e1f3e8;--att:#8a5a06;--att-f:#fbedc9;--ko:#b3372b;--ko-f:#fae2de;--neutre-f:#e9edf2;
   --foret:var(--accent);--foret-2:var(--accent-2);--latex:var(--fond);
   --haut:48px;--onglets:36px;--menu:252px;--rail:52px;--rayon:4px;--ombre:0 8px 28px #111a2726,0 1px 3px #111a271a}
 
@@ -27,6 +27,11 @@ h1{font-size:21px;line-height:1.25;margin:0 0 4px;font-weight:650;color:var(--en
 h2{font-size:16px;line-height:1.3;margin:26px 0 10px;font-weight:650;color:var(--encre)}
 
 /* Le cadre : barre du haut */
+/* le premier arrêt du clavier mène droit au contenu : hors de vue tant qu'il n'a pas le clavier */
+.evitement{position:fixed;left:10px;top:-80px;z-index:70;padding:9px 14px;border-radius:6px;background:var(--accent);
+  color:#fff;font-weight:600;text-decoration:none}
+.evitement:focus{top:8px}
+#contenu:focus{outline:none}
 .haut{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:4px;height:var(--haut);padding:0 12px 0 9px;
   background:var(--papier);border-bottom:1px solid var(--trait)}
 .haut .bascule{display:none;width:34px;height:34px;align-items:center;justify-content:center;border:0;
@@ -113,7 +118,8 @@ nav.menu a.item:hover{background:var(--creux);text-decoration:none}
 nav.menu a.item.actif{background:var(--accent-f);color:var(--accent-2);font-weight:600;
   box-shadow:inset 3px 0 var(--accent)}
 main{min-width:0;padding-bottom:56px}
-.page{padding:18px 24px 0}
+/* un mot plus long que sa ligne — une adresse, un jeton — se coupe au lieu d'élargir la page */
+.page{padding:18px 24px 0;overflow-wrap:break-word}
 
 /* Les onglets : les écrans ouverts, sous la barre du haut. L'onglet courant prend le fond de la page, s'y rattache,
    et reste en vue quand la barre défile : il se colle au bord dont il sortirait */
@@ -177,7 +183,10 @@ body.menu-replie nav.menu:not(:hover):not(:focus-within) details.groupe[open]>su
 .sous-titre{color:var(--doux);margin:0 0 16px}
 .carte{background:var(--papier);border:1px solid var(--trait);border-radius:6px;padding:16px 18px;margin-bottom:14px}
 .carte>h2:first-child{margin-top:0}
-.deux{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px}
+/* un tableau plus large que sa carte, ou que sa colonne, y défile au lieu d'élargir la page */
+.carte:has(>table),.deux>div:has(>table){overflow-x:auto}
+/* deux cartes de front tant que chacune garde la largeur d'un tableau de cinq colonnes ; sinon l'une sous l'autre */
+.deux{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:14px}
 .note{color:var(--doux);font-size:14px}
 .chaine{border-left:3px solid var(--accent);padding-left:16px;margin-left:6px}
 
@@ -190,6 +199,9 @@ th{font-size:13.5px;font-weight:600;color:var(--doux);text-align:left;padding:8p
 td{padding:7px 12px;border-bottom:1px solid #edf0f4;vertical-align:top}
 tr:last-child td{border-bottom:0}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* un code ne se coupe pas au trait d'union ; un renvoi au long libellé garde de quoi se lire sur deux lignes */
+td.code,span.code{white-space:nowrap}
+td.renvoi{min-width:10rem}
 tfoot td{font-weight:650;border-top:1px solid var(--trait-2)}
 .vide{padding:22px;text-align:center;color:var(--doux)}
 .pagination{display:flex;gap:10px;align-items:center;margin-top:12px;color:var(--doux)}
@@ -281,6 +293,8 @@ input[type=file]{padding:4px}
 .puce .ic{flex:none;width:13px;height:13px;color:var(--doux)}
 .puce.invalide{border-color:var(--ko);background:var(--ko-f)}
 .fiche{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px 22px;margin:0}
+/* seul dans son panneau — une note de cadrage —, un champ en prend toute la largeur */
+.fiche>div:only-child{grid-column:1/-1}
 .fiche dt{font-size:13.5px;color:var(--doux)}
 .fiche dd{margin:1px 0 0;font-weight:500;overflow-wrap:anywhere;white-space:pre-line}
 .titre-fiche{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:10px 24px;
@@ -357,6 +371,8 @@ ol.favoris details.saisie>.volet button{width:100%}
 
 /* Messages */
 .messages{list-style:none;margin:14px 24px 0;padding:0}
+/* écrite dans la page — une alerte de trésorerie —, la liste a déjà les marges de la page */
+.page .messages{margin:0 0 8px}
 .messages li{padding:9px 13px;border-radius:5px;margin-bottom:6px;background:var(--ok-f);color:#14573a;
   border:1px solid #bfe0cc}
 .messages li.error{background:var(--ko-f);color:#7d2a21;border-color:#ecc4be}
@@ -428,14 +444,15 @@ nav.onglets a.accueil span{position:absolute;width:1px;height:1px;overflow:hidde
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 /* À l'impression d'une page de l'ERP, le cadre disparaît */
 @media print{
-.haut,nav.menu,nav.onglets{display:none}
+.evitement,.haut,nav.menu,nav.onglets{display:none}
 .cadre{display:block}
 body{background:#fff}
 main,.page{padding:0}
-.tableau{overflow:visible}
+.tableau,.carte:has(>table),.deux>div:has(>table){overflow:visible}
 .barre-outils{position:static;margin:0 0 8px;padding:0;border:0;background:none}
 .barre-outils h1{position:static;width:auto;height:auto;clip-path:none}
 .barre-outils>:not(h1),.filtres,tr.recherche,.lateral,.ajout{display:none}
+.barre-outils .btn,.barre-outils .bascule{display:none!important}
 .fiche-corps{display:block}
 table.grille{width:100%;max-width:100%}
 .volets,.menu-contextuel{display:none}

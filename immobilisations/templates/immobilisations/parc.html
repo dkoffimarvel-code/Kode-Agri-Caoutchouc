@@ -3,10 +3,10 @@
 <div class="entete"><div><h1>Parc des immobilisations</h1><p class="sous-titre">Patrimoine durable de l'entreprise, de l'acquisition à la sortie.</p></div>
 <div class="actions">{% if peut_agir %}<a class="btn primaire" href="{% url 'creer' 'immobilisations' %}">Nouvelle immobilisation</a>{% endif %}<a class="btn" href="{% url 'immobilisations-dotations' %}">Dotations aux amortissements</a></div></div>
 <form class="filtres" method="get">
-<input type="search" name="q" value="{{ q }}" placeholder="N°, désignation ou n° de série…">
-<select name="statut" onchange="this.form.submit()"><option value="">Statut : tous</option>{% for v, l in statuts %}<option value="{{ v }}" {% if v == statut %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
-<select name="categorie" onchange="this.form.submit()"><option value="">Catégorie : toutes</option>{% for c in categories %}<option value="{{ c.pk|id }}" {% if c == categorie %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
-<select name="usine" onchange="this.form.submit()"><option value="">Site : tous</option>{% for u in usines %}<option value="{{ u.pk|id }}" {% if u == usine %}selected{% endif %}>{{ u }}</option>{% endfor %}</select>
+<input type="search" name="q" aria-label="N°, désignation ou n° de série" value="{{ q }}" placeholder="N°, désignation ou n° de série…" size="32">
+<select name="statut" aria-label="Statut" onchange="this.form.submit()"><option value="">Statut : tous</option>{% for v, l in statuts %}<option value="{{ v }}" {% if v == statut %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+<select name="categorie" aria-label="Catégorie" onchange="this.form.submit()"><option value="">Catégorie : toutes</option>{% for c in categories %}<option value="{{ c.pk|id }}" {% if c == categorie %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+<select name="usine" aria-label="Usine" onchange="this.form.submit()"><option value="">Site : tous</option>{% for u in usines %}<option value="{{ u.pk|id }}" {% if u == usine %}selected{% endif %}>{{ u }}</option>{% endfor %}</select>
 <button class="btn">Afficher</button></form>
 <div class="kpis">
 <div class="kpi"><div class="v">{{ p.valeur_brute|montant }}</div><div class="l">Valeur brute en service ({{ devise_societe.symbole }})</div></div>
@@ -27,7 +27,7 @@
 </div>
 <h2>Immobilisations</h2>
 <div class="tableau"><table><thead><tr><th>N°</th><th>Désignation</th><th>Catégorie</th><th>Site</th><th>Mise en service</th><th class="num">Valeur brute</th><th class="num">Amortissements</th><th class="num">Dépréciation</th><th class="num">Valeur nette</th><th>Statut</th></tr></thead>
-{% for l in p.lignes %}<tr><td style="white-space:nowrap"><a href="{% url 'detail' 'immobilisations' l.immobilisation.pk %}">{{ l.immobilisation.numero }}</a></td><td>{{ l.immobilisation.designation }}</td><td>{{ l.immobilisation.categorie.libelle }}</td><td>{{ l.immobilisation.usine|default:'—' }}</td>
+{% for l in p.lignes %}<tr><td class="code"><a href="{% url 'detail' 'immobilisations' l.immobilisation.pk %}">{{ l.immobilisation.numero }}</a></td><td>{{ l.immobilisation.designation }}</td><td>{{ l.immobilisation.categorie.libelle }}</td><td>{{ l.immobilisation.usine|default:'—' }}</td>
 <td>{{ l.immobilisation.date_mise_en_service|date:'d/m/Y'|default:'—' }}</td><td class="num">{{ l.valeur_brute|montant }}</td><td class="num">{{ l.amortissements|montant }}</td><td class="num">{{ l.depreciation|montant }}</td><td class="num">{{ l.vnc|montant }}</td>
 <td><span class="badge {% if l.immobilisation.statut == 'EN_SERVICE' %}ok{% elif l.immobilisation.statut == 'BROUILLON' %}attente{% else %}neutre{% endif %}">{{ l.immobilisation.get_statut_display }}</span></td></tr>
 {% empty %}<tr><td colspan="10" class="vide">Aucune immobilisation ne correspond à ces filtres.</td></tr>{% endfor %}</table></div>

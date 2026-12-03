@@ -110,6 +110,17 @@ class Menu(Base):
         for mot in MOTS_RESERVES:
             self.assertNotIn(mot, page)
 
+    def test_le_cadre_commence_par_un_lien_vers_le_contenu(self):
+        # § 5.7 : au clavier, le premier arrêt saute la barre du haut, le menu et les onglets
+        page = self.client.get('/e/souches/').content.decode()
+        corps = page[page.index('<body'):]
+        self.assertTrue(corps[corps.index('>') + 1:].lstrip().startswith(
+            '<a class="evitement" href="#contenu">Aller au contenu</a>'), corps[:200])
+        cible = '<a id="contenu" tabindex="-1"></a>'
+        self.assertEqual(page.count(cible), 1)
+        self.assertLess(page.index('<nav class="onglets"'), page.index(cible))      # après les onglets,
+        self.assertLess(page.index(cible), page.index('<div class="page">'))        # juste avant la page
+
     def test_les_messages_gardent_leur_balisage(self):
         from django.contrib import messages
         requete = requete_de(self.chef)
@@ -245,6 +256,36 @@ class Feuilles(SimpleTestCase):
         for regle in ('.feuille{', '.outils{', 'body.borne{'):
             self.assertIn(regle, papier)
 
+    def gabarits_de_l_interface(self):
+        """Le nom et la source de chaque gabarit habillé par `kode.css` : ni un document imprimé, ni la borne."""
+        for gabarit in sorted(RACINE.glob('*/templates/**/*.html')):
+            source = gabarit.read_text(encoding='utf-8')
+            papier = "{% extends 'impression.html' %}" in source or gabarit.name in ('impression.html', 'borne.html')
+            if not papier:
+                yield gabarit.name, source
+
+    def test_aucun_gabarit_de_l_interface_ne_pose_de_couleur_en_dur(self):
+        # § 5.6 : une seule palette, celle de `kode.css` — une couleur écrite dans une page échapperait au thème
+        vus = 0
+        for nom, source in self.gabarits_de_l_interface():
+            vus += 1
+            for style in re.findall(r'style="([^"]*)"', source):
+                self.assertIsNone(re.search(r'#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(', style), (nom, style))
+        self.assertGreater(vus, 90)
+
+    def test_dans_un_tableau_ecrit_a_la_main_la_cellule_d_un_numero_porte_la_classe_code(self):
+        # un numéro de document ou un code, seul dans sa cellule — lié ou non — ne se coupe pas au trait d'union
+        seul = re.compile(r'(?:\{\{ *(?:[\w.]*[._])?(?:numero|code) *\}\})+')
+        oublis, vues = [], 0
+        for nom, source in self.gabarits_de_l_interface():
+            for attributs, contenu in re.findall(r'<td\b([^>]*)>((?:(?!</?td\b).)*?)</td>', source, re.S):
+                if seul.fullmatch(re.sub(r'\{%.*?%\}|</?a\b[^>]*>', '', contenu).strip()):
+                    vues += 1
+                    if 'class="code"' not in attributs:
+                        oublis.append((nom, contenu[:60]))
+        self.assertEqual(oublis, [])
+        self.assertGreater(vues, 15)
+
     def test_les_fichiers_cites_par_la_feuille_de_l_interface_sont_livres(self):
         cites = re.findall(r'url\(([^)]+)\)', (self.STATIQUE / 'kode.css').read_text(encoding='utf-8'))
         self.assertEqual(sorted(cites), ['polices/source-sans-3-latin-ext.woff2', 'polices/source-sans-3-latin.woff2'])
@@ -252,3 +293,88 @@ class Feuilles(SimpleTestCase):
             self.assertTrue((self.STATIQUE / chemin).is_file(), chemin)
         licence = (self.STATIQUE / 'polices' / 'LICENCE-source-sans-3.txt').read_text(encoding='utf-8')
         self.assertIn('SIL Open Font License', licence)
+
+
+def _luminance(couleur):
+    def lineaire(composante):
+        return composante / 12.92 if composante <= 0.03928 else ((composante + 0.055) / 1.055) ** 2.4
+    rouge, vert, bleu = (lineaire(int(couleur[i:i + 2], 16) / 255) for i in (1, 3, 5))
+    return 0.2126 * rouge + 0.7152 * vert + 0.0722 * bleu
+
+
+def contraste(a, b):
+    """Le rapport de contraste du WCAG 2 entre deux couleurs écrites `#rrggbb`."""
+    claire, sombre = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (claire + 0.05) / (sombre + 0.05)
+
+
+class Contrastes(SimpleTestCase):
+    """§ 5.7 : tout texte de l'interface se lit sur son fond — au moins 4,5 pour 1, le niveau AA du WCAG.
+
+    La règle est tenue pour la feuille entière, sans inventaire des écrans : chaque couleur de texte sombre sur
+    chaque fond clair que la feuille pose, le blanc sur chaque fond sombre, et chaque couple posé par une même règle.
+    """
+    AA = 4.5
+    PARTAGE = 0.179                             # luminance où le noir et le blanc se lisent aussi bien l'un que l'autre
+    HORS_COULEUR = {'inherit', 'none', '#111a2766'}     # le voile du tiroir, translucide, ne porte aucun texte
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        feuille = re.sub(r'/\*.*?\*/', '', (RACINE / 'core/static/kode.css').read_text(encoding='utf-8'), flags=re.S)
+        variables = dict(re.findall(r'--([\w-]+):([^;}]+)', re.search(r':root\{([^}]*)\}', feuille).group(1)))
+
+        def couleur(valeur):
+            valeur = valeur.strip()
+            while re.fullmatch(r'var\(--[\w-]+\)', valeur):
+                valeur = variables[valeur[6:-1]].strip()
+            if re.fullmatch(r'#[0-9a-f]{3}', valeur):
+                valeur = '#' + ''.join(2 * chiffre for chiffre in valeur[1:])
+            return valeur
+
+        cls.textes, cls.fonds, cls.couples, cls.autres = {}, {}, [], set()
+        for selecteur, corps in re.findall(r'([^{}]+)\{([^{}]*)\}', feuille):
+            selecteur = ' '.join(selecteur.split())
+            poses = {}
+            for declaration in corps.split(';'):
+                nom, _, valeur = declaration.partition(':')
+                if nom.strip() in ('color', 'background', 'background-color'):
+                    lue = couleur(valeur)
+                    if re.fullmatch(r'#[0-9a-f]{6}', lue):
+                        poses['texte' if nom.strip() == 'color' else 'fond'] = lue
+                    else:
+                        cls.autres.add(lue)
+            if 'texte' in poses:
+                cls.textes.setdefault(poses['texte'], selecteur)
+            if 'fond' in poses:
+                cls.fonds.setdefault(poses['fond'], selecteur)
+            if len(poses) == 2:
+                cls.couples.append((poses['texte'], poses['fond'], selecteur))
+
+    def faibles(self, couples):
+        return [f'{texte} sur {fond} ({ou}) : {contraste(texte, fond):.2f}' for texte, fond, ou in couples
+                if contraste(texte, fond) < self.AA]
+
+    def test_le_calcul_est_celui_du_wcag(self):
+        self.assertAlmostEqual(contraste('#000000', '#ffffff'), 21, places=2)
+        self.assertAlmostEqual(contraste('#ffffff', '#767676'), 4.54, places=2)      # le gris témoin du niveau AA
+
+    def test_la_feuille_ne_pose_que_des_couleurs_que_l_essai_sait_lire(self):
+        self.assertEqual(self.autres, self.HORS_COULEUR)
+
+    def test_chaque_texte_sombre_se_lit_sur_chaque_fond_clair(self):
+        textes = [t for t in self.textes if _luminance(t) < self.PARTAGE]
+        fonds = [f for f in self.fonds if _luminance(f) >= self.PARTAGE]
+        self.assertGreaterEqual(len(textes), 8)                  # la palette : texte, encre, doux, accent, ok, att, ko…
+        self.assertGreaterEqual(len(fonds), 8)                   # papier, fond, creux et les fonds des états
+        self.assertEqual(self.faibles((t, f, f'{self.textes[t]} ; {self.fonds[f]}') for t in textes for f in fonds), [])
+
+    def test_le_blanc_se_lit_sur_chaque_fond_sombre(self):
+        sombres = [f for f in self.fonds if _luminance(f) < self.PARTAGE]
+        self.assertIn('#ffffff', self.textes)
+        self.assertGreaterEqual(len(sombres), 3)                 # l'accent, son survol, l'état refusé
+        self.assertEqual(self.faibles(('#ffffff', f, self.fonds[f]) for f in sombres), [])
+
+    def test_chaque_couple_pose_par_une_meme_regle_se_lit(self):
+        self.assertGreaterEqual(len(self.couples), 15)
+        self.assertEqual(self.faibles(self.couples), [])

@@ -3,7 +3,7 @@
 <div class="entete"><div><h1>Business plan et scénarios</h1><p class="sous-titre">{% if plan %}{{ plan.libelle }} — prix de vente en {{ plan.devise }} par tonne, au cours de {{ plan.taux_change|taux }} {{ devise_societe.symbole }}{% if plan.marge_cible is not None %} · marge nette cible : {{ plan.marge_cible|num }} %{% endif %}.{% else %}Projection de l'activité sur trois à cinq ans.{% endif %}</p></div>
 <div class="actions">{% if plan %}<a class="btn" href="{% url 'detail' 'business-plans' plan.pk %}">Hypothèses du plan</a>{% endif %}<a class="btn" href="{% url 'liste' 'business-plans' %}">Tous les plans</a></div></div>
 {% if plan %}<form class="filtres" method="get">
-<select name="plan" onchange="this.form.submit()">{% for p in plans %}<option value="{{ p.pk|id }}" {% if p == plan %}selected{% endif %}>{{ p.libelle }}</option>{% endfor %}</select>
+<select name="plan" aria-label="Plan" onchange="this.form.submit()">{% for p in plans %}<option value="{{ p.pk|id }}" {% if p == plan %}selected{% endif %}>{{ p.libelle }}</option>{% endfor %}</select>
 <label class="plage">Cours de vente <input type="number" name="cours" value="{{ scenario.cours }}" style="width:80px"> %</label>
 <label class="plage">Tonnage collecté <input type="number" name="tonnage" value="{{ scenario.tonnage }}" style="width:80px"> %</label>
 <label class="plage">Taux de change <input type="number" name="change" value="{{ scenario.change }}" style="width:80px"> %</label>

@@ -1,8 +1,9 @@
-"""Le script d'appoint (`kode.js`), essayé dans un vrai navigateur.
+"""L'interface dans un vrai navigateur : le script d'appoint (`kode.js`) et ce que seule une page rendue montre.
 
 Sans script, l'ERP reste entièrement utilisable : liens, formulaires et `<details>`. Le script n'ajoute que du confort —
 le menu qui se replie et se cherche, les menus qui se ferment et se chargent à leur ouverture, le clic droit sur un
-onglet, les volets de la fiche en onglets, la garde d'une saisie, Ctrl+S.
+onglet, les volets de la fiche en onglets, la garde d'une saisie, Ctrl+S. La page rendue, elle, montre ce qu'aucun
+essai de gabarit ne voit : ce qui déborde, ce qui s'imprime, l'ordre du clavier.
 
 Ces essais demandent Playwright et son navigateur, qui ne sont pas des dépendances de l'ERP : sans eux, ils sont
 ignorés. La base de démonstration est chargée une fois pour toute la classe, et vidée à la fin.
@@ -18,6 +19,7 @@ from django.core.management import call_command
 from django.test import Client
 
 from achats.models import CommandeAchat, DemandeAchat
+from core.crud import REGISTRE
 from core.models import Favori, FiltreEnregistre, Souche, journaliser
 
 try:
@@ -28,6 +30,24 @@ except ImportError:                                                 # sans Playw
 ASYNC = 'DJANGO_ALLOW_ASYNC_UNSAFE'
 REPLIE = re.compile(r'\bmenu-replie\b')
 FICHE_DE_SOUCHE = re.compile(r'/e/souches/\d+/$')         # où mène une création enregistrée
+DEBORDE = 'document.documentElement.scrollWidth - document.documentElement.clientWidth'     # ce qui élargit la page
+CACHE = 'boite => boite.scrollWidth - boite.clientWidth'                                     # ce qui défile dedans
+COMMANDES = 'a[href], button, summary, input:not([type=hidden]), select, textarea'
+TRONQUES = """champs => champs.filter(champ => {
+  const style = getComputedStyle(champ), toile = document.createElement('canvas').getContext('2d');
+  toile.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  const place = champ.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  return champ.placeholder && toile.measureText(champ.placeholder).width > place + 1;
+}).map(champ => champ.placeholder)"""                               # les textes indicatifs plus larges que leur champ
+ARRET = """(() => {
+  const e = document.activeElement, s = getComputedStyle(e), r = e.getBoundingClientRect();
+  const classes = typeof e.className === 'string' && e.className ? '.' + e.className.trim().split(' ').join('.') : '';
+  return {quoi: e.tagName.toLowerCase() + classes,
+          texte: (e.getAttribute('aria-label') || e.textContent || '').trim().replace(/\\s+/g, ' '),
+          dans: e.closest('.page') !== null,
+          visible: r.width > 0 && r.height > 0 && s.visibility === 'visible' && r.bottom > 0 && r.right > 0,
+          cerne: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2};
+})()"""
 
 
 @unittest.skipIf(sync_playwright is None, "Playwright n'est pas installé")
@@ -652,6 +672,149 @@ class Navigateur(StaticLiveServerTestCase):
         self.assertEqual(self.chemin(page), '/e/souches/nouveau/')
         expect(page.locator('form.fiche-saisie .errorlist')).to_have_count(0)   # retenu par le navigateur, pas envoyé
         self.assertEqual(Souche.objects.filter(code='').count(), 0)
+
+    # ------------------------------------------------------------------ la page rendue
+
+    def test_un_tableau_dans_une_carte_ne_fait_jamais_deborder_la_page(self):
+        page = self.ouvrir('/maintenance/couts/', largeur=1024)
+        cartes = page.locator('.deux .carte')
+        # à 1 024 px, deux cartes de front seraient trop étroites pour leur tableau : l'une passe sous l'autre
+        self.assertGreater(cartes.nth(1).bounding_box()['y'], cartes.nth(0).bounding_box()['y'])
+        self.assertEqual(cartes.nth(1).evaluate(CACHE), 0)
+        self.assertEqual(page.evaluate(DEBORDE), 0)
+        page.set_viewport_size({'width': 1400, 'height': 900})           # la place revenue, elles se remettent de front
+        self.assertEqual(cartes.nth(1).bounding_box()['y'], cartes.nth(0).bounding_box()['y'])
+        self.assertEqual(cartes.nth(1).evaluate(CACHE), 0)
+        page.set_viewport_size({'width': 360, 'height': 900})            # sur un téléphone, il défile dans sa carte
+        self.assertGreater(cartes.nth(1).evaluate(CACHE), 0)
+        self.assertEqual(page.evaluate(DEBORDE), 0)
+
+    def test_dans_une_liste_une_cellule_liee_garde_la_place_de_son_libelle(self):
+        # « FRN-0009 — Garage Moderne de Treichville » : serrée, la cellule s'étirait sur quatre lignes
+        page = self.ouvrir('/e/commandes-achat/', largeur=1280)
+        liees = page.locator('table.grille tbody td.renvoi')
+        self.assertGreater(liees.count(), 5)
+        dix_rem = page.evaluate('10 * parseFloat(getComputedStyle(document.documentElement).fontSize)')
+        self.assertGreaterEqual(min(boite['width'] for boite in liees.evaluate_all(
+            'cellules => cellules.map(cellule => cellule.getBoundingClientRect())')), dix_rem - 0.5)
+        self.assertEqual(page.evaluate(DEBORDE), 0)                                 # la grille défile, pas la page
+
+    def test_dans_un_tableau_ecrit_a_la_main_un_numero_tient_sur_une_ligne(self):
+        # « OT-2026-0014 », « U01A-261202-000016-S02 » : serrés, ils se coupaient au trait d'union
+        lignes = 'codes => codes.map(code => code.getClientRects().length)'
+        page = self.ouvrir('/maintenance/plan-de-charge/', largeur=1280)
+        numeros = page.locator('.page td.code a', has_text='OT-')
+        self.assertGreater(numeros.count(), 3)
+        self.assertEqual(set(numeros.evaluate_all(lignes)), {1})
+        empotage = REGISTRE['empotage'].modele.objects.order_by('pk').first()
+        self.aller(page, f'/e/empotage/{empotage.pk}/')
+        series = page.locator('.page td span.code')
+        self.assertGreater(series.count(), 3)
+        self.assertEqual(set(series.evaluate_all(lignes)), {1})
+        self.assertEqual(page.evaluate(DEBORDE), 0)
+
+    def test_le_texte_indicatif_d_une_recherche_se_lit_en_entier(self):
+        # au parc des immobilisations, « N°, désignation ou n° de série… » dépassait de son champ
+        for adresse in ('/immobilisations/', '/e/souches/'):
+            page = self.ouvrir(adresse, largeur=1280)
+            champs = page.locator('.page input[placeholder], nav.menu input[placeholder]')
+            self.assertGreater(champs.count(), 1, adresse)
+            self.assertEqual(champs.evaluate_all(TRONQUES), [], adresse)
+
+    def test_une_alerte_ecrite_dans_la_page_s_aligne_sur_son_contenu(self):
+        # au planning de trésorerie, l'alerte était en retrait des deux côtés : la marge du cadre, comptée deux fois
+        page = self.ouvrir('/compta/planning/', largeur=1280)
+        expect(page.locator('.page ul.messages li')).to_have_count(1)
+        alerte = page.locator('.page ul.messages').bounding_box()
+        tableau = page.locator('.page .tableau').first.bounding_box()
+        self.assertEqual((alerte['x'], alerte['width']), (tableau['x'], tableau['width']))
+
+    def test_un_champ_seul_dans_son_panneau_en_prend_la_largeur(self):
+        # la note de cadrage d'un budget se lisait sur une demi-largeur, l'autre moitié du panneau restant vide
+        budget = REGISTRE['budgets'].modele.objects.exclude(note_cadrage='').order_by('pk').first()
+        page = self.ouvrir(f'/e/budgets/{budget.pk}/', largeur=1280)
+        panneaux = page.locator('.principal .carte')
+        note = panneaux.filter(has=page.locator('h2', has_text='Note de cadrage')).locator('dl.fiche')
+        self.assertEqual(note.locator('> div').count(), 1)
+        self.assertEqual(note.locator('> div').bounding_box()['width'], note.bounding_box()['width'])
+        premier = panneaux.first.locator('dl.fiche')                     # plusieurs champs se partagent la ligne
+        self.assertGreater(premier.locator('> div').count(), 3)
+        self.assertLess(premier.locator('> div').first.bounding_box()['width'], premier.bounding_box()['width'] / 1.9)
+
+    def test_un_tableau_dans_une_colonne_de_carte_defile_sur_un_telephone(self):
+        page = self.ouvrir('/gestion/repartition/', largeur=360)
+        colonnes = page.locator('.deux>div:has(>table)')
+        self.assertGreater(colonnes.count(), 0)
+        self.assertGreater(colonnes.first.evaluate(CACHE), 0)
+        self.assertEqual(page.evaluate(DEBORDE), 0)
+
+    def test_une_adresse_longue_se_coupe_plutot_que_d_elargir_la_page(self):
+        terminal = REGISTRE['terminaux-pointage'].modele.objects.order_by('pk').first()
+        page = self.ouvrir(f'/e/terminaux-pointage/{terminal.pk}/', largeur=320)
+        adresse = page.locator('.carte p code', has_text='/api/')
+        expect(adresse).to_be_visible()
+        self.assertGreater(adresse.evaluate('code => code.getClientRects().length'), 1)      # sur plusieurs lignes
+        self.assertEqual(page.evaluate(DEBORDE), 0)
+
+    def arrets(self, page, nombre):
+        """Les `nombre` arrêts suivants de la touche Tab : ce qui a le clavier, s'il se voit, s'il est cerné."""
+        vus = []
+        for _ in range(nombre):
+            page.keyboard.press('Tab')
+            vus.append(page.evaluate(ARRET))
+        return vus
+
+    def test_le_premier_arret_du_clavier_mene_droit_au_contenu(self):
+        page = self.ouvrir('/e/souches/')
+        lien = page.locator('a.evitement')
+        self.assertLess(lien.bounding_box()['y'] + lien.bounding_box()['height'], 0)        # hors de vue au repos
+        page.keyboard.press('Tab')
+        expect(lien).to_be_focused()
+        expect(lien).to_have_text('Aller au contenu')
+        self.assertGreaterEqual(lien.bounding_box()['y'], 0)                                 # en vue avec le clavier
+        self.assertTrue(page.evaluate(ARRET)['cerne'])
+        page.keyboard.press('Enter')
+        expect(page.locator('#contenu')).to_be_focused()
+        self.assertEqual(self.chemin(page), '/e/souches/#contenu')
+        page.keyboard.press('Tab')                                                           # l'arrêt suivant : la page
+        expect(page.locator('.page').locator(COMMANDES).first).to_be_focused()
+
+    def test_le_clavier_parcourt_le_cadre_une_liste_et_une_fiche(self):
+        page = self.ouvrir('/e/souches/')
+        cadre = self.arrets(page, 7)
+        self.assertEqual([arret['quoi'] for arret in cadre[:6]],
+                         ['a.evitement', 'button.bascule', 'a.marque', 'summary', 'summary', 'input.cherche-menu'])
+        self.assertEqual([arret['texte'] for arret in cadre[3:5]], ['Favoris', self.utilisateur.username])
+        self.assertEqual(cadre[6]['quoi'], 'summary')                                        # puis les modules du menu
+        for adresse, attendus in (('/e/souches/', {'a.btn.primaire', 'input', 'summary.btn'}),
+                                  (f'/e/commandes-achat/{self.commande.pk}/', {'a.btn', 'summary.btn', 'button'})):
+            self.aller(page, adresse)
+            page.keyboard.press('Tab')
+            page.keyboard.press('Enter')                                                     # droit au contenu
+            contenu = self.arrets(page, 14)
+            for arret in cadre + contenu:
+                self.assertTrue(arret['visible'] and arret['cerne'], (adresse, arret))
+            self.assertEqual([arret for arret in contenu if not arret['dans']], [], adresse)
+            self.assertLessEqual(attendus, {arret['quoi'] for arret in contenu}, (adresse, contenu))
+
+    def test_les_animations_se_coupent_si_le_systeme_le_demande(self):
+        page = self.ouvrir('/', largeur=600)
+        duree = "getComputedStyle(document.querySelector('nav.menu')).transitionDuration"
+        self.assertNotEqual(page.evaluate(duree), '0s')                                      # le tiroir glisse
+        page.emulate_media(reduced_motion='reduce')
+        self.assertEqual(page.evaluate(duree), '0s')
+
+    def test_a_l_impression_le_cadre_et_les_outils_disparaissent(self):
+        for adresse, caches in (('/e/souches/', ('tr.recherche', '.recherche-liste')),
+                                (f'/e/commandes-achat/{self.commande.pk}/', ('.lateral', '.ajout'))):
+            page = self.ouvrir(adresse)
+            for cache in caches:                                   # présents — un volet d'ajout attend dans son onglet
+                self.assertGreater(page.locator(cache).count(), 0, (adresse, cache))
+            page.emulate_media(media='print')
+            for cache in ('a.evitement', 'header.haut', 'nav.menu', 'nav.onglets', '.barre-outils .btn') + caches:
+                expect(page.locator(f'{cache}:visible')).to_have_count(0)
+            expect(page.locator('.page h1')).to_be_visible()                                  # le titre reste
+            expect(page.locator('.page table').first).to_be_visible()
 
     # ------------------------------------------------------------------ sans script
 

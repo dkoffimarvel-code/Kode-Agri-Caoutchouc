@@ -29,7 +29,7 @@
 {% empty %}<tr><td colspan="20" class="vide">Aucune ligne.</td></tr>{% endfor %}</tbody></table>
 {% if t.form %}<details class="ajout" {% if not t.objets %}open{% endif %}><summary>Ajouter une ligne</summary>
 <form method="post"{% if t.form.is_multipart %} enctype="multipart/form-data"{% endif %} action="{% url 'ligne_ajouter' r.slug objet.pk t.l.attr %}" style="margin-top:12px">{% csrf_token %}
-<div class="formulaire">{% for champ in t.form %}<div><label>{{ champ.label }}</label>{{ champ }}</div>{% endfor %}</div>
+<div class="formulaire">{% for champ in t.form %}<div><label for="{{ champ.id_for_label }}">{{ champ.label }}</label>{{ champ }}</div>{% endfor %}</div>
 <button class="btn primaire" style="margin-top:12px">Ajouter</button></form></details>{% endif %}
 </div></section>{% endif %}{% endfor %}
 {% if r.pieces %}<section class="feuillet" data-titre="Pièces jointes" data-nombre="{{ pieces|length }}"><h2>Pièces jointes <span class="nombre">({{ pieces|length }})</span></h2><div class="tableau"><table><tbody>
@@ -37,9 +37,9 @@
 {% empty %}<tr><td class="vide">Aucune pièce jointe.</td></tr>{% endfor %}</tbody></table>
 {% if peut_agir %}<details class="ajout"><summary>Joindre un fichier</summary>
 <form method="post" enctype="multipart/form-data" action="{% url 'piece_ajouter' r.slug objet.pk %}" style="margin-top:12px">{% csrf_token %}
-<div class="formulaire"><div><label>Fichier ({{ formats }})</label><input type="file" name="fichier" required></div>
-<div><label>Libellé</label><input name="libelle" maxlength="120"></div>
-<div><label>Type de pièce</label><select name="type_piece">{% for v, l in types_piece %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div></div>
+<div class="formulaire"><div><label for="piece-fichier">Fichier ({{ formats }})</label><input type="file" name="fichier" id="piece-fichier" required></div>
+<div><label for="piece-libelle">Libellé</label><input name="libelle" id="piece-libelle" maxlength="120"></div>
+<div><label for="piece-type">Type de pièce</label><select name="type_piece" id="piece-type">{% for v, l in types_piece %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div></div>
 <button class="btn primaire" style="margin-top:12px">Joindre</button></form></details>{% endif %}</div></section>{% endif %}
 {% if historique %}<section class="feuillet" data-titre="Historique"><h2>Historique</h2>
 <ol class="fil">{% for h in historique %}<li><time datetime="{{ h.date|date:'c' }}">{{ h.date|date:'d/m/Y H:i' }}</time><span class="auteur">{{ h.utilisateur|default:'—' }}</span><b>{{ h.action }}</b>{% if h.detail %}<p>{{ h.detail }}</p>{% endif %}</li>{% endfor %}</ol></section>{% endif %}

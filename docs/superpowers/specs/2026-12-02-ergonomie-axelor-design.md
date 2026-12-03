@@ -371,3 +371,33 @@ gabarits en fragments, les noms internes des fonctions tant qu'ils restent en fr
   navigateur. L'envoi de la ligne de recherche au changement d'une liste reste porté par le gabarit de la liste
   (tâche 3). Les essais de navigateur (`core/tests_navigateur.py`) demandent Playwright et son navigateur : sans
   eux ils sont ignorés, et la suite ordinaire vérifie seulement que le script est livré et chargé par le cadre.
+- **Revue des pages, tableaux** (§ 5.7) : un tableau plus large que sa carte, ou que sa colonne de carte, y défile
+  (`:has()`) ; la page, elle, ne s'élargit jamais. Deux cartes de front passent l'une sous l'autre dès que chacune
+  aurait moins de 460 px. Un mot plus long que sa ligne — une adresse, un jeton — se coupe. Un code — un seul mot à
+  trait d'union : numéro de document, référence — ne se coupe pas : la cellule d'une liste porte la classe `code`,
+  la balise `lien` l'enveloppe d'un `span.code`, et dans un tableau écrit à la main la cellule d'un numéro ou d'un
+  code porte cette classe (un essai le vérifie sur tous les gabarits de l'interface). Dans une liste, un renvoi vers
+  une autre fiche dont le libellé a vingt caractères ou plus (« FRN-0009 — Garage Moderne de Treichville ») porte la
+  classe `renvoi` et garde 10 rem : la grille défile dans son cadre plutôt que de l'étirer sur quatre lignes.
+- **Revue des pages, accessibilité** (§ 5.7) : le premier arrêt du clavier est un lien « Aller au contenu », hors de
+  vue tant qu'il n'a pas le clavier ; il mène à une ancre placée avant les messages. Chaque champ a un nom — une
+  étiquette liée par `for`, ou `aria-label` quand le texte qui le désigne est écrit à côté — et chaque commande
+  aussi : `core/tests_accessibilite.py` lit comme un lecteur d'écran les pages du menu, puis la fiche et la saisie
+  de chaque écran. Les contrastes de la palette sont calculés par un essai (4,5 pour 1 au moins ; le vert passe à
+  `#1a7447`). Le parcours au clavier du cadre, d'une liste et d'une fiche, et la coupure des animations sont
+  vérifiés dans le navigateur. La borne de pointage garde sa page sans titre.
+- **Revue des pages, impression** (§ 5.6) : à l'impression d'une liste ou d'une fiche, le lien d'évitement, le
+  cadre, les boutons de la barre d'outils — ceux des pages et la bascule des vues compris —, la ligne de recherche,
+  le panneau « Actions » et les formulaires d'ajout disparaissent ; le titre, le compte « 1 – 50 sur 70 » et le
+  tableau restent. Les documents imprimés et la borne ont été comparés à ceux de la branche de départ, à l'écran et
+  à l'impression : identiques à l'octet près pour onze documents sur quatorze et pour la borne ; la base de
+  démonstration ne produit pas les trois autres, dont les gabarits n'ont pas changé.
+- **Revue des pages, apparence** (§ 5.6) : aucun gabarit de l'interface n'écrit de couleur (`#…`, `rgb()`, `hsl()`)
+  dans un attribut `style` — un essai le vérifie. Une alerte écrite dans la page s'aligne sur son contenu. Seul
+  dans son panneau, un champ de la fiche en prend toute la largeur. Un champ de recherche montre en entier son
+  texte indicatif.
+- **Pages hors menu** (§ 5.1) : la page « Filtres — <écran> » marque son écran au menu latéral ; « Mes favoris »
+  n'en marque aucun.
+- **Saisie, panneaux relus** (§ 5.4) : relus sur captures, les quatre écrans où un champ se saisit dans le panneau
+  voisin de celui où la fiche le montre — demandes de personnel, plans préventifs, clients, détails de budget —
+  restent tels quels : chaque champ s'y lit à sa place.

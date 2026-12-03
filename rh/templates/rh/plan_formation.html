@@ -2,7 +2,7 @@
 {% block contenu %}
 <div class="entete"><div><h1>Plan de formation {{ annee|id }}</h1><p class="sous-titre">Actions prévues et réalisées, coûts, heures de formation ; contributions et financements du FDFP.</p></div>
 <div class="actions"><a class="btn" href="{% url 'liste' 'plan-formation' %}">Actions du plan</a><a class="btn" href="{% url 'liste' 'sessions-formation' %}">Sessions</a></div></div>
-<form class="filtres" method="get"><select name="annee">{% for a in annees %}<option value="{{ a|id }}" {% if a == annee %}selected{% endif %}>{{ a|id }}</option>{% endfor %}</select><button class="btn">Afficher</button></form>
+<form class="filtres" method="get"><select name="annee" aria-label="Année">{% for a in annees %}<option value="{{ a|id }}" {% if a == annee %}selected{% endif %}>{{ a|id }}</option>{% endfor %}</select><button class="btn">Afficher</button></form>
 <div class="kpis"><div class="kpi"><div class="v">{% if plan.taux is not None %}{{ plan.taux }} %{% else %}—{% endif %}</div><div class="l">Taux de réalisation ({{ plan.realisees }} / {{ plan.prevues }})</div></div>
 <div class="kpi"><div class="v">{{ plan.cout_prevu|montant }}</div><div class="l">Coût prévu</div></div>
 <div class="kpi"><div class="v">{{ plan.cout_reel|montant }}</div><div class="l">Coût réel</div></div>

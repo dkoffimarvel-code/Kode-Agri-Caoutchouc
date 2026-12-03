@@ -475,6 +475,12 @@ class FiltresEnregistres(Base):
             self.assertIn('<p class="note">Filtrez ou triez la liste pour enregistrer cette recherche.</p>', menu)
             self.assertIn('<a href="/interface/filtres/souches/">Gérer les filtres</a>', menu)
 
+    def test_la_page_des_filtres_marque_son_ecran_au_menu(self):
+        # la page n'est pas au menu : c'est l'entrée de son écran qui y reste marquée, son module ouvert
+        page = self.client.get(reverse('filtres', args=['souches'])).content.decode()
+        self.assertIn('<a class="item actif" href="/e/souches/" aria-current="page">Souches de numérotation</a>', page)
+        self.assertEqual(page.count('<details class="groupe" open>'), 1)
+
     def test_la_page_des_filtres(self):
         self.client.force_login(self.autre)
         self.enregistrer('tri=-code', nom='Tri à rebours', partage=True)

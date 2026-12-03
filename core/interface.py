@@ -135,7 +135,8 @@ def filtres_de(request, r):
 def filtres(request, slug):
     """Les filtres enregistrés d'un écran : la page où les appliquer et retirer les siens. Il faut voir l'écran."""
     r = crud._trouver(slug, request)
-    return render(request, 'interface/filtres.html', {'r': r, 'filtres': filtres_de(request, r)})
+    # la page n'est pas au menu : l'entrée de son écran y reste marquée
+    return render(request, 'interface/filtres.html', {'r': r, 'filtres': filtres_de(request, r), 'actif': r.url()})
 
 
 @login_required

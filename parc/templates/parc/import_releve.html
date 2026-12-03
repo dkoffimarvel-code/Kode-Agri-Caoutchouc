@@ -1,5 +1,5 @@
 {% extends 'base.html' %}{% block titre %}Importer un relevé de carburant{% endblock %}
 {% block contenu %}
 <div class="entete"><div><h1>Importer le relevé {{ releve.numero }}</h1><p class="sous-titre">{{ releve.fournisseur.nom }} — {{ releve.reference }}. Fichier CSV séparé par des points-virgules, avec une ligne d'en-tête : {{ colonnes|join:', ' }} (dates au format jj/mm/aaaa).</p></div></div>
-<form method="post" enctype="multipart/form-data" class="carte">{% csrf_token %}<input type="file" name="fichier" accept=".csv,text/csv" required> <button class="btn primaire">Importer</button> <a class="btn" href="{% url 'detail' 'releves-carburant' releve.pk %}">Retour</a></form>
+<form method="post" enctype="multipart/form-data" class="carte">{% csrf_token %}<input type="file" name="fichier" aria-label="Fichier" accept=".csv,text/csv" required> <button class="btn primaire">Importer</button> <a class="btn" href="{% url 'detail' 'releves-carburant' releve.pk %}">Retour</a></form>
 {% endblock %}

@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% load kode %}{% block titre %}Suivi des formations{% endblock %}
 {% block contenu %}
 <div class="entete"><div><h1>Suivi des formations {{ annee|id }}</h1><p class="sous-titre">Présences et certificats de formation, par collaborateur.</p></div></div>
-<form class="filtres" method="get"><input type="number" name="annee" value="{{ annee|id }}" min="2000" max="2100"><button class="btn">Afficher</button></form>
+<form class="filtres" method="get"><input type="number" name="annee" aria-label="Année" value="{{ annee|id }}" min="2000" max="2100"><button class="btn">Afficher</button></form>
 <div class="tableau"><table><thead><tr><th>Collaborateur</th><th>Formation</th><th>Session</th><th>Dates</th><th class="num">Heures</th><th>Séances suivies</th><th>Résultat</th><th>Certificat ou attestation</th></tr></thead>
 {% for p in participations %}<tr><td>{% ifchanged p.salarie %}{{ p.salarie.nom }}{% endifchanged %}</td><td>{{ p.session.action.intitule }}</td><td>{% lien p.session %}</td><td>{{ p.session.date_debut|date:'d/m/Y' }} – {{ p.session.date_fin|date:'d/m/Y' }}</td>
 <td class="num">{{ p.session.duree_heures|jours }}</td><td>{{ p.presence }}</td><td>{% valeur p 'resultat' %}</td><td>{{ p.attestation|default:'—' }}</td></tr>

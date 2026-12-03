@@ -8,6 +8,7 @@ import io
 import re
 from datetime import date, datetime, time
 from decimal import Decimal as D
+from pathlib import Path
 from unittest import mock
 
 from django.contrib.auth.models import User
@@ -19,14 +20,22 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from django.utils.html import escape
 
-from achats.models import CommandeAchat, DemandeAchat
+from achats.models import CommandeAchat, DemandeAchat, Reception
 from core import grille
 from core.crud import REGISTRE, libelle_colonne, valeur_cellule
 from core.models import Historique, Souche, Tiers
+from core.templatetags.kode import cellule, lien
+from immobilisations.models import Immobilisation
 from parc.models import Plein
+from planteurs.models import TicketPesee
+from production.models import Colis
 
 INVALIDE = 'class="invalide" aria-invalid="true"'
 SAISIE = r'<(?:input|select|button)\b[^>]*>'
+
+
+def grille_racine():
+    return Path(__file__).resolve().parent.parent
 
 
 def colonne(page, chemin):
@@ -74,6 +83,106 @@ class Demo(TestCase):
         page = self.client.get('/e/souches/', {'q': 'ZZT-', **parametres})
         self.assertEqual(page.status_code, 200, parametres)
         return page, [o.code[-1] for o in page.context['page_obj']]
+
+
+class Codes(Demo):
+    """Un code — numéro de document, référence : un mot à trait d'union, sans espace — ne se coupe pas."""
+
+    def cellule(self, objet, chemin, lien=False):
+        requete = RequestFactory().get('/')
+        requete.user = self.chef
+        return cellule({'request': requete}, objet, chemin, lien)
+
+    def test_la_cellule_d_un_code_porte_la_classe_code(self):
+        self.assertEqual(self.cellule(self.a, 'code'), '<td class="code">ZZT-A</td>')
+        self.assertEqual(self.cellule(self.a, 'code', True),
+                         f'<td class="code"><a href="/e/souches/{self.a.pk}/">ZZT-A</a></td>')
+
+    def test_un_document_lie_designe_par_son_numero_ne_se_coupe_pas_non_plus(self):
+        reception = Reception.objects.exclude(commande=None).order_by('pk').first()
+        commande = reception.commande
+        self.assertRegex(str(commande), r'^\w+-\d{4}-\d+$')
+        self.assertEqual(self.cellule(reception, 'commande'),
+                         f'<td class="code"><a href="/e/commandes-achat/{commande.pk}/">{commande}</a></td>')
+
+    def test_ce_qui_n_est_pas_un_code_garde_sa_classe(self):
+        reception = Reception.objects.exclude(commande=None).order_by('pk').first()
+        fournisseur = valeur_cellule(reception, 'fournisseur')[0]
+        self.assertIn(' ', str(fournisseur))                             # « FRN-0002 — CFAO Équipement » : il se coupe
+        self.assertNotIn('class="code"', self.cellule(reception, 'fournisseur'))
+        self.assertEqual(self.cellule(self.a, 'libelle'), '<td class="">Essai Zebre</td>')
+        self.assertEqual(self.cellule(self.c, 'active'), '<td class="">Non</td>')      # un mot sans trait d'union
+        self.assertRegex(self.cellule(reception, 'date'), r'^<td class="">\d\d/\d\d/\d{4}</td>$')
+        self.assertTrue(self.cellule(reception, 'valeur').startswith('<td class="num">'))
+        self.assertTrue(self.cellule(reception, 'statut').startswith('<td class=""><span class="badge'))
+
+    def lien(self, objet, utilisateur=None):
+        requete = RequestFactory().get('/')
+        requete.user = utilisateur or self.chef
+        return lien({'request': requete}, objet)
+
+    def test_le_lien_vers_une_fiche_designee_par_son_code_ne_se_coupe_pas(self):
+        # dans un tableau écrit à la main, « U01A-261202-000016-S02 » se coupait au trait d'union
+        colis = Colis.objects.order_by('pk').first()
+        self.assertRegex(str(colis), r'^\S+-\S+$')
+        self.assertEqual(self.lien(colis), f'<span class="code"><a href="/e/colis/{colis.pk}/">{colis}</a></span>')
+        ticket = TicketPesee.objects.order_by('pk').first()              # sa fiche ne s'ouvre pas à tout le monde
+        self.assertRegex(str(ticket), r'^\S+-\S+$')
+        self.assertEqual(self.lien(ticket, User.objects.create_user('sans-profil')),
+                         f'<span class="code">{ticket}</span>')
+
+    def test_le_lien_vers_une_fiche_designee_par_un_libelle_reste_tel_quel(self):
+        fournisseur = Tiers.objects.get(code='FRN-0002')
+        self.assertEqual(self.lien(fournisseur), f'<a href="/e/fournisseurs/{fournisseur.pk}/">{fournisseur}</a>')
+        self.assertEqual(self.lien(None), '—')
+
+    def test_un_renvoi_au_long_libelle_garde_sa_place(self):
+        # « FRN-0002 — CFAO Équipement » : dans une colonne serrée, le libellé s'étirait sur quatre lignes
+        reception = Reception.objects.exclude(commande=None).order_by('pk').first()
+        fournisseur = valeur_cellule(reception, 'fournisseur')[0]
+        self.assertGreaterEqual(len(str(fournisseur)), 20)
+        self.assertEqual(self.cellule(reception, 'fournisseur'),
+                         f'<td class="renvoi"><a href="/e/fournisseurs/{fournisseur.pk}/">{fournisseur}</a></td>')
+
+    def test_un_renvoi_sans_lien_garde_la_meme_place(self):
+        # la fiche d'une catégorie d'immobilisations ne s'ouvre qu'à la comptabilité : sans elle, le libellé seul
+        immobilisation = Immobilisation.objects.order_by('pk').first()
+        self.assertGreaterEqual(len(str(immobilisation.categorie)), 20)
+        self.assertEqual(self.cellule(immobilisation, 'categorie'),
+                         f'<td class="renvoi"><a href="/e/categories-immobilisations/{immobilisation.categorie.pk}/">'
+                         f'{immobilisation.categorie}</a></td>')
+        requete = RequestFactory().get('/')
+        requete.user = User.objects.create_user('sans-profil')
+        self.assertEqual(cellule({'request': requete}, immobilisation, 'categorie'),
+                         f'<td class="renvoi">{immobilisation.categorie}</td>')
+
+    def test_un_renvoi_court_ou_un_long_texte_gardent_leur_classe(self):
+        colis = Colis.objects.exclude(article=None).order_by('pk').first()
+        self.assertLess(len(str(colis.article)), 20)                     # « TSR10 » tient déjà dans sa colonne
+        self.assertEqual(self.cellule(colis, 'article'),
+                         f'<td class=""><a href="/e/articles/{colis.article.pk}/">{colis.article}</a></td>')
+        self.a.libelle = 'Un libellé de plus de vingt caractères'        # un texte n'est pas un renvoi
+        self.assertEqual(self.cellule(self.a, 'libelle'), '<td class="">Un libellé de plus de vingt caractères</td>')
+
+    def test_la_feuille_de_style_donne_sa_place_a_un_renvoi(self):
+        feuille = (grille_racine() / 'core/static/kode.css').read_text(encoding='utf-8')
+        self.assertIn('td.renvoi{min-width:10rem}', feuille)
+
+    def test_un_statut_reste_un_statut_meme_ecrit_comme_un_code(self):
+        self.a.statut = 'EN-COURS'                                       # un badge n'est jamais un code
+        self.assertEqual(self.cellule(self.a, 'statut'),
+                         '<td class=""><span class="badge neutre">EN-COURS</span></td>')
+
+    def test_la_liste_et_les_volets_de_la_fiche_rendent_la_classe(self):
+        page = self.client.get('/e/souches/?q=ZZT-')
+        self.assertContains(page, f'<td class="code"><a href="/e/souches/{self.a.pk}/">ZZT-A</a></td>', html=False)
+        reception = Reception.objects.exclude(commande=None).order_by('pk').first()
+        fiche = self.client.get(f'/e/commandes-achat/{reception.commande_id}/')
+        self.assertContains(fiche, f'<td class="code"><a href="/e/receptions/{reception.pk}/">{reception}</a></td>')
+
+    def test_la_feuille_de_style_interdit_la_coupure_d_un_code(self):
+        feuille = (grille_racine() / 'core/static/kode.css').read_text(encoding='utf-8')
+        self.assertIn('td.code,span.code{white-space:nowrap}', feuille)
 
 
 class Tri(Demo):

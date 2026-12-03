@@ -5,6 +5,7 @@
 <script>document.documentElement.className='js'</script>
 <script src="{% static 'kode.js' %}" defer onerror="document.documentElement.className=''"></script></head>
 <body{% if request.COOKIES.kode_menu == 'replie' %} class="menu-replie"{% endif %}>
+<a class="evitement" href="#contenu">Aller au contenu</a>
 <header class="haut">
   <button type="button" class="bascule" aria-label="Replier ou déployer le menu" aria-controls="menu"><i class="ic ic-menu" aria-hidden="true"></i></button>
   <a class="marque" href="{% url 'accueil' %}">ERP KODE<small>Caoutchouc naturel — fond de tasse</small></a>
@@ -39,6 +40,7 @@
 </nav>
 <main>
   {% onglets %}
+  <a id="contenu" tabindex="-1"></a>
   {% if messages %}<ul class="messages">{% for m in messages %}<li class="{{ m.tags }}">{{ m }}</li>{% endfor %}</ul>{% endif %}
   <div class="page">{% block contenu %}{% endblock %}</div>
 </main></div></body></html>

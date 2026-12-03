@@ -3,7 +3,7 @@
 <div class="entete"><div><h1>Déclarations{% if periode %} — {{ periode.libelle }}{% endif %}</h1><p class="sous-titre">Cotisations sociales (CNPS), taxes versées au FDFP et impôt sur les traitements et salaires (ITS) du mois, sur la paie validée.</p></div>
 <div class="actions">{% if periode %}<a class="btn" href="{% url 'detail' 'periodes-paie' periode.pk %}">Paie du mois</a>{% endif %}</div></div>
 {% if not periode %}<p class="note">Aucune paie n'est encore ouverte.</p>{% else %}
-<form class="filtres" method="get"><select name="mois">{% for p in periodes %}<option value="{{ p.mois|date:'Y-m' }}" {% if p.pk == periode.pk %}selected{% endif %}>{{ p.libelle }} — {{ p.get_statut_display }}</option>{% endfor %}</select><button class="btn">Afficher</button></form>
+<form class="filtres" method="get"><select name="mois" aria-label="Mois">{% for p in periodes %}<option value="{{ p.mois|date:'Y-m' }}" {% if p.pk == periode.pk %}selected{% endif %}>{{ p.libelle }} — {{ p.get_statut_display }}</option>{% endfor %}</select><button class="btn">Afficher</button></form>
 {% if not validee %}<p class="note"><span class="badge attente">{{ periode.get_statut_display }}</span> Cette paie n'est pas encore validée : ses déclarations s'établiront sur les bulletins figés.</p>{% else %}
 <h2>Cotisations sociales et taxes sur les salaires</h2>
 <div class="tableau"><table><thead><tr><th>Cotisation ou taxe</th><th>Organisme</th><th class="num">Salariés</th><th class="num">Base</th><th class="num">Part salariale</th><th class="num">Part patronale</th><th class="num">À verser</th></tr></thead>
@@ -13,7 +13,7 @@
 <tr><td colspan="6">Total des cotisations et des taxes</td><td class="num">{{ total_cotisations|montant }}</td></tr></tfoot></table></div>
 <h2>État nominatif — cotisations et impôt sur les salaires</h2>
 <div class="tableau"><table><thead><tr><th>Matricule</th><th>Salarié</th><th>N° CNPS</th><th class="num">Salaire soumis à cotisations</th><th class="num">Part salariale</th><th class="num">Part patronale</th><th class="num">Brut imposable</th><th class="num">Net imposable</th><th class="num">ITS retenu</th></tr></thead>
-{% for l in impot %}<tr><td>{{ l.salarie.code }}</td><td>{{ l.salarie.nom }}</td><td>{{ l.salarie.numero_cnps|default:'—' }}</td><td class="num">{{ l.cotisable|montant }}</td><td class="num">{{ l.salariale|montant }}</td><td class="num">{{ l.patronale|montant }}</td><td class="num">{{ l.brut_imposable|montant }}</td><td class="num">{{ l.net_imposable|montant }}</td><td class="num">{{ l.impot|montant }}</td></tr>{% endfor %}
+{% for l in impot %}<tr><td class="code">{{ l.salarie.code }}</td><td>{{ l.salarie.nom }}</td><td>{{ l.salarie.numero_cnps|default:'—' }}</td><td class="num">{{ l.cotisable|montant }}</td><td class="num">{{ l.salariale|montant }}</td><td class="num">{{ l.patronale|montant }}</td><td class="num">{{ l.brut_imposable|montant }}</td><td class="num">{{ l.net_imposable|montant }}</td><td class="num">{{ l.impot|montant }}</td></tr>{% endfor %}
 <tfoot><tr><td colspan="3">Totaux</td><td class="num">{{ cotisable|montant }}</td><td class="num">{{ salariale|montant }}</td><td class="num">{{ patronale|montant }}</td><td colspan="2">Total à reverser au titre de l'ITS</td><td class="num">{{ total_impot|montant }}</td></tr></tfoot></table></div>
 <p class="note">Taux, plafonds et barème sont ceux des rubriques et du barème en vigueur au début du mois ; ils se mettent à jour dans le paramétrage, par version datée.</p>
 {% endif %}{% endif %}
